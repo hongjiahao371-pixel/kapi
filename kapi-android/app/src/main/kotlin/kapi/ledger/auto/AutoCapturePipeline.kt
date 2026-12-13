@@ -8,6 +8,7 @@ import kapi.core.auto.PaymentGate
 import kapi.core.auto.PaymentId
 import kapi.core.auto.ScreenFields
 import kapi.core.auto.SubWallet
+import kapi.core.auto.WalletReceiptRecognition
 import kapi.core.llm.LocalTextParser
 import kapi.ledger.data.AutoDraftEntity
 import kapi.ledger.data.KapiDatabase
@@ -112,7 +113,7 @@ class AutoCapturePipeline(
             Log.i(
                 TAG,
                 "丢弃[${input.channel}/${input.originPackage}]：${outcome.reason}" +
-                    "｜原文前 120 字=${input.rawText?.take(120)?.replace('\n', '|') ?: "(无文字)"}",
+                    "｜文本长度=${input.rawText?.length ?: 0}"
             )
         }
         Log.d(
@@ -134,6 +135,9 @@ class AutoCapturePipeline(
         if (pkg !in autoStore.watchedPackages) return Outcome.Ignored("$pkg 不在监听名单里")
 
         val text = input.rawText ?: return Outcome.Ignored("没有文字")
+        // Explicit non-settlement must win before an older fingerprint can revive a pending draft.
+        val walletReceipt = WalletReceiptRecognition.inspect(pkg, text)
+        walletReceipt.state.blockReason?.let { return Outcome.Ignored(it) }
 
         // 2. 指纹去重——**只查询，不落戳**。落戳推迟到真正产出记录之后：
         // 旧版在门检之前落戳，被门拒掉的页面也留 90 天戳——加载态误杀时代的
@@ -203,8 +207,10 @@ class AutoCapturePipeline(
         }
 
         // 4. 解析
-        val parsed = LocalTextParser.parse(input.rawText, now)
+        val original = LocalTextParser.parse(text, now)
             ?: return Outcome.Ignored("没解析出金额")
+        val merchant = walletReceipt.preferMerchant(original.merchant)
+        val parsed = if (merchant == original.merchant) original else original.copy(merchant = merchant)
         val best = parsed.best ?: return Outcome.Ignored("没有金额候选")
 
         val ledgerId = repository.defaultLedgerId()
