@@ -52,11 +52,13 @@ object Money {
                 .multiply(BigDecimal(MINOR_PER_MAJOR))
                 .setScale(0, RoundingMode.HALF_UP)
             ParseResult(
-                minor = scaled.toLong(),
+                minor = scaled.longValueExact(),
                 rounded = decimals > 2,
                 negative = raw.signum() < 0,
             )
         } catch (_: NumberFormatException) {
+            null
+        } catch (_: ArithmeticException) {
             null
         }
     }

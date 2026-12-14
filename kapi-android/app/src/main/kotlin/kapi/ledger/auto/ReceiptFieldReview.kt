@@ -66,12 +66,24 @@ internal object ReceiptFieldReview {
         val text=draft.rawText.orEmpty().substringBefore("\n———\n")
         val e=ReceiptEvidence.evaluate(draft.originPackage,text,draft.createdAt)
         if(!e.canPrompt)return null
+        val selections=draft.sources.split(',').map(String::trim)
         val pending=e.reviewFields.filterNot {field->
             (field==ReceiptEvidence.Field.CURRENCY && draft.currencyConversionJson!=null) ||
-                (field==ReceiptEvidence.Field.MERCHANT && !draft.merchant.isNullOrBlank() && !MerchantName.isInterfaceLabel(draft.merchant))
+                (field==ReceiptEvidence.Field.MERCHANT && !draft.merchant.isNullOrBlank() &&
+                    !MerchantName.isInterfaceLabel(draft.merchant) &&
+                    (e.fact(field).confidence != ReceiptEvidence.Confidence.CONFLICT || CaptureEntryPolicy.merchantChosen(draft))) ||
+                (field==ReceiptEvidence.Field.DIRECTION && CaptureEntryPolicy.standard(draft.direction) &&
+                    CaptureEntryPolicy.CHOSEN_BY_USER in selections) ||
+                (field==ReceiptEvidence.Field.PAID_AMOUNT && draft.amountMinor>0 &&
+                    draft.rawText.orEmpty().startsWith(ReceiptEvidence.AMOUNT_REVIEW_TAG) && "MANUAL_AMOUNT" in selections)
         }.toSet()
         return e.copy(reviewFields=pending,verdict=if(pending.isEmpty())ReceiptEvidence.Verdict.READY else ReceiptEvidence.Verdict.REVIEW)
     }
+    fun needsMerchant(draft:AutoDraftEntity)=ReceiptEvidence.Field.MERCHANT in assessment(draft)?.reviewFields.orEmpty()
     fun message(draft:AutoDraftEntity)=assessment(draft)?.reviewMessage
-    fun needsReview(draft:AutoDraftEntity)=assessment(draft)?.requiresReview==true
+    fun needsReview(draft:AutoDraftEntity):Boolean {
+        val evidence=assessment(draft)
+        return evidence?.requiresReview==true || (draft.originPackage==AlipayPaymentResult.PACKAGE &&
+            TransactionTime.resolve(draft.rawText.orEmpty(),draft.createdAt,draft.direction).source=="CREATION")
+    }
 }

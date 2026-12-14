@@ -29,7 +29,9 @@ class SyncCoordinator(
         data class Failed(val message: String) : PairOutcome
     }
 
-    val isPaired: Boolean get() = tokens.isPaired || familyLinks?.state?.value?.pendingPersonal!=null
+    // Saved pairing or unfinished family setup is not a network reachability check.
+    val pendingFamilyJoin: Boolean get() = familyLinks?.state?.value?.pendingPersonal != null
+    val isPaired: Boolean get() = tokens.isPaired || pendingFamilyJoin
 
     /**
      * 本机设备 id。没配 NAS 时也要有一个稳定的值——Lamport 戳的平局裁决靠它，

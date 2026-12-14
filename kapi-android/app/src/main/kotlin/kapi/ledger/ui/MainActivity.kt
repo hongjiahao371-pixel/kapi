@@ -3,21 +3,10 @@ package kapi.ledger.ui
 import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.border
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -35,6 +24,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -70,9 +60,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kapi.ledger.container
@@ -80,6 +72,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.slideInVertically
@@ -109,6 +104,7 @@ private sealed interface Screen {
     data object Investments : Screen
     data object Assets : Screen
     data object Review : Screen
+    data class LedgerHistory(val query: String) : Screen
     data object Pro : Screen
     data object Books : Screen
     data object Insights : Screen
@@ -123,10 +119,19 @@ private val restorableScreens = listOf(
     Screen.Books, Screen.Insights, Screen.NasManagement, Screen.Recurring, Screen.Diagnostics, Screen.Privacy,
 )
 private val screenStackSaver = listSaver<List<Screen>, String>(
-    save = { stack -> stack.map { if(it is Screen.CategoryTransactions) "CategoryTransactions|${it.from}|${it.until}|${android.net.Uri.encode(it.categoryId.orEmpty())}|${android.net.Uri.encode(it.name)}" else it.javaClass.simpleName } },
-    restore = { names -> names.mapNotNull { name -> if(name.startsWith("CategoryTransactions|")) runCatching {
-        val p=name.split('|',limit=5); Screen.CategoryTransactions(android.net.Uri.decode(p[3]).ifBlank {null},android.net.Uri.decode(p[4]),p[1].toLong(),p[2].toLong())
-    }.getOrNull() else restorableScreens.firstOrNull { it.javaClass.simpleName == name } }.ifEmpty { listOf(Screen.Ledger) } },
+    save = { stack -> stack.map { screen -> when (screen) {
+        is Screen.CategoryTransactions -> "CategoryTransactions|${screen.from}|${screen.until}|${android.net.Uri.encode(screen.categoryId.orEmpty())}|${android.net.Uri.encode(screen.name)}"
+        is Screen.LedgerHistory -> "LedgerHistory|${android.net.Uri.encode(screen.query)}"
+        else -> screen.javaClass.simpleName
+    } } },
+    restore = { names -> names.mapNotNull { name -> when {
+        name.startsWith("CategoryTransactions|") -> runCatching {
+            val p = name.split('|', limit = 5)
+            Screen.CategoryTransactions(android.net.Uri.decode(p[3]).ifBlank { null }, android.net.Uri.decode(p[4]), p[1].toLong(), p[2].toLong())
+        }.getOrNull()
+        name.startsWith("LedgerHistory|") -> Screen.LedgerHistory(android.net.Uri.decode(name.substringAfter('|')))
+        else -> restorableScreens.firstOrNull { it.javaClass.simpleName == name }
+    } }.ifEmpty { listOf(Screen.Ledger) } },
 )
 
 class MainActivity : ComponentActivity() {
@@ -147,7 +152,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             KapiTheme {
-                KapiRoot()
+                KapiMotionPolicy { KapiRoot() }
             }
         }
     }
@@ -218,32 +223,41 @@ fun KapiRoot() {
     val draftCount by remember(container) { container.db.autoDraftDao().observeCount() }.collectAsState(initial = 0)
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val barPadding = PaddingValues(top = topInset, bottom = Glass.BAR_HEIGHT + 22.dp + bottomInset)
+    val density = LocalDensity.current
+    val largeDockLabels = density.fontScale >= 1.65f
+    val dockControlHeight = if (largeDockLabels) 60.dp else 50.dp
+    val dockHeight = Glass.BAR_HEIGHT + (dockControlHeight - 50.dp)
+    val barPadding = PaddingValues(top = topInset, bottom = dockHeight + 22.dp + bottomInset)
+    val ledgerKeyboard = current == Screen.Ledger && WindowInsets.ime.getBottom(density) > 0
+    val ledgerPadding = if (ledgerKeyboard) PaddingValues(top = topInset) else barPadding
     val detailPadding = PaddingValues(top = topInset, bottom = bottomInset + 16.dp)
     val dark = LocalKapiDark.current
     val ledgerList = rememberLazyListState()
     val draftsList = rememberLazyListState()
     val statsList = rememberLazyListState()
     val settingsScroll = rememberScrollState()
-    val hazeState = rememberHazeState()
+    val rootInk = kapiVisual()
 
     // Incoming/outgoing pages already paint their light field. The root only fills
     // uncovered transition pixels, avoiding another full-screen gradient pass.
-    Box(Modifier.fillMaxSize().background(Paper)) {
+    Box(Modifier.fillMaxSize().background(rootInk.canvas)) {
         val visitedTabs = remember { linkedSetOf<Screen>(Screen.Ledger) }
         if(current in tabOrder) visitedTabs.add(current)
         // Retain visited roots and stack ancestors. Only the transition's two pages
         // are measured/placed; hidden pages never draw or receive touch/semantics.
         val retained = (visitedTabs.map { Page(it,0) } + backStack.mapIndexed { depth, screen -> Page(screen,depth) } + navigation.currentState)
             .distinctBy { it.screen }
-        RetainedNavigation(navigation, retained, tabOrder, Modifier.fillMaxSize().hazeSource(hazeState)) { page ->
+        RetainedNavigation(navigation, retained, tabOrder, Modifier.fillMaxSize()) { page ->
             savedPages.SaveableStateProvider(key(page.screen)) {
                 Box(Modifier.fillMaxSize()) {
                     LiquidBackground(Modifier.fillMaxSize(), dark = dark) {
                         when (page.screen) {
                             Screen.Ledger -> LedgerScreen(vm = vm, container = container,
-                                onDelete = { vm.deleteTransaction(it) }, onOpenSettings = { goToTab(Screen.Settings) },
-                                contentPadding = barPadding, listState = ledgerList, onOpenBooks = { push(Screen.Books) })
+                                onDelete = { vm.deleteTransaction(it) },
+                                onOpenHistory = { push(Screen.LedgerHistory(it)) },
+                                contentPadding = ledgerPadding, listState = ledgerList, onOpenBooks = { push(Screen.Books) },
+                                pendingCount = draftCount,
+                                onOpenPending = { push(Screen.Drafts) })
                             Screen.Stats -> StatsScreen(vm = vm, container = container,
                                 contentPadding = barPadding, listState = statsList, onOpenAdvanced = {push(Screen.Insights)},
                                 onOpenCategory={id,name,from,until->push(Screen.CategoryTransactions(id,name,from,until))})
@@ -291,6 +305,8 @@ fun KapiRoot() {
                             Screen.Assets -> AssetsScreen(container, pop)
                             Screen.Investments -> InvestmentScreen(container,pop)
                             Screen.Review -> BillReviewScreen(container, vm, pop)
+                            is Screen.LedgerHistory -> BillReviewScreen(container, vm, pop,
+                                initialQuery = page.screen.query, showLedgerContext = true)
                             Screen.Privacy -> PrivacySettingsScreen(pop)
                             Screen.Pro -> ProScreen(container,pop)
                             Screen.Books -> BooksScreen(container,pop) {push(Screen.Pro)}
@@ -303,7 +319,7 @@ fun KapiRoot() {
             }
         }
         AnimatedVisibility(
-            visible = current in tabOrder,
+            visible = current in tabOrder && !ledgerKeyboard,
             enter = slideInVertically(tween(260)) { it },
             exit = slideOutVertically(tween(180)) { it },
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -311,7 +327,7 @@ fun KapiRoot() {
             BottomBar(current = backStack.first(), tabs = tabs,
                 onSelect = { if (current in tabOrder) goToTab(it) },
                 onRecord = { if (current in tabOrder) push(Screen.Add) },
-                hazeState = hazeState, dark = dark)
+                dockHeight = dockHeight, controlHeight = dockControlHeight, largeLabels = largeDockLabels)
         }
     }
 }
@@ -390,56 +406,38 @@ private fun RetainedNavigation(
     }
 }
 
-/** 浮岛操作层：选中态是连续流动的光学形状，点击时自然伸缩。 */
+/** Fixed dock: one softly tinted tray leaves headroom for light on the transparent nav tabs. */
 @Composable
 private fun BottomBar(
     current: Screen,
     tabs: List<Pair<Screen, String>>,
     onSelect: (Screen) -> Unit,
     onRecord: () -> Unit,
-    hazeState: HazeState,
-    dark: Boolean = false,
+    dockHeight: Dp,
+    controlHeight: Dp,
+    largeLabels: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val recordWeight = 1.02f + (LocalDensity.current.fontScale - 1f).coerceIn(0f, .6f) * .6f
-    Box(modifier.fillMaxWidth().padding(horizontal = Glass.BAR_H_MARGIN)
-        .padding(bottom = 10.dp + bottomInset)) {
-        GlassSurface(hazeState = hazeState, dark = dark, modifier = Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().height(Glass.BAR_HEIGHT).padding(7.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                RecordDockField(onClick = onRecord, dark = dark, modifier = Modifier.weight(recordWeight))
-                Spacer(Modifier.width(6.dp))
-                val target = tabs.indexOfFirst { it.first == current }.coerceAtLeast(0).toFloat()
-                val lightPosition by animateFloatAsState(target,
-                    spring(dampingRatio = 0.78f, stiffness = 380f), label = "floatingSelection")
-                Box(Modifier.weight(3.55f - recordWeight).height(50.dp)) {
-                    Canvas(Modifier.matchParentSize()) {
-                        val cell = size.width / tabs.size
-                        val stretch = kotlin.math.abs(target - lightPosition).coerceAtMost(1f) * cell * 0.20f
-                        val center = (lightPosition.coerceIn(0f, tabs.lastIndex.toFloat()) + 0.5f) * cell
-                        val width = cell * 0.90f + stretch
-                        val top = Offset(center - width / 2f, 1.dp.toPx())
-                        val capsule = Size(width, size.height - 2.dp.toPx())
-                        val radius = CornerRadius(size.height / 2f)
-                        drawRoundRect(
-                            Brush.verticalGradient(if (dark)
-                                listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.05f))
-                                else listOf(Color(0xFFDFEAFE).copy(alpha = 0.82f), Color(0xFFEAF1FC).copy(alpha = 0.60f))),
-                            topLeft = top, size = capsule, cornerRadius = radius,
-                        )
-                        drawRoundRect(
-                            Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) 0.30f else 0.92f), Color.Transparent)),
-                            topLeft = top, size = capsule, cornerRadius = radius, style = Stroke(0.7.dp.toPx()),
-                        )
-                    }
-                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                        for (tab in tabs) {
-                            NavIcon(label = tab.second, selected = current == tab.first,
-                                icon = iconFor(tab.first, selected = current == tab.first),
-                                onClick = { onSelect(tab.first) }, modifier = Modifier.weight(1f))
-                        }
-                    }
+    val recordWeight = 1.28f + (LocalDensity.current.fontScale - 1f).coerceIn(0f, .6f) * .6f
+    val visual = kapiVisual()
+    Box(modifier.fillMaxWidth().padding(horizontal = KapiPageMargin).padding(bottom = 10.dp + bottomInset)) {
+        Row(Modifier.fillMaxWidth().height(dockHeight).kapiPanelSurface(floating = true)
+            .drawWithCache {
+                val glow = Brush.radialGradient(listOf(visual.accent.copy(alpha = .13f), Color.Transparent),
+                    center = Offset(size.width * .4f, size.height * 1.16f), radius = size.width * .35f)
+                onDrawBehind { drawRect(glow) }
+            }.padding(7.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            RecordDockField(onClick = onRecord, controlHeight = controlHeight,
+                largeLabels = largeLabels, modifier = Modifier.weight(recordWeight))
+            Spacer(Modifier.width(6.dp))
+            Row(Modifier.weight(3.55f - recordWeight).height(controlHeight), verticalAlignment = Alignment.CenterVertically) {
+                for (tab in tabs) {
+                    NavIcon(label = tab.second, selected = current == tab.first,
+                        icon = iconFor(tab.first, selected = current == tab.first),
+                        onClick = { onSelect(tab.first) }, controlHeight = controlHeight,
+                        largeLabels = largeLabels, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -447,30 +445,40 @@ private fun BottomBar(
 }
 
 @Composable
-private fun RecordDockField(onClick: () -> Unit, dark: Boolean, modifier: Modifier = Modifier) {
-    Row(modifier.height(50.dp).clip(RoundedCornerShape(25.dp))
-        .background(Brand)
-        .border(0.7.dp, Color.White.copy(alpha = if (dark) 0.12f else 0.22f), RoundedCornerShape(25.dp))
-        .glassClickable(role = Role.Button, onClickLabel = "记一笔", onClick = onClick)
-        .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("记一笔", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimary,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+private fun RecordDockField(
+    onClick: () -> Unit, controlHeight: Dp, largeLabels: Boolean, modifier: Modifier = Modifier,
+) {
+    val v = kapiVisual()
+    KapiTapSurface(onClick = onClick, modifier = modifier.height(controlHeight).testTag("ledger-record"),
+        shape = KapiPrimaryActionShape, fill = v.activeFill, onClickLabel = "记一笔",
+        dockContact = true) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (largeLabels) 3.dp else 9.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
+            Text("记一笔", style = MaterialTheme.typography.bodyMedium, color = if (v.dark) v.ink else v.accent,
+                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!largeLabels) {
+                Spacer(Modifier.width(3.dp))
+                Icon(Icons.Filled.Add, contentDescription = null, tint = if (v.dark) v.ink else v.accent, modifier = Modifier.size(16.dp))
+            }
+        }
     }
 }
 
 @Composable
 private fun NavIcon(label: String, selected: Boolean, icon: ImageVector,
-    onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val tint = if (selected) Brand else InkSoft
-    Column(modifier.height(50.dp).clip(RoundedCornerShape(23.dp))
-        .semantics { this.selected = selected }
-        .glassClickable(role = Role.Tab, onClick = onClick).padding(vertical = 5.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.height(2.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, color = if (selected) Ink else InkSoft,
-            textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    onClick: () -> Unit, controlHeight: Dp, largeLabels: Boolean, modifier: Modifier = Modifier) {
+    val v = kapiVisual()
+    val fg = if (!selected) v.secondary else if (v.dark) v.ink else v.accent
+    KapiTapSurface(onClick = onClick,
+        modifier = modifier.height(controlHeight).padding(horizontal = 2.dp).semantics { this.selected = selected },
+        role = Role.Tab, fill = if (selected) v.surface else Color.Transparent, dockContact = true) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(if (largeLabels) 16.dp else 19.dp))
+            Spacer(Modifier.height(2.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, color = fg, textAlign = TextAlign.Center,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -493,7 +501,7 @@ private fun iconFor(screen: Screen, selected: Boolean): ImageVector = when (scre
     is Screen.Investments -> Icons.Filled.AccountBalanceWallet
     is Screen.Assets -> Icons.Filled.AccountBalanceWallet
     is Screen.Backup -> Icons.Filled.Settings
-    is Screen.Review -> Icons.Filled.FactCheck
+    is Screen.Review, is Screen.LedgerHistory -> Icons.Filled.FactCheck
     is Screen.Recurring -> Icons.Filled.Savings
     Screen.AutoSettings -> Icons.Filled.Settings
     Screen.NasSettings -> Icons.Filled.Settings

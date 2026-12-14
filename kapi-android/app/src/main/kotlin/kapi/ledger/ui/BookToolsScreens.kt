@@ -10,6 +10,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -135,50 +141,168 @@ fun AssetsScreen(container: AppContainer,onDone: () -> Unit) {
         values.toMap() to summaries.toMap()
     } }
     val (balances,summaries)=valuation.getOrDefault(emptyMap<String,Long>() to emptyMap<String,InvestmentAccountDisplay>())
-    val netBalances=balances.filterKeys { id -> accounts.any { it.id==id && it.includeNetAssets && it.currency=="CNY" && it.kind!="VIRTUAL" } }
-    ToolPage("资产与余额",onDone) {
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            item { ToolCard {
-                Text("已校准账户",style=MaterialTheme.typography.titleMedium)
-                Text("资产 ¥${Money.toYuanDisplay(netBalances.values.filter { it>0 }.sum())}  ·  负债 ¥${Money.toYuanDisplay(-netBalances.values.filter { it<0 }.sum())}")
-                Text("净资产 ¥${Money.toYuanDisplay(netBalances.values.sum())}",style=MaterialTheme.typography.titleLarge)
-                Text("现金或余额待确认、持仓报价不齐全的账户暂不计入净资产合计；下方仍展示已知的持仓市值。外币和积分单独展示。",style=MaterialTheme.typography.bodySmall)
-            } }
-            if(valuation.isFailure) item { Text("资产计算需核对：${valuation.exceptionOrNull()?.message}",color=ExpenseRed) }
-            items(accounts.filter { !it.deleted },key={it.id}) { account -> ToolCard {
-                Text(account.name,style=MaterialTheme.typography.titleMedium)
-                val summary=summaries[account.id]
-                if(summary!=null) {
-                    Text(summary.label,style=MaterialTheme.typography.bodySmall,color=InkSoft)
-                    Text(summary.amount,style=MaterialTheme.typography.titleLarge)
-                    Text(summary.detail,style=MaterialTheme.typography.bodySmall,color=InkSoft)
-                } else Text(balances[account.id]?.let { "账面余额 ${account.currency} ${Money.toYuanDisplay(it)}" } ?: "还未设置期初余额")
-                account.balanceAsOf?.let { Text(if(account.kind=="INVESTMENT") "校准时间：${java.time.Instant.ofEpochMilli(it).atZone(kapi.core.investment.Dividends.zone).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))}" else "校准日期：${java.time.Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()}",style=MaterialTheme.typography.bodySmall) }
-                AppSecondaryButton(shape=MaterialTheme.shapes.medium,onClick={editing=account;amount=Money.toYuanDisplay(account.balanceMinor);date=if(account.kind=="INVESTMENT") java.time.Instant.now().atZone(kapi.core.investment.Dividends.zone).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) else account.balanceAsOf?.let { java.time.Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate().toString() } ?: LocalDate.now().toString();error=""}) { Text(if(account.kind=="INVESTMENT") "确认剩余现金" else "设置期初余额") }
-            } }
+    val liveAccounts = accounts.filterNot { it.deleted }
+    // Same eligible balances as before. Missing is not an amount, and zero is a known amount.
+    val eligible = liveAccounts.filter { it.includeNetAssets && it.currency == "CNY" && it.kind != "VIRTUAL" }
+    val eligibleIds = eligible.mapTo(mutableSetOf()) { it.id }
+    val netBalances = balances.filterKeys { it in eligibleIds }
+    val unresolved = eligible.filter { it.id !in netBalances }
+    val excluded = liveAccounts.filter { it.id !in eligibleIds }
+    val firstCalibration = unresolved.firstOrNull { it.balanceAsOf == null }
+    val visual = kapiVisual()
+
+    fun openCalibration(account: AccountEntity) {
+        editing = account
+        amount = if (account.balanceAsOf == null) "" else Money.toYuanDisplay(account.balanceMinor)
+        date = if (account.kind == "INVESTMENT") {
+            java.time.Instant.now().atZone(kapi.core.investment.Dividends.zone)
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+        } else account.balanceAsOf?.let {
+            java.time.Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+        } ?: LocalDate.now().toString()
+        error = ""
+    }
+
+    KapiFinanceDetail("资产与余额", onDone, subtitle = "查看已知的人民币净资产") {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                FinancePanel(prominent = true, spacing = 12.dp) {
+                    if (netBalances.isEmpty()) {
+                        KapiSectionHeading(when {
+                            valuation.isFailure -> "暂时无法汇总"
+                            eligible.isEmpty() -> "暂无计入净资产的账户"
+                            else -> "暂无可汇总余额"
+                        })
+                        Text("—", style = MoneyLarge, color = visual.ink)
+                        Text(when {
+                            valuation.isFailure -> "请先核对账户余额或持仓信息，不能把暂不可用的余额当成 0。"
+                            liveAccounts.isEmpty() -> "可以在账户管理中新增账户。"
+                            eligible.isEmpty() -> "未纳入汇总的余额、外币和积分仍在下方单独显示。"
+                            firstCalibration != null -> "先设置「${firstCalibration.name}」的余额。未确认的余额不按 0 元计算。"
+                            else -> "账户余额或投资报价仍待确认，确认后再纳入汇总。"
+                        }, color = visual.secondary, style = MaterialTheme.typography.bodyMedium)
+                        if (firstCalibration != null && valuation.isSuccess) {
+                            KapiVisualAction(onClick = { openCalibration(firstCalibration) },
+                                tone = KapiActionTone.Primary) {
+                                Text(if (firstCalibration.kind == "INVESTMENT") "确认首个账户的剩余现金" else "设置首个期初余额")
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(if (unresolved.isEmpty()) "净资产" else "已知净资产",
+                                style = MaterialTheme.typography.labelMedium, color = visual.secondary)
+                            Text("¥ ${Money.toYuanDisplay(netBalances.values.sum())}", style = MoneyLarge, color = visual.ink)
+                        }
+                        FinanceMetricPair(
+                            first = { FinanceMetric("资产", "¥ ${Money.toYuanDisplay(netBalances.values.filter { it > 0 }.sum())}", IncomeGreen) },
+                            second = { FinanceMetric("负债", "¥ ${Money.toYuanDisplay(-netBalances.values.filter { it < 0 }.sum())}", ExpenseRed) },
+                        )
+                        Text(if (unresolved.isEmpty()) "已计入 ${netBalances.size} 个人民币账户 · 外币和积分单独显示"
+                            else "已计入 ${netBalances.size}/${eligible.size} 个人民币账户；还有 ${unresolved.size} 个待确认。",
+                            color = visual.secondary, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            if (valuation.isFailure) item {
+                Text("资产计算需核对：${valuation.exceptionOrNull()?.message}", color = ExpenseRed,
+                    modifier = Modifier.padding(horizontal = 4.dp))
+            }
+            if (netBalances.isNotEmpty()) {
+                item { KapiSectionHeading("已计入净资产", "账面余额根据期初余额和之后的流水计算", Modifier.padding(start = 4.dp, top = 6.dp)) }
+                items(eligible.filter { it.id in netBalances }, key = { it.id }) { account ->
+                    AssetBalanceRow(account, netBalances[account.id], summaries[account.id], { openCalibration(account) })
+                }
+            }
+            if (unresolved.isNotEmpty()) {
+                item { KapiSectionHeading("待确认余额", "这些账户暂不计入上方汇总", Modifier.padding(start = 4.dp, top = 6.dp)) }
+                items(unresolved, key = { it.id }) { account ->
+                    AssetBalanceRow(account, null, summaries[account.id], { openCalibration(account) })
+                }
+            }
+            if (excluded.isNotEmpty()) {
+                item { KapiSectionHeading("不计入人民币净资产", "外币、积分或手动排除的账户", Modifier.padding(start = 4.dp, top = 6.dp)) }
+                items(excluded, key = { it.id }) { account ->
+                    AssetBalanceRow(account, balances[account.id], summaries[account.id], { openCalibration(account) })
+                }
+            }
         }
     }
-    editing?.let { account -> FormDialog(onDismissRequest={editing=null},title={Text("${account.name} · ${if(account.kind=="INVESTMENT") "剩余现金" else "期初余额"}")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+    editing?.let { account -> FormDialog(onDismissRequest={editing=null},containerColor=visual.surface,title={KapiSectionHeading("${account.name} · ${if(account.kind=="INVESTMENT") "剩余现金" else "期初余额"}")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
         FormField(amount,{amount=it},shape=MaterialTheme.shapes.medium,label={Text(if(account.kind=="INVESTMENT") "剩余现金（没有请填 0）" else "金额（欠款填写负数）")},singleLine=true,modifier=Modifier.semantics {contentDescription="账户校准金额"})
         FormField(date,{date=it},shape=MaterialTheme.shapes.medium,label={Text(if(account.kind=="INVESTMENT") "校准时间 · 北京时间 YYYY-MM-DD HH:mm:ss" else "日期 YYYY-MM-DD")},singleLine=true,modifier=Modifier.semantics {contentDescription="账户校准时间"})
         Text(if(account.kind=="INVESTMENT") "填写这个时点实际剩余现金，不含持仓市值和未到账分红；之后的买卖按时间推算。新分红流程不往现金里重复加款。" else "请填写该日期零点的余额；当天及之后账单会参与计算。",style=MaterialTheme.typography.bodySmall)
         if(error.isNotEmpty()) Text(error,color=MaterialTheme.colorScheme.error)
-    }},confirmButton={DialogConfirmButton(enabled=!savingBalance,onClick={savingBalance=true;scope.launch {
+    }},confirmButton={KapiVisualAction(tone=KapiActionTone.Primary,enabled=!savingBalance,onClick={savingBalance=true;scope.launch {
         runCatching {
             val negative=amount.trim().startsWith("-"); val parsed=requireNotNull(Money.parse(amount.trim().removePrefix("-"))) { "金额格式不正确" }
             val at=if(account.kind=="INVESTMENT") SmartBillParser.parseTime(date.trim(),kapi.core.investment.Dividends.zone) ?: error("请填写有效校准时间") else LocalDate.parse(date.trim()).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
             require(at<=System.currentTimeMillis()) { "日期不能在未来" }
             container.editor.saveAccount(account.copy(balanceMinor=if(negative) -parsed.minor else parsed.minor,balanceAsOf=at),container.syncCoordinator.deviceId)
         }.onSuccess { editing=null }.onFailure { error=it.message ?: "无法保存" };savingBalance=false
-    }}){Text("保存")}},dismissButton={DialogDismissButton(onClick={editing=null}){Text("取消")}}) }
+    }}){Text("保存")}},dismissButton={KapiVisualAction(tone=KapiActionTone.Secondary,onClick={editing=null}){Text("取消")}}) }
+}
+
+@Composable
+private fun AssetBalanceRow(
+    account: AccountEntity, balance: Long?, investment: InvestmentAccountDisplay?, onEdit: () -> Unit,
+) {
+    val v = kapiVisual()
+    val stacked = LocalDensity.current.fontScale >= 1.45f
+    val amount = investment?.amount ?: balance?.let {
+        if (account.currency == "CNY") "¥ ${Money.toYuanDisplay(it)}"
+        else "${account.currency} ${Money.toYuanDisplay(it)}"
+    }
+    val info = when {
+        investment != null -> investment.label
+        balance != null -> "账面余额"
+        account.balanceAsOf == null -> "期初余额未设置"
+        else -> "暂未取得可用余额"
+    }
+    val action = when {
+        account.kind == "INVESTMENT" -> "确认剩余现金"
+        account.balanceAsOf == null -> "设置期初余额"
+        else -> "调整期初余额"
+    }
+    val date = account.balanceAsOf?.let {
+        val stamp = java.time.Instant.ofEpochMilli(it)
+        if (account.kind == "INVESTMENT") {
+            "校准时间：${stamp.atZone(kapi.core.investment.Dividends.zone).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))}"
+        } else "校准日期：${stamp.atZone(ZoneId.systemDefault()).toLocalDate()}"
+    }
+    KapiTapSurface(onClick = onEdit, modifier = Modifier.fillMaxWidth(), shape = KapiPanelShape,
+        fill = v.surface, onClickLabel = "${account.name}：$action") {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(account.name, style = MaterialTheme.typography.titleMedium,
+                        color = v.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(info, style = MaterialTheme.typography.bodySmall, color = v.secondary)
+                    if (stacked && amount != null) Text(amount, style = MoneyMedium, color = v.ink)
+                }
+                if (!stacked && amount != null) Text(amount, style = MoneyMedium, color = v.ink)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = v.secondary,
+                    modifier = Modifier.size(20.dp))
+            }
+            investment?.let { Text(it.detail, style = MaterialTheme.typography.bodySmall, color = v.secondary) }
+            date?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = v.secondary) }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun BillReviewScreen(container: AppContainer,vm: LedgerViewModel,onDone: () -> Unit) {
+fun BillReviewScreen(
+    container: AppContainer, vm: LedgerViewModel, onDone: () -> Unit,
+    initialQuery: String = "", showLedgerContext: Boolean = false,
+) {
     val pro by container.proStore.status.collectAsState();val books by remember {container.db.ledgerDao().observeAll()}.collectAsState(initial=emptyList());var movingBooks by remember {mutableStateOf(false)}
-    val all by vm.allRows.collectAsState(); val categories by vm.categories.collectAsState(); val accounts by vm.accounts.collectAsState()
-    val scope=rememberCoroutineScope(); var query by rememberSaveable { mutableStateOf("") }; var filter by rememberSaveable { mutableStateOf("全部") }
+    val reported by vm.allRows.collectAsState(); val categories by vm.categories.collectAsState(); val accounts by vm.accounts.collectAsState()
+    val activeLedger by vm.selectedLedger.collectAsState()
+    val all = remember(reported, activeLedger) { reported.filter { it.ledgerId == activeLedger } }
+    val scope=rememberCoroutineScope(); var query by rememberSaveable { mutableStateOf(initialQuery) }; var filter by rememberSaveable { mutableStateOf("全部") }
     var from by rememberSaveable { mutableStateOf("") }; var to by rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<String>()) }; var choosing by remember { mutableStateOf(false) };var batchQuery by rememberSaveable { mutableStateOf("") };var savingBatch by remember { mutableStateOf(false) }
     var refund by remember { mutableStateOf<TxnEntity?>(null) }; var refundAmount by rememberSaveable { mutableStateOf("") }; var refundAccount by remember { mutableStateOf("") }; var message by remember { mutableStateOf("") }
@@ -189,22 +313,34 @@ fun BillReviewScreen(container: AppContainer,vm: LedgerViewModel,onDone: () -> U
         from.isNotBlank() && to.isNotBlank() && from.trim() > to.trim() -> "结束日期不能早于起始日期"
         else -> ""
     }
-    val names=categories.associate { it.id to it.name }; val validCats=names.keys
+    val names=remember(categories) { categories.associate { it.id to it.name } }
+    val accountNames=remember(accounts) { accounts.associate { it.id to it.name } }
     val duplicateIds=remember(all) { all.filter { !it.merchant.isNullOrBlank() }.groupBy { listOf(it.merchant?.lowercase()?.trim(),it.amountMinor.toString(),it.direction,(it.occurredAt/60000).toString()) }.values.filter { it.size>1 }.flatten().map { it.id }.toSet() }
-    val visible=remember(all,query,filter,from,to,names,accounts,dateError) { all.filter { t ->
+    val visible=remember(all,query,filter,from,to,names,accountNames,dateError) { all.filter { t ->
         val day=java.time.Instant.ofEpochMilli(t.occurredAt).atZone(ZoneId.systemDefault()).toLocalDate().toString()
-        val match=(listOf(t.merchant,t.note,names[t.categoryId],accounts.firstOrNull { it.id==t.accountId }?.name).joinToString(" ").contains(query.trim(),ignoreCase=true))
+        val match=LedgerSearch.matchesText(t,query,names[t.categoryId],accountNames[t.accountId])
         match && (dateError.isNotEmpty() || ((from.isBlank() || day>=from.trim()) && (to.isBlank() || day<=to.trim()))) && when(filter) {
-            "未分类" -> t.categoryId !in validCats && t.toAccountId==null
+            "未分类" -> LedgerSearch.Kind.UNCATEGORIZED.matches(t,names[t.categoryId])
             "疑似重复" -> t.id in duplicateIds
-            "支出" -> t.direction=="EXPENSE" && t.toAccountId==null
-            "收入" -> t.direction=="INCOME" && t.refundOfId==null && t.toAccountId==null
-            "退款" -> t.refundOfId!=null
+            "支出" -> LedgerSearch.Kind.EXPENSE.matches(t,names[t.categoryId])
+            "收入" -> LedgerSearch.Kind.INCOME.matches(t,names[t.categoryId])
+            "退款" -> LedgerSearch.Kind.REFUND.matches(t,names[t.categoryId])
             else -> true
         }
     }.sortedByDescending { it.occurredAt } }
-    ToolPage("账单整理与对账",onDone) {
-        FormField(query,{query=it},shape=MaterialTheme.shapes.medium,label={Text("搜索商户、备注、分类、账户")},modifier=Modifier.fillMaxWidth(),singleLine=true)
+    ToolPage(if (showLedgerContext) "历史流水" else "账单整理与对账",onDone) {
+        if (showLedgerContext) {
+            val bookName = books.firstOrNull { it.id == activeLedger && !it.deleted }?.name ?: "当前账本"
+            Text("$bookName · 不限月份，可按日期缩小范围", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+        }
+        FormField(query, { query = it }, shape = MaterialTheme.shapes.medium,
+            label = { Text("搜索商户、备注、分类、账户") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+            trailingIcon = if (showLedgerContext && query.isNotBlank()) ({
+                KapiIconAction(onClick = { query = ""; selected = emptySet() }) {
+                    Icon(Icons.Filled.Close, contentDescription = "清除历史流水搜索", tint = kapiVisual().secondary)
+                }
+            }) else null,
+        )
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             FormField(from,{from=it},shape=MaterialTheme.shapes.medium,label={Text("起始日期")},placeholder={Text("YYYY-MM-DD")},modifier=Modifier.weight(1f),singleLine=true)
             FormField(to,{to=it},shape=MaterialTheme.shapes.medium,label={Text("结束日期")},placeholder={Text("YYYY-MM-DD")},modifier=Modifier.weight(1f),singleLine=true)

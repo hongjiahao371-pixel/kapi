@@ -4,6 +4,12 @@ import kapi.ledger.container
 import androidx.compose.runtime.saveable.rememberSaveable
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -144,13 +150,17 @@ fun SyncSettingsScreen(
     scrollState: ScrollState = rememberScrollState(),
     modifier: Modifier = Modifier,
 ) {
+    val visual=kapiVisual()
     val state by vm.state.collectAsStateWithLifecycle()
     val pro by LocalContext.current.container.proStore.status.collectAsStateWithLifecycle()
     val autoPermissions by rememberAutoPermissions()
     val scope = rememberCoroutineScope()
     var showPair by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var pairing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var syncError by remember { mutableStateOf(false) }
+    var pairError by remember { mutableStateOf<String?>(null) }
     var llm by remember(llmStore, detail) { mutableStateOf(llmStore?.load()) }
     val pageLifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(pageLifecycleOwner, llmStore) {
@@ -161,148 +171,100 @@ fun SyncSettingsScreen(
         onDispose {pageLifecycleOwner.lifecycle.removeObserver(observer)}
     }
 
-            LiquidBackground(Modifier.fillMaxSize(), dark = LocalKapiDark.current) {
+            KapiPageSurface(modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                PageHeader(detail ?: "设置",
-                    onBack = if (detail != null) onBack else null,
-                    backDescription = "返回设置", modifier = Modifier.statusBarsPadding())
-                Column(Modifier.weight(1f).verticalScroll(scrollState)
-                    .padding(horizontal = 20.dp).padding(top = 8.dp, bottom = contentPadding.calculateBottomPadding() + 16.dp)) {
+                KapiScreenTitle(detail ?: "设置",onBack=if(detail!=null)onBack else null,
+                    backLabel="返回设置",modifier=Modifier.statusBarsPadding())
+                // Reserve an actual viewport above the dock. Extra trailing space
+                // alone still lets rows render behind it while scrolling.
+                Column(Modifier.weight(1f).padding(bottom=contentPadding.calculateBottomPadding())
+                    .clipToBounds().verticalScroll(scrollState).testTag("settings.rows")
+                    .padding(horizontal=KapiPageMargin,vertical=8.dp)) {
                     when (detail) {
                         "自动记账" -> autoBookStore?.let { AutoBookSection(it, onOpenDrafts, draftCount) }
                         "诊断与反馈" -> DiagnosticsSection()
                         "家庭账本" -> FamilySection(vm)
                         "导入与导出" -> transfer?.let { TransferSection(transfer = it, deviceId = deviceId, vm = vm) }
                         "NAS 同步" -> {
-                            if(state.isPaired) NasTlsSection()
-                            // ---- NAS 同步 ----
-                            SettingsCard {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (state.isPaired) BrandSoft else MaterialTheme.colorScheme.surfaceVariant
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = if (state.isPaired) Icons.Filled.Dns else Icons.Filled.CloudOff,
-                                            contentDescription = null,
-                                            tint = if (state.isPaired) BrandDeep else InkFaint,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text("NAS 同步", style = MaterialTheme.typography.titleMedium)
-                                        Text(
-                                            text = syncStatusLine(state, busy),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (state.lastError != null) ExpenseRed else InkSoft,
-                                        )
-                                    }
-                                }
-
-                                Spacer(Modifier.height(12.dp))
-
-                                if (state.isPaired) {
-                                    AppPrimaryButton(
-                                        onClick = {
-                                            busy = true
-                                            message = null
-                                            scope.launch {
-                                                message = when (val r = vm.syncNow()) {
-                                                    is SyncEngine.SyncResult.Success ->
-                                                        "同步完成，上传 ${r.pushed} 条改动，接收 ${r.pulled} 条改动"
-                                                    is SyncEngine.SyncResult.Rejected ->
-                                                        "${r.count} 项冲突已按 NAS 较新版本合并，请核对"
-                                                    is SyncEngine.SyncResult.NotPaired -> "还没配 NAS"
-                                                    is SyncEngine.SyncResult.Failed -> r.failure.detail
-                                                }
-                                                busy = false
+                            NasSyncCard(
+                                state = state, busy = busy, message = message, isError = syncError,
+                                onConnect = { pairError = null; showPair = true },
+                                onSync = {
+                                    busy = true
+                                    message = null
+                                    syncError = false
+                                    scope.launch {
+                                        try {
+                                            val result = vm.syncNow()
+                                            syncError = result is SyncEngine.SyncResult.NotPaired || result is SyncEngine.SyncResult.Failed
+                                            message = when (result) {
+                                                is SyncEngine.SyncResult.Success ->
+                                                    "同步完成，上传 ${result.pushed} 条改动，接收 ${result.pulled} 条改动"
+                                                is SyncEngine.SyncResult.Rejected ->
+                                                    "${result.count} 项冲突已按 NAS 较新版本合并，请核对"
+                                                is SyncEngine.SyncResult.NotPaired -> "尚未连接 NAS"
+                                                is SyncEngine.SyncResult.Failed -> result.failure.detail
                                             }
-                                        },
-                                        enabled = !busy,
-                                        shape = MaterialTheme.shapes.medium,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Brand),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                    ) {
-                                        Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(if (busy) "同步中…" else "立即同步")
+                                        } finally {
+                                            busy = false
+                                        }
                                     }
-                                    Spacer(Modifier.height(8.dp))
-                                    AppSecondaryButton(
-                                        onClick = {
-                                            vm.disconnect()
-                                            message = "已断开。本机的账还在，只是不会再推给 NAS。"
-                                        },
-                                        enabled = !busy,
-                                        shape = MaterialTheme.shapes.medium,
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                    ) { Text("断开连接") }
-                                } else {
-                                    Text(
-                                        "没连 NAS 也能正常记账。连接之后账单会同步到你自己的机器上，" +
-                                            "不上传任何云端。",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = InkSoft,
-                                    )
-                                    Spacer(Modifier.height(12.dp))
-                                    AppPrimaryButton(
-                                        onClick = { showPair = true },
-                                        shape = MaterialTheme.shapes.medium,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Brand),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                    ) { Text("连接 NAS") }
-                                }
+                                },
+                                onDisconnect = {
+                                    vm.disconnect()
+                                    syncError = false
+                                    message = "已断开。本机账单保留，不再同步到此 NAS。"
+                                },
+                            )
+                            if (state.isPaired) {
+                                Spacer(Modifier.height(12.dp))
+                                NasTlsSection()
                             }
-
-
-                            if (message != null) Text(message!!, color = BrandDeep,
-                                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
                         }
                         else -> {
-                            SettingsGroup("记账与识别") {
-                                if (autoBookStore != null) SettingsEntry(Icons.Outlined.Visibility, "自动记账",
-                                    when {
-                                        !autoBookStore.accessibilityEnabled -> "已暂停 · 识别与弹窗"
-                                        autoPermissions.accessibilityLive -> "已开启 · 识别与弹窗"
-                                        else -> "${autoPermissions.label} · 点击检查"
-                                    }) { onOpenDetail("自动记账") }
-                                if (draftCount > 0) SettingsEntry(Icons.Filled.FactCheck, "待确认账单", "$draftCount 笔待处理", onOpenDrafts)
-                                SettingsEntry(Icons.Filled.Rule, "分类规则", "商户归类 · 自定义规则", onOpenRules)
-                                SettingsEntry(Icons.Filled.FactCheck, "账单整理与对账", "批量分类 · 查重 · 退款关联", onOpenReview)
-                                SettingsEntry(Icons.Filled.Event, "周期账单提醒", "订阅 · 房租 · 还款", onOpenRecurring)
-                                SettingsEntry(Icons.Filled.Psychology, "大模型识别", when {
-                                    llm?.isConfigured != true -> "未配置 · 可使用本地规则"
-                                    llm?.isLocalEndpoint() == true -> "已配置 · 本地端点"
-                                    else -> "已配置 · 截图发送到云端端点"
-                                }, onOpenLlmSettings)
+                            SettingsGroup("常用入口") {
+                                if (autoBookStore!=null) SettingsEntry(Icons.Outlined.Visibility,"自动记账",when {
+                                    !autoBookStore.accessibilityEnabled -> "已暂停"
+                                    autoPermissions.accessibilityLive -> "已开启 · 读屏已连接"
+                                    else -> "${autoPermissions.label} · 检查读屏与截图权限"
+                                }) {onOpenDetail("自动记账")}
+                                SettingsEntry(Icons.Filled.FactCheck,"待确认账单",
+                                    if(draftCount==0)"暂无待确认" else "$draftCount 笔待核对",onOpenDrafts)
+                                SettingsEntry(Icons.Filled.Sync,"NAS 同步",
+                                    if(state.isPaired)syncStatusLine(state,busy) else "未连接 · 仅本机") {onOpenDetail("NAS 同步")}
                             }
-                            SettingsGroup("账本与资产") {
-                                SettingsEntry(Icons.Filled.Book, "账本管理", "日常 · 旅行 · 装修", onOpenBooks)
-                                SettingsEntry(Icons.Filled.AccountBalanceWallet, "账户管理", "现金 · 银行卡 · 支付账户", onOpenAccounts)
-                                SettingsEntry(Icons.Filled.Savings, "预算管理", "月预算 · 分类额度", onOpenBudget)
-                                SettingsEntry(Icons.Filled.AccountBalanceWallet, "资产与余额", "期初余额 · 资产负债", onOpenAssets)
-                                SettingsEntry(Icons.Filled.TrendingUp, "投资持仓", "基金 · 股票 · 每日行情", onOpenInvestment)
+                            SettingsGroup("记账方式") {
+                                SettingsEntry(Icons.Filled.Rule,"分类规则","商户归类 · 自定义规则",onOpenRules)
+                                SettingsEntry(Icons.Filled.FactCheck,"账单整理与对账","批量分类 · 查重 · 退款关联",onOpenReview)
+                                SettingsEntry(Icons.Filled.Event,"周期账单提醒","订阅 · 房租 · 还款",onOpenRecurring)
+                                SettingsEntry(Icons.Filled.Psychology,"大模型识别",when {
+                                    llm?.isConfigured!=true -> "未配置 · 仍可使用本地规则"
+                                    llm?.isLocalEndpoint()==true -> "已配置 · 本地端点"
+                                    else -> "已配置 · 截图可发送到所选云端端点"
+                                },onOpenLlmSettings)
                             }
-                            SettingsGroup("数据与同步") {
-                                if (transfer != null) SettingsEntry(Icons.Filled.ImportExport, "导入与导出", "微信 / 支付宝 · 银行 · 其他账本") { onOpenDetail("导入与导出") }
-                                SettingsEntry(Icons.Filled.Backup, "完整备份与恢复", "账单与设置一起备份", onOpenBackup)
-                                SettingsEntry(Icons.Filled.Sync, "NAS 同步", syncStatusLine(state, busy)) { onOpenDetail("NAS 同步") }
-                                SettingsEntry(Icons.Filled.Book, "家庭账本", "共享家庭开支 · 保留个人账本") { onOpenDetail("家庭账本") }
-                                SettingsEntry(Icons.Filled.Dns, "NAS 管理", "快照 · 完整备份 · 电脑面板", onOpenNasManagement)
+                            SettingsGroup("账本和账户") {
+                                SettingsEntry(Icons.Filled.Book,"账本管理","创建、切换和整理账本",onOpenBooks)
+                                SettingsEntry(Icons.Filled.AccountBalanceWallet,"账户管理","现金 · 银行卡 · 支付账户",onOpenAccounts)
+                                SettingsEntry(Icons.Filled.Book,"家庭账本","共享家庭开支，不会自动分享个人账单") {onOpenDetail("家庭账本")}
+                                SettingsEntry(Icons.Filled.Savings,"预算管理","月预算 · 分类额度",onOpenBudget)
+                                SettingsEntry(Icons.Filled.AccountBalanceWallet,"资产与余额","期初余额 · 资产负债",onOpenAssets)
                             }
-                            SettingsGroup("更多功能") {
-                                SettingsEntry(Icons.Filled.Lock, "隐私与权限", "隐私政策 · 权限说明 · SDK 清单", onOpenPrivacy)
-                                SettingsEntry(Icons.Filled.Assessment, "诊断与反馈", "导出日志 · 记录识别现场") { onOpenDetail("诊断与反馈") }
-                                SettingsEntry(Icons.Filled.Assessment, "高级统计与年度报告", "同比环比 · 商户排行 · 年度报告", onOpenAdvanced)
-                                SettingsEntry(Icons.Filled.Psychology, "归账 Pro", if (pro.enabled || pro.validUntil > 0) pro.source else "权益 · 购买与恢复", onOpenPro)
+                            SettingsGroup("同步与隐私") {
+                                SettingsEntry(Icons.Filled.Lock,"隐私与权限","隐私政策 · 权限说明 · SDK 清单",onOpenPrivacy)
+                                if(transfer!=null) SettingsEntry(Icons.Filled.ImportExport,"导入与导出",
+                                    "微信 / 支付宝 · 银行 · 其他账本") {onOpenDetail("导入与导出")}
+                                SettingsEntry(Icons.Filled.Backup,"完整备份与恢复","账单与设置一起备份",onOpenBackup)
+                                SettingsEntry(Icons.Filled.Dns,"NAS 管理","快照 · 完整备份 · 网页面板",onOpenNasManagement)
+                                SettingsEntry(Icons.Filled.Assessment,"诊断与反馈","导出日志 · 按需记录识别现场") {onOpenDetail("诊断与反馈")}
                             }
-                            Text("版本 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）", color = InkSoft,
+                            SettingsGroup("统计和扩展") {
+                                SettingsEntry(Icons.Filled.TrendingUp,"投资持仓","基金 · 股票 · 每日行情",onOpenInvestment)
+                                SettingsEntry(Icons.Filled.Assessment,"高级统计与年度报告","同比环比 · 商户排行 · 年度报告",onOpenAdvanced)
+                                SettingsEntry(Icons.Filled.Psychology,"归账 Pro",
+                                    if(pro.enabled || pro.validUntil>0)pro.source else "权益 · 购买与恢复",onOpenPro)
+                            }
+                            Text("版本 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）", color = visual.secondary,
                                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 12.dp, top = 18.dp))
                         }
                     }
@@ -312,19 +274,25 @@ fun SyncSettingsScreen(
 
     if (showPair) {
         PairDialog(
-            busy = busy,
-            onDismiss = { if (!busy) showPair = false },
+            busy = pairing, errorMessage = pairError,
+            onDismiss = { if (!pairing) showPair = false },
+            onEdit={pairError=null},
             onSubmit = { url, code ->
-                busy = true
+                pairing = true
+                pairError = null
                 scope.launch {
-                    when (val outcome = vm.pair(url, code)) {
-                        is SyncCoordinator.PairOutcome.Paired -> {
-                            message = "已连接，NAS 上有 ${outcome.rowsOnServer} 笔"
-                            showPair = false
+                    try {
+                        when (val outcome = vm.pair(url, code)) {
+                            is SyncCoordinator.PairOutcome.Paired -> {
+                                syncError = false
+                                message = "NAS 配对成功。同步结果见上方。"
+                                showPair = false
+                            }
+                            is SyncCoordinator.PairOutcome.Failed -> pairError = outcome.message
                         }
-                        is SyncCoordinator.PairOutcome.Failed -> message = outcome.message
+                    } finally {
+                        pairing = false
                     }
-                    busy = false
                 }
             },
         )
@@ -333,9 +301,10 @@ fun SyncSettingsScreen(
 
 @Composable
 private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Text(title, style = MaterialTheme.typography.labelLarge, color = InkSoft,
-        modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 8.dp))
-    SettingsCard(content = content)
+    KapiSectionHeading(title=title,modifier=Modifier.padding(start=4.dp,top=18.dp,bottom=8.dp))
+    KapiPanel(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(vertical=4.dp),content=content)
+    }
 }
 
 /** 分组列表只显示状态和入口；解释与操作进入详情，避免首屏充满按钮。 */
@@ -346,104 +315,150 @@ private fun SettingsEntry(
     subtitle: String,
     onClick: () -> Unit,
 ) {
-    val separatorColor = InkFaint.copy(alpha = .12f)
-    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp)
-        .glassClickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-        .drawBehind {
-            val inset = 42.dp.toPx()
-            drawLine(separatorColor, androidx.compose.ui.geometry.Offset(inset, size.height),
-                androidx.compose.ui.geometry.Offset(size.width, size.height), strokeWidth = .5.dp.toPx())
-        }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)),
-            contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = InkSoft, modifier = Modifier.size(17.dp))
+    val visual=kapiVisual()
+    KapiVisualRow(title=title,subtitle=subtitle,onClick=onClick,leading={
+        Box(Modifier.size(32.dp).clip(CircleShape).background(visual.activeFill),
+            contentAlignment=Alignment.Center) {
+            Icon(icon,contentDescription=null,tint=visual.accent,modifier=Modifier.size(17.dp))
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, color = Ink)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = InkSoft, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        }
-        Spacer(Modifier.width(6.dp))
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = InkSoft, modifier = Modifier.size(18.dp))
-    }
+    })
 }
 
 
 private fun syncStatusLine(state: LedgerUiState, busy: Boolean): String = when {
     busy -> "正在同步…"
+    state.pendingFamilyJoin -> "家庭账本加入待完成"
     !state.isPaired -> "未连接"
     state.lastError != null -> "上次同步失败"
     state.pendingCount > 0 -> "${state.pendingCount} 笔待同步"
-    state.lastSyncAt > 0 -> "上次同步 ${formatSyncStamp(state.lastSyncAt)}"
-    else -> "已连接，还没有同步过"
+    state.lastSyncAt > 0 -> "上次成功同步 ${formatSyncStamp(state.lastSyncAt)}"
+    else -> "已配对，尚未同步"
+}
+
+@Composable
+private fun NasSyncCard(
+    state: LedgerUiState,
+    busy: Boolean,
+    message: String?,
+    isError: Boolean,
+    onConnect: () -> Unit,
+    onSync: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    val visual = kapiVisual()
+    KapiPanel(Modifier.fillMaxWidth(), prominent = true) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(42.dp).clip(KapiActionShape).background(visual.activeFill),
+                    contentAlignment = Alignment.Center) {
+                    Icon(if (state.isPaired) Icons.Filled.Dns else Icons.Filled.CloudOff,
+                        contentDescription = null, tint = visual.accent, modifier = Modifier.size(22.dp))
+                }
+                val heading = when {
+                    state.pendingFamilyJoin -> "家庭账本加入待完成"
+                    state.isPaired -> "已配对 NAS"
+                    else -> "未连接 NAS"
+                }
+                KapiSectionHeading(heading, modifier = Modifier.weight(1f))
+            }
+            if (state.isPaired) {
+                val label = if (state.pendingFamilyJoin && !busy) {
+                    if (state.lastError != null) "上次同步失败。可点立即同步重试。" else "可点立即同步继续完成设置。"
+                } else syncStatusLine(state, busy)
+                Text(label, color = if (state.lastError != null && !busy) ExpenseRed else visual.secondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if ((state.pendingCount > 0 || state.lastError != null || busy || state.pendingFamilyJoin) && state.lastSyncAt > 0) {
+                    Text("上次成功同步 ${formatSyncStamp(state.lastSyncAt)}",
+                        style = MaterialTheme.typography.bodySmall, color = visual.secondary)
+                }
+                KapiVisualAction(onClick = onSync, enabled = !busy, tone = KapiActionTone.Primary, iconAndText = true,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (busy) "同步中…" else "立即同步")
+                }
+                KapiVisualAction(onClick = onDisconnect, enabled = !busy, tone = KapiActionTone.Quiet,
+                    modifier = Modifier.align(Alignment.End)) { Text("断开连接") }
+            } else {
+                Text("未连接时，仍可在本机记账。连接后，账单通过此功能与自己的 NAS 同步。",
+                    style = MaterialTheme.typography.bodyMedium, color = visual.secondary)
+                KapiVisualAction(onClick = onConnect, tone = KapiActionTone.Primary,
+                    modifier = Modifier.fillMaxWidth()) { Text("连接 NAS") }
+            }
+            message?.let {
+                Text(it, color = if (isError) ExpenseRed else visual.secondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        }
+    }
 }
 
 /** 安静的设置分组容器，不在正文叠加重投影。 */
 @Composable
 private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    SettingsPanel(content = content)
+    KapiPanel(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp),content=content)
+    }
 }
 
 @Composable
 private fun PairDialog(
     busy: Boolean,
+    errorMessage: String?,
     onDismiss: () -> Unit,
+    onEdit: () -> Unit,
     onSubmit: (String, String) -> Unit,
 ) {
-    var url by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    // 配对码是 6 位数字。位数对了才能提交，比点了没反应再报错友好得多。
+    val visual = kapiVisual()
+    var url by rememberSaveable { mutableStateOf("") }
+    var code by rememberSaveable { mutableStateOf("") }
     val codeValid = code.length == 6 && code.all { it.isDigit() }
     val urlValid = url.isNotBlank()
 
     FormDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        title = { Text("连接 NAS") },
+        containerColor = visual.surface,
+        title = { KapiSectionHeading("连接 NAS") },
         text = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Column(Modifier.fillMaxWidth().clip(KapiActionShape).background(visual.raised).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("1. 在 NAS 网页面板领取配对码",
+                        style = MaterialTheme.typography.titleSmall, color = visual.ink)
+                    Text("打开 NAS 网页面板（/panel/），进入「连接与备份」（手机网页上叫「连接」），在「连接我的其他手机」下点「查看配对码」。",
+                        style = MaterialTheme.typography.bodySmall, color = visual.secondary)
+                }
+                Text("2. 填入地址和配对码", style = MaterialTheme.typography.titleSmall, color = visual.ink)
                 FormField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text("服务器地址") },
-                    placeholder = { Text("192.168.1.10:8787") },
+                    value = url, onValueChange = { url = it; onEdit() },
+                    enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    label = { Text("服务器地址") }, placeholder = { Text("192.168.1.10:8787") },
                     singleLine = true,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text("保留端口，并确保手机能访问这个地址。") },
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "NAS 容器日志里会打印局域网地址和配对码，直接抄过来。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkFaint,
-                )
-                Spacer(Modifier.height(14.dp))
                 FormField(
                     value = code,
-                    onValueChange = { input -> code = input.filter { it.isDigit() }.take(6) },
-                    label = { Text("配对码") },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth(),
+                    onValueChange = { input -> code = input.filter { it.isDigit() }.take(6); onEdit() },
+                    enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    label = { Text("配对码") }, singleLine = true,
+                    supportingText = { Text("6 位数字。仅用于本人设备，邀请家人请使用家庭邀请码。") },
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "地址带不带 http:// 都认，端口别漏。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkFaint,
-                )
+                errorMessage?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = ExpenseRed,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
             }
         },
         confirmButton = {
-            DialogConfirmButton(
+            KapiVisualAction(
                 onClick = { onSubmit(url, code) },
-                enabled = urlValid && codeValid && !busy,
+                enabled = urlValid && codeValid && !busy, tone = KapiActionTone.Primary,
             ) { Text(if (busy) "连接中…" else "连接") }
         },
         dismissButton = {
-            DialogDismissButton(onClick = onDismiss, enabled = !busy) { Text("取消", color = InkSoft) }
+            KapiVisualAction(onClick = onDismiss, enabled = !busy, tone = KapiActionTone.Secondary) { Text("取消") }
         },
     )
 }
@@ -774,7 +789,21 @@ internal fun AutoBookSection(
 ) {
     val context = LocalContext.current
     var a11yOn by remember { mutableStateOf(store.accessibilityEnabled) }
-    var preferScreenshot by remember { mutableStateOf(store.preferWalletScreenshot) }
+    var readMode by remember { mutableStateOf(store.screenReadMode) }
+    var autoEntry by remember { mutableStateOf(store.autoBookEligibleDrafts) }
+    var permissionDisclosure by rememberSaveable { mutableStateOf(false) }
+    if (permissionDisclosure) {
+        FormDialog(
+            onDismissRequest = { permissionDisclosure = false },
+            title = { Text("允许归账读取支付页面？") },
+            text = { Text("仅识别支持的支付和已付款订单页面，不操作其他 App。自动截图受下方识别方式控制，在内存处理、不上传。你可随时在系统设置里撤销。") },
+            confirmButton = { DialogConfirmButton(onClick = {
+                permissionDisclosure = false
+                AutoPermissions.openAccessibilitySettings(context)
+            }) { Text("前往系统设置") } },
+            dismissButton = { DialogDismissButton(onClick = { permissionDisclosure = false }) { Text("暂不开启") } },
+        )
+    }
 
     val perm by rememberAutoPermissions()
 
@@ -805,30 +834,28 @@ internal fun AutoBookSection(
             permission = perm,
             enabled = a11yOn,
             onToggle = { a11yOn = it; store.accessibilityEnabled = it },
-            onOpenSettings = { AutoPermissions.openAccessibilitySettings(context) },
+            onOpenSettings = { permissionDisclosure = true },
         )
 
         AutoServiceHealthSection(perm, a11yOn)
 
         Spacer(Modifier.height(12.dp))
         Text("识别方式", style = MaterialTheme.typography.titleSmall, color = Ink)
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("优先自动截图", style = MaterialTheme.typography.bodyLarge, color = Ink)
-                Text(if (preferScreenshot) "微信、支付宝先截图识别；识别失败再尝试读屏"
-                    else "当前优先读屏；读不到时自动截图识别（推荐）",
-                    style = MaterialTheme.typography.bodySmall, color = InkSoft)
-            }
-            Switch(modifier = Modifier.semantics { contentDescription = "优先自动截图开关" }, checked = preferScreenshot, onCheckedChange = {
-                preferScreenshot = it
-                store.preferWalletScreenshot = it
+        val screenshotsAvailable = android.os.Build.VERSION.SDK_INT >= 30
+        val modes = listOf(
+            Triple(AutoBookStore.READ_TEXT_ONLY, "仅读文字", "不自动截图。没有可读文字的页面可能无法识别。"),
+            Triple(AutoBookStore.READ_TEXT_FIRST, "文字优先（推荐）", "先读文字，支持的页面读不到时再截图。"),
+            Triple(AutoBookStore.READ_IMAGE_FIRST, "截图优先", "支持的支付页面先尝试截图，再读文字。"),
+        )
+        modes.filter { screenshotsAvailable || it.first == AutoBookStore.READ_TEXT_ONLY }.forEach { (value, label, detail) ->
+            PopupStyleOption(label, detail, if (screenshotsAvailable) readMode == value else true, false) {
+                store.screenReadMode = value
+                readMode = value
                 kapi.ledger.auto.KapiAccessibilityService.instance?.pauseForLedgerUi()
-            }, enabled = android.os.Build.VERSION.SDK_INT >= 30)
+            }
         }
         Spacer(Modifier.height(8.dp))
-        Text(if (android.os.Build.VERSION.SDK_INT < 30) "自动截图需要 Android 11 或以上；当前设备继续使用读屏。"
-            else "微信读不到文字时会自动截图识别，可关闭系统“开关控制”。截图只在内存中处理，不保存到相册、不上传；仅识别支持的支付与账单页面，可能增加耗电。",
+        Text("自动截图只在内存中处理，不保存到相册、不上传。相册手动选图不受此设置影响。",
             style = MaterialTheme.typography.bodySmall, color = InkSoft)
         Spacer(Modifier.height(12.dp))
         ExpandableHelp("识别范围与隐私") {
@@ -883,14 +910,21 @@ internal fun AutoBookSection(
     }
     Spacer(Modifier.height(14.dp))
 
-        // ---- 弹窗偏好 ----
-        //
-        // 识别到支付后怎么呈现，二选一（形态对标商汤咔皮记账的「弹窗偏好设置」）：
-        // - 顶部简约提醒：**自动入账**，顶部滑下一条轻提示（6 秒自动收起），
-        //   底部带"今天已记录 N 次"汇总行。不打断当前页面。
-        // - 底部详细确认：占屏 2/3 的确认窗，当场改类目/金额/账户再入账。
-        // 两种都需要「显示在其它应用上层」权限；没授权时都静默跳过，
-        // 草稿走待确认兜底，什么都不丢。
+        SettingsCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("符合条件时自动入账", style = MaterialTheme.typography.titleMedium, color = Ink)
+                    Text("默认先待确认。金额、分类、账户或时间仍需核对的账单，不会直接入账。",
+                        style = MaterialTheme.typography.bodySmall, color = InkSoft)
+                }
+                Switch(checked = autoEntry, onCheckedChange = {
+                    store.autoBookEligibleDrafts = it
+                    autoEntry = it
+                }, modifier = Modifier.semantics { contentDescription = "符合条件时自动入账" })
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        // Presentation settings do not change the payment handling preference.
         val canOverlay = remember { mutableStateOf(Settings.canDrawOverlays(context)) }
         var popupStyle by remember {
             mutableStateOf(
@@ -916,45 +950,45 @@ internal fun AutoBookSection(
             onDispose { lifecycleOwner2.lifecycle.removeObserver(obs) }
         }
         SettingsCard {
-            Text("弹窗偏好", style = MaterialTheme.typography.titleMedium, color = Ink)
+            Text("提醒方式", style = MaterialTheme.typography.titleMedium, color = Ink)
             Text(
                 when {
-                    !canOverlay.value -> "需要「显示在其它应用上层」权限，点下方选项去授权"
-                    popupStyle == AutoBookStore.POPUP_MINIMAL -> "自动入账，顶部轻提示，不打断当前页面"
+                    !canOverlay.value && popupStyle != "off" -> "部分提醒需要悬浮窗权限。未授权时可在待确认里核对。"
+                    popupStyle == AutoBookStore.POPUP_MINIMAL -> "顶部轻提示，不影响入账方式"
                     popupStyle == AutoBookStore.POPUP_CAPSULE -> "先显示待确认胶囊，点击核对后才入账；系统实况展示由手机决定"
-                    popupStyle == "off" -> "识别后只进入待确认，不打断当前操作"
+                    popupStyle == "off" -> "不打断当前操作；可在账本或待确认查看"
                     else -> "每次弹出确认窗，当场改分类或金额再入账"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = if (canOverlay.value) InkSoft else Brand,
             )
+            if (!canOverlay.value && popupStyle != "off") {
+                AppTextButton(onClick = {
+                    store.preserveEntryPolicy()
+                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + context.packageName)))
+                }) { Text("开启悬浮提醒权限") }
+            }
             Spacer(Modifier.height(8.dp))
             PopupStyleOption(
-                title = "顶部简约提醒（自动入账）",
-                subtitle = "识别后直接记账，屏幕顶部滑下一条提示",
+                title = "顶部简约提醒",
+                subtitle = "在顶部简短提醒，不改变入账设置",
                 selected = popupStyle == AutoBookStore.POPUP_MINIMAL,
-                needGrant = !canOverlay.value,
+                needGrant = false,
             ) {
-                if (!canOverlay.value) {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:" + context.packageName),
-                        ),
-                    )
-                    return@PopupStyleOption
-                }
+                store.preserveEntryPolicy()
                 store.overlayConfirmEnabled = true
                 store.popupStyle = AutoBookStore.POPUP_MINIMAL
                 popupStyle = AutoBookStore.POPUP_MINIMAL
             }
             Spacer(Modifier.height(6.dp))
             PopupStyleOption(
-                title = "底部详细确认（每次弹窗）",
-                subtitle = "占屏 2/3 的确认窗，看一眼再入账",
+                title = "底部详细提醒",
+                subtitle = "需要核对的账单，在底部展开字段",
                 selected = popupStyle == AutoBookStore.POPUP_DETAILED,
                 needGrant = false,
             ) {
+                store.preserveEntryPolicy()
                 store.overlayConfirmEnabled = true
                 store.popupStyle = AutoBookStore.POPUP_DETAILED
                 popupStyle = AutoBookStore.POPUP_DETAILED
@@ -962,14 +996,11 @@ internal fun AutoBookSection(
             Spacer(Modifier.height(6.dp))
             PopupStyleOption(
                 title = "实况胶囊（试验）",
-                subtitle = "支持时显示系统实况；否则显示顶部小胶囊，确认后才记录",
+                subtitle = "手机支持时显示系统实况，否则使用简短提示",
                 selected = popupStyle == AutoBookStore.POPUP_CAPSULE,
-                needGrant = !canOverlay.value,
+                needGrant = false,
             ) {
-                if (!canOverlay.value) {
-                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + context.packageName)))
-                    return@PopupStyleOption
-                }
+                store.preserveEntryPolicy()
                 store.overlayConfirmEnabled = true
                 store.popupStyle = AutoBookStore.POPUP_CAPSULE
                 popupStyle = AutoBookStore.POPUP_CAPSULE
@@ -987,11 +1018,12 @@ internal fun AutoBookSection(
             }
             Spacer(Modifier.height(6.dp))
             PopupStyleOption(
-                title = "不弹窗（只进待确认）",
-                subtitle = "识别后安静地放进待确认页，想起来再处理",
+                title = "不弹窗",
+                subtitle = "不主动打扰，可稍后查看账本和待确认",
                 selected = popupStyle == "off",
                 needGrant = false,
             ) {
+                store.preserveEntryPolicy()
                 store.overlayConfirmEnabled = false
                 popupStyle = "off"
             }

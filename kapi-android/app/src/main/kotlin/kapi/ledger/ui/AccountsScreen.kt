@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -238,18 +239,31 @@ fun AccountsScreen(
     var archiving by remember { mutableStateOf<AccountEntity?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
 
-    DetailPage("账户管理", onDone, modifier) {
-
-        LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val largeText = LocalDensity.current.fontScale >= 1.45f
+    KapiFinanceDetail("账户管理", onDone, modifier, subtitle = "管理记账账户与内部划转") {
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    AppSecondaryButton(onClick = { showTransfer = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(12.dp)) { Text("记一笔划转") }
-                    AppPrimaryButton(onClick = { showAdd = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(12.dp)) {
-                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("新增账户")
-                    }
-                }
+                FinanceMetricPair(
+                    first = {
+                        KapiVisualAction(onClick = { showAdd = true }, tone = KapiActionTone.Primary, iconAndText = true,
+                            modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
+                            Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                            Text("新增账户")
+                        }
+                    },
+                    second = {
+                        KapiVisualAction(onClick = { showTransfer = true }, tone = KapiActionTone.Utility, iconAndText = !largeText,
+                            modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
+                            if (!largeText) Icon(Icons.Filled.SwapHoriz, null, modifier = Modifier.size(17.dp))
+                            Text("记一笔划转")
+                        }
+                    },
+                )
             }
-            items(accounts.size) { i ->
+            item { KapiSectionHeading("可管理账户", "点账户即可编辑，更多操作在右侧") }
+            if (accounts.isEmpty()) item { FinanceEmpty("暂无账户", "可以先新增现金、银行卡或支付账户。") }
+            items(accounts.size, key = { accounts[it].id }) { i ->
                 val a = accounts[i]
                 val investment=if(a.kind=="INVESTMENT") runCatching {
                     val (trades,quotes,dividends)=investments.getOrThrow()
@@ -341,43 +355,60 @@ private fun AccountRow(
     onArchive: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    SettingsPanel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
-                .semantics { contentDescription = "编辑${name}账户" }
-                .glassClickable(onClick = onRename).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(38.dp).clip(CircleShape).background(BrandSoft), contentAlignment = Alignment.Center) {
-                    Icon(accountArt(icon), null, tint = BrandDeep, modifier = Modifier.size(20.dp))
+    val v = kapiVisual()
+    val stacked = LocalDensity.current.fontScale >= 1.45f
+    val amountText = if (balance == "未校准") balance else when (currency) {
+        "CNY" -> "¥$balance"
+        "USD" -> "US$$balance"
+        "HKD" -> "HK$$balance"
+        "POINT" -> "$balance 积分"
+        else -> "$currency $balance"
+    }
+    FinancePanel(spacing = 6.dp) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            KapiTapSurface(onClick = onRename, modifier = Modifier.weight(1f)
+                .semantics { contentDescription = "编辑${name}账户" }, fill = v.surface,
+                onClickLabel = "编辑账户") {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(38.dp).clip(CircleShape).background(v.activeFill), contentAlignment = Alignment.Center) {
+                        Icon(accountArt(icon), null, tint = v.accent, modifier = Modifier.size(20.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(name, style = MaterialTheme.typography.titleSmall, color = v.ink)
+                        Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = v.secondary)
+                        if (stacked && investment == null && investmentError == null)
+                            Text(amountText, style = MaterialTheme.typography.bodyMedium,
+                                color = if (balance == "未校准") v.secondary else v.ink)
+                    }
+                    if (!stacked && investment == null && investmentError == null)
+                        Text(amountText, style = MaterialTheme.typography.bodyMedium,
+                            color = if (balance == "未校准") v.secondary else v.ink)
                 }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.titleSmall, color = Ink)
-                    Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = InkSoft)
-
-                }
-                if(investment==null && investmentError==null) Text(if(balance == "未校准") "未校准" else when(currency) {
-                    "CNY" -> "¥$balance"; "USD" -> "US$$balance"; "HKD" -> "HK$$balance"; "POINT" -> "$balance 积分"; else -> "$currency $balance"
-                }, color = if(balance == "未校准") InkSoft else Ink,
-                    style = if(balance == "未校准") MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.padding(start = 8.dp))
             }
             Box {
-                AppIconButton(onClick = { menu = true }) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "${name}账户操作", tint = InkSoft)
+                KapiIconAction(onClick = { menu = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "${name}账户操作", tint = v.secondary)
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("编辑账户") }, onClick = { menu = false; onRename() })
-                    if(deletable) DropdownMenuItem(text = { Text("删除账户", color = MaterialTheme.colorScheme.error) },
+                    if (deletable) DropdownMenuItem(text = { Text("删除账户", color = MaterialTheme.colorScheme.error) },
                         onClick = { menu = false; onArchive() })
                 }
             }
         }
-        investment?.let {summary->Column(Modifier.fillMaxWidth().glassClickable(onClick=onRename).padding(top=8.dp,bottom=4.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-            Text(summary.label,style=MaterialTheme.typography.bodySmall,color=InkSoft)
-            Text(summary.amount,style=MaterialTheme.typography.titleLarge,color=Ink)
-            Text(summary.detail,style=MaterialTheme.typography.bodySmall,color=InkSoft)
-        }}
-        investmentError?.let {Text("持仓需核对：$it",style=MaterialTheme.typography.bodySmall,color=ExpenseRed)}
+        investment?.let { summary ->
+            KapiTapSurface(onClick = onRename, modifier = Modifier.fillMaxWidth(), fill = v.surface,
+                onClickLabel = "编辑投资账户") {
+                Column(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(summary.label, style = MaterialTheme.typography.bodySmall, color = v.secondary)
+                    Text(summary.amount, style = MaterialTheme.typography.titleLarge, color = v.ink)
+                    Text(summary.detail, style = MaterialTheme.typography.bodySmall, color = v.secondary)
+                }
+            }
+        }
+        investmentError?.let { Text("持仓需核对：$it", style = MaterialTheme.typography.bodySmall, color = ExpenseRed) }
     }
 }
 

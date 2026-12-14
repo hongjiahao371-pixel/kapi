@@ -345,7 +345,8 @@ object PaymentShape {
      * 所以：**节点里同时出现金额和全角逗号/句号 ⇒ 它是一句话，不是一行账。**
      */
     private fun isProseAmount(text: String): Boolean =
-        AMOUNT.containsMatchIn(text) && PROSE_PUNCT.any { text.contains(it) }
+        AMOUNT.containsMatchIn(text) && PROSE_PUNCT.any { text.contains(it) } &&
+            !CaptureBoundary.isStructuredAmountLine(text)
 
     private val PROSE_PUNCT = listOf('，', '。', '！', '？', '；', '、')
 
@@ -374,8 +375,11 @@ object PaymentShape {
     }
 
     fun inspect(nodes: List<Node>): Verdict {
+        val originals = nodes.map { it.text.trim() }.filter { it.isNotEmpty() }
+        val originalText = originals.joinToString("\n")
+        CaptureBoundary.problem(originalText)?.let { return Verdict.ManyTransactions(it) }
         val texts = collapseConsecutiveDuplicates(
-            nodes.map { it.text.trim() }.filter { it.isNotEmpty() },
+            originals,
         )
         if (texts.isEmpty()) return Verdict.ManyTransactions("屏幕上没有可读文字")
         if(texts.any { "部分退款" in it }) {
@@ -396,7 +400,8 @@ object PaymentShape {
         val referenceRows = ReceiptCurrency.referenceRows(texts)
         val amountIdx = texts.withIndex()
             .filter { (_, t) ->
-                t.length <= MAX_SHORT_CHARS && t.any { it.isDigit() } && AMOUNT.containsMatchIn(t)
+                (t.length <= MAX_SHORT_CHARS || CaptureBoundary.isStructuredAmountLine(t)) &&
+                    t.any { it.isDigit() } && AMOUNT.containsMatchIn(t)
             }
             .filterNot { it.index in referenceRows }
             .map { it.index to it.value }
@@ -426,7 +431,7 @@ object PaymentShape {
         }.map {it.second}.noLabelIn()
         val componentValues = amountIdx.filter { (i, _) -> isComponentValue(i, texts) }.map { it.first }.toSet()
         val component = amountIdx.filter { (i,node) -> !isProseAmount(node) &&
-            (i in componentValues || COMPONENT_LABELS.any { node.contains(it) }) }.map {it.second}
+            (i in componentValues || COMPONENT_LABELS.any { node.contains(it) } || CaptureBoundary.isStructuredAmountLine(node)) }.map {it.second}
 
         if (plain.size >= MANY_THRESHOLD) {
             return Verdict.ManyTransactions(

@@ -375,6 +375,7 @@ object PaymentGate {
     fun authenticationPending(text:String?):Boolean = listOf("输入支付密码","输入短信验证码","请验证支付密码").any { text?.contains(it)==true }
 
     fun screenVerdict(text: String?, originPackage: String? = null): Verdict {
+        CaptureBoundary.problem(text.orEmpty())?.let { return Verdict.NotPayment(it) }
         ReceiptSettlement.problem(text.orEmpty())?.let {return Verdict.NotPayment(it)}
         if(authenticationPending(text))return Verdict.NotPayment("支付验证尚未完成")
         if(originPackage==UnionPayReceipt.PACKAGE && text.orEmpty().contains(UnionPayReceipt.TITLE))
@@ -386,7 +387,7 @@ object PaymentGate {
         if(originPackage==WechatPaymentResult.PACKAGE && PeerPaymentReceipt.read(text.orEmpty())!=null)
             return Verdict.LooksLikePayment
         val completion=WalletPaymentCompletion.read(originPackage,text.orEmpty())
-        val base = verdict(completion?.canonicalText ?: text)
+        val base = evaluate(completion?.canonicalText ?: text, checkBoundary = false)
         if (base is Verdict.NotPayment) return base
         if (completion != null) return Verdict.LooksLikePayment
         val lines = ScreenFields.collapse(text.orEmpty().lines())
@@ -415,7 +416,13 @@ object PaymentGate {
         return Verdict.NotPayment("读屏未匹配账单详情结构（字段组=$groups，平台交易号=$hasPlatformId）")
     }
 
-    fun verdict(text: String?): Verdict {
+    /** Pre-canonicalization guard: a status or a second record must not disappear in an alias. */
+    fun hardBoundaryProblem(text: String): String? = CaptureBoundary.problem(text)
+
+    fun verdict(text: String?): Verdict = evaluate(text, checkBoundary = true)
+
+    private fun evaluate(text: String?, checkBoundary: Boolean): Verdict {
+        if (checkBoundary) CaptureBoundary.problem(text.orEmpty())?.let { return Verdict.NotPayment(it) }
         ReceiptSettlement.problem(text.orEmpty())?.let {return Verdict.NotPayment(it)}
         if(authenticationPending(text))return Verdict.NotPayment("支付验证尚未完成")
         if(text!=null && ReceiptCurrency.unsupportedSettlement(text))return Verdict.NotPayment("外币实付不能自动记入人民币账户，请核对结算币种")

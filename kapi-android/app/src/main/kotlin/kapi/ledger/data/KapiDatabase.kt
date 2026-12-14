@@ -39,6 +39,9 @@ interface TxnDao {
     @Query("SELECT * FROM txn ORDER BY occurredAt")
     suspend fun allIncludingDeleted(): List<TxnEntity>
 
+    @Query("SELECT * FROM txn WHERE ledgerId=:ledgerId ORDER BY occurredAt,id")
+    suspend fun allInLedgerIncludingDeleted(ledgerId:String): List<TxnEntity>
+
     @Query("SELECT * FROM txn WHERE deleted = 0 ORDER BY occurredAt")
     fun observeAllActive(): Flow<List<TxnEntity>>
 
@@ -52,8 +55,8 @@ interface TxnDao {
     @Query("SELECT * FROM txn WHERE id = :id")
     suspend fun byId(id: String): TxnEntity?
 
-    @Query("SELECT * FROM txn WHERE externalKey = :key AND direction = :direction LIMIT 1")
-    suspend fun byExternalKey(key:String,direction:String): TxnEntity?
+    @Query("SELECT * FROM txn WHERE ledgerId=:ledgerId AND externalKey=:key AND direction=:direction ORDER BY deleted ASC, occurredAt DESC, id ASC LIMIT 1")
+    suspend fun byExternalKey(ledgerId:String,key:String,direction:String): TxnEntity?
 
     /**
      * 今天自动记了多少笔、支出合计多少。
@@ -135,12 +138,20 @@ interface TxnDao {
     @Query("SELECT * FROM txn WHERE ledgerId=:ledger AND deleted=0 AND amountMinor=:amount AND direction=:dir AND merchant=:merchant AND occurredAt>=:from AND occurredAt<:to ORDER BY occurredAt DESC LIMIT 1")
     suspend fun sameMerchantAmountInLedgerDay(ledger:String,merchant:String,amount:Long,dir:String,from:Long,to:Long):TxnEntity?
 
-    /** 同额同向且时间落在区间内。自动记账用来标"这笔可能已经记过了"。 */
     @Query(
-        "SELECT * FROM txn WHERE deleted = 0 AND amountMinor = :amount AND direction = :dir " +
-            "AND occurredAt >= :from AND occurredAt < :to ORDER BY occurredAt DESC LIMIT 4"
+        "SELECT * FROM txn WHERE ledgerId=:ledger AND deleted=0 AND amountMinor=:amount AND direction=:dir " +
+            "AND merchant=:merchant AND occurredAt>=:from AND occurredAt<:to " +
+            "AND (:accountId IS NULL OR accountId=:accountId) ORDER BY occurredAt DESC,id"
     )
-    suspend fun sameAmountNear(amount: Long, dir: String, from: Long, to: Long): List<TxnEntity>
+    suspend fun sameMerchantCandidates(ledger:String,merchant:String,amount:Long,dir:String,from:Long,to:Long,accountId:String?):List<TxnEntity>
+
+    /** 同一账本同额同向。先按账本和已知付款账户缩小范围，再匹配证据。 */
+    @Query(
+        "SELECT * FROM txn WHERE ledgerId=:ledgerId AND deleted=0 AND amountMinor=:amount AND direction=:dir " +
+            "AND (:accountId IS NULL OR accountId=:accountId) AND occurredAt>=:from AND occurredAt<:to " +
+            "ORDER BY occurredAt DESC,id"
+    )
+    suspend fun sameAmountNear(ledgerId: String, accountId: String?, amount: Long, dir: String, from: Long, to: Long): List<TxnEntity>
 
     /**
      * 待推送的行。
@@ -369,8 +380,8 @@ interface SyncStateDao {
 interface AutoDraftDao {
     @Query("SELECT * FROM auto_draft WHERE ledgerId=:ledger AND merchant=:merchant AND occurredAt=:at AND direction=:direction LIMIT 8")
     suspend fun foreignIdentityCandidates(ledger:String,merchant:String,at:Long,direction:String):List<AutoDraftEntity>
-    @Query("SELECT * FROM auto_draft WHERE restoreTxnId = :txnId ORDER BY createdAt DESC LIMIT 1")
-    suspend fun newestForRestore(txnId: String): AutoDraftEntity?
+    @Query("SELECT * FROM auto_draft WHERE ledgerId=:ledgerId AND restoreTxnId=:txnId ORDER BY createdAt DESC,id LIMIT 1")
+    suspend fun newestForRestore(ledgerId:String,txnId: String): AutoDraftEntity?
 
     @Query("SELECT * FROM auto_draft WHERE id = :id LIMIT 1")
     suspend fun byId(id: String): AutoDraftEntity?
@@ -386,8 +397,8 @@ interface AutoDraftDao {
     @Query("SELECT COUNT(*) FROM auto_draft")
     fun observeCount(): Flow<Int>
 
-    @Query("SELECT * FROM auto_draft WHERE fingerprint = :fp ORDER BY createdAt DESC LIMIT 1")
-    suspend fun newestByFingerprint(fp: String): AutoDraftEntity?
+    @Query("SELECT * FROM auto_draft WHERE ledgerId=:ledgerId AND fingerprint=:fp ORDER BY createdAt DESC,id LIMIT 1")
+    suspend fun newestByFingerprint(ledgerId:String,fp: String): AutoDraftEntity?
 
     /**
      * 跨来源合并的候选查询：同额、同向、时间落在给定区间内。
@@ -397,10 +408,11 @@ interface AutoDraftDao {
      * 这里若再加一层"看起来像"的判断，就有两份判据了，改一处忘一处。
      */
     @Query(
-        "SELECT * FROM auto_draft WHERE amountMinor = :amount AND direction = :dir " +
-            "AND occurredAt BETWEEN :from AND :to ORDER BY createdAt DESC LIMIT 8"
+        "SELECT * FROM auto_draft WHERE ledgerId=:ledgerId AND amountMinor=:amount AND direction=:dir " +
+            "AND (:accountId IS NULL OR accountId IS NULL OR accountId=:accountId) " +
+            "AND occurredAt BETWEEN :from AND :to ORDER BY createdAt DESC,id"
     )
-    suspend fun nearMisses(amount: Long, dir: String, from: Long, to: Long): List<AutoDraftEntity>
+    suspend fun nearMisses(ledgerId:String, accountId:String?, amount: Long, dir: String, from: Long, to: Long): List<AutoDraftEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(draft: AutoDraftEntity)

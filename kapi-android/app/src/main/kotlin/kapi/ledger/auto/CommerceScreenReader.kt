@@ -29,9 +29,13 @@ internal object CommerceScreenReader {
         return false
     }
     data class Capture(val bitmap: Bitmap? = null, val error: Int? = null)
+    private fun captureAllowed(service: AccessibilityService): Boolean =
+        (service as? KapiAccessibilityService)?.mayTakeAutomaticScreenshot() == true
+
     // One stalled initial window callback should not consume the full slow-device retry.
     internal const val FIRST_WINDOW_TIMEOUT_MS = 650L
     suspend fun windowFrame(service: AccessibilityService, window: Int, timeoutMs:Long=3_000L): Capture {
+        if (!captureAllowed(service)) return Capture(error = -31)
         if (Build.VERSION.SDK_INT < 30) return Capture(error = -30)
         val root=service.windows.firstOrNull {it.id==window}?.root ?: service.rootInActiveWindow
         if(containsPassword(root))return Capture(error=SENSITIVE_INPUT)
@@ -45,13 +49,17 @@ internal object CommerceScreenReader {
                             if (!continuation.isActive) { buffer.close(); return }
                             val bitmap = try { Bitmap.wrapHardwareBuffer(buffer, result.colorSpace) }
                                 finally { buffer.close() }
-                            if (continuation.isActive) continuation.resume(Capture(bitmap), onCancellation = { _, value, _ -> value.bitmap?.recycle() }) else bitmap?.recycle()
+                            if (continuation.isActive && captureAllowed(service)) continuation.resume(Capture(bitmap), onCancellation = { _, value, _ -> value.bitmap?.recycle() }) else { bitmap?.recycle(); if (continuation.isActive) continuation.resume(Capture(error = -31)) }
                         }
                         override fun onFailure(errorCode: Int) {
                             if (continuation.isActive) continuation.resume(Capture(error = errorCode))
                         }
                     }
                     try {
+                    if (!captureAllowed(service)) {
+                        continuation.resume(Capture(error = -31))
+                        return@suspendCancellableCoroutine
+                    }
                         if (Build.VERSION.SDK_INT >= 34) service.takeScreenshotOfWindow(window, Dispatchers.IO.asExecutor(), callback)
                         else service.takeScreenshot(Display.DEFAULT_DISPLAY, Dispatchers.IO.asExecutor(), callback)
                     } catch (_: SecurityException) {
@@ -93,9 +101,13 @@ internal object CommerceScreenReader {
         } finally { if (pixels !== bitmap) pixels.recycle() }
     }
     suspend fun frame(service: AccessibilityService): Bitmap? {
-        if(Build.VERSION.SDK_INT < 30) return null
+        if(Build.VERSION.SDK_INT < 30 || !captureAllowed(service)) return null
         return withTimeoutOrNull(3_000) {
             suspendCancellableCoroutine<Bitmap?> { continuation ->
+                if (!captureAllowed(service)) {
+                    continuation.resume(null)
+                    return@suspendCancellableCoroutine
+                }
                 service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor,
                     object : AccessibilityService.TakeScreenshotCallback {
                         override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
@@ -103,7 +115,8 @@ internal object CommerceScreenReader {
                             // Bitmap retains the buffer; static-page checks avoid a full CPU readback.
                             val frame=try { Bitmap.wrapHardwareBuffer(buffer,result.colorSpace) }
                                 finally { buffer.close() }
-                            if(continuation.isActive) continuation.resume(frame) else frame?.recycle()
+                            if(continuation.isActive && captureAllowed(service)) continuation.resume(frame)
+                            else { frame?.recycle(); if(continuation.isActive) continuation.resume(null) }
                         }
                         override fun onFailure(errorCode:Int) { if(continuation.isActive) continuation.resume(null) }
                     })

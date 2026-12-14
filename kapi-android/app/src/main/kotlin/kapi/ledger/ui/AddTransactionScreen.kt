@@ -1,7 +1,25 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class)
 package kapi.ledger.ui
 
 import android.net.Uri
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ExpandLess
+import kapi.ledger.container
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.material3.HorizontalDivider
+import kotlinx.coroutines.delay
 import kapi.ledger.diagnostics.DiagnosticLog as Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -15,26 +33,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,16 +82,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kapi.core.auto.SubWallet
 import kapi.core.llm.Direction
 import kapi.ledger.data.CategoryEntity
 import kapi.ledger.data.LedgerRepository
@@ -142,6 +169,11 @@ fun AddTransactionScreen(
     }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val ledgers by remember(context) {context.container.db.ledgerDao().observeAll()}
+        .collectAsStateWithLifecycle(initialValue=emptyList())
+    val resolvedLedger = ledgers.firstOrNull {it.id==ledgerId}
+    val ledgerName = resolvedLedger?.name ?: "待确认账本"
+    val tones = kapiVisual()
 
     var amount by rememberSaveable { mutableStateOf("") }
     var isExpense by rememberSaveable { mutableStateOf(true) }
@@ -181,15 +213,37 @@ fun AddTransactionScreen(
     LaunchedEffect(Unit) { /* 建议标签在输入时由 repo 提供（见下） */ }
     // 分类选择器（咔皮式下钻宫格）与系统键盘可见性
     var showCategoryPicker by remember { mutableStateOf(false) }
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var showAccountPicker by rememberSaveable { mutableStateOf(false) }
+    var showOptional by rememberSaveable { mutableStateOf(false) }
+    val density=LocalDensity.current
+    val imeBottom=WindowInsets.ime.getBottom(density)
+    val imeTarget=WindowInsets.imeAnimationTarget.getBottom(density)
+    val imeAnimating=imeBottom!=imeTarget
+    val imeVisible=maxOf(imeBottom,imeTarget)>0
+    val availableHeight=LocalConfiguration.current.screenHeightDp -
+        with(density) {maxOf(imeBottom,imeTarget).toDp().value}
+    val compactLargeIme=imeVisible && density.fontScale>=1.75f && availableHeight<535f
+    val focusManager=LocalFocusManager.current
+    val keyboard=LocalSoftwareKeyboardController.current
+    var showNumbers by rememberSaveable { mutableStateOf(true) }
+    var keyDeckHeightPx by remember {mutableIntStateOf(0)}
+    val navHeight=WindowInsets.navigationBars.getBottom(density)
+    val navRestPx=navHeight+with(density){8.dp.roundToPx()}
+    // This is the only IME reserve in this screen: reuse the measured numeric deck
+    // as the floor, or the current OS inset when it is larger. The invisible spacer
+    // hands off the same slot, never stacking an independent imePadding on top.
+    val dockReservePx=maxOf(imeBottom,if(imeVisible && showNumbers)keyDeckHeightPx else 0,navRestPx)
+    var directionNeedsReview by rememberSaveable { mutableStateOf(false) }
 
     // ---- 截图识别 ----
     /** 把识别出的草稿回填表单。两条识别路径共用：金额用「元」字符串回填，
      * 精度到分——不能拿 Long 除 100 再拼，那样 23.50 会变成 23.5 看着像小数点错了。 */
     fun applySuggestion(suggestion: kapi.ledger.data.BillScreenshotSuggestion, onDevice: Boolean) {
         val best = suggestion.draft
+        showOptional = true
         amount = Money.toYuanDisplay(best.amountMinor)
-        isExpense = best.direction != Direction.INCOME
+        directionNeedsReview = best.direction == Direction.UNKNOWN
+        if (!directionNeedsReview) isExpense = best.direction == Direction.EXPENSE
         merchant = best.merchant.orEmpty()
         note = best.note.orEmpty()
         categoryId = suggestion.categoryId
@@ -249,36 +303,49 @@ fun AddTransactionScreen(
     }
 
     val amountMinor = remember(amount) { parseAmountToMinor(amount) }
-    val canSave = (amountMinor ?: 0L) > 0 && manualAccounts.any { it.id == accountId } && !saving && recognize !is RecognizeState.Busy
+    val activeAccount = manualAccounts.firstOrNull { it.id == accountId }
+    // Accounts may be ready before the independent current-ledger record flow.
+    val canSave = (amountMinor ?: 0L) > 0 && activeAccount != null && resolvedLedger != null &&
+        !directionNeedsReview && !saving && recognize !is RecognizeState.Busy
 
-    Column(
-        // 同样不铺不透明底色，否则液态背景被盖死、玻璃退化成灰块。
-        // 「记一笔」是全屏模态页，但它仍然走 KapiRoot 的同一套背景。
-        //
-        // imePadding：edge-to-edge 下 adjustResize 不会自动给键盘让位，
-        // 商户/备注拉起系统键盘时它会整个盖在内容上——"键盘显示不全/内容
-        // 被吃掉"的根源。加 imePadding 后窗口内容随键盘上收。
-        modifier = modifier
-            .fillMaxSize()
-            .imePadding(),
-    ) {
-        PageHeader("记一笔", { if (!saving) onDone() }, close = true, backDescription = "关闭",
-            modifier = Modifier.statusBarsPadding(), trailing = {
-                AppIconButton(enabled = !saving && recognize !is RecognizeState.Busy, onClick = {
+    // Keep the one measured keyboard slot; shared chrome does not consume IME insets.
+    KapiPageSurface(modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
+        KapiScreenTitle("记一笔", onBack={ if (!saving) onDone() }, close=true, backLabel="关闭",
+            modifier=Modifier.statusBarsPadding(),trailing={
+                KapiIconAction(enabled=!saving && recognize !is RecognizeState.Busy,onClick={
                     recognize = RecognizeState.Idle
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) { Icon(Icons.Filled.ImageSearch, "从截图识别", tint = BrandDeep) }
+                }) { Icon(Icons.Filled.ImageSearch, "从截图识别", tint = tones.accent) }
             })
 
         // ---- 表单中段：可滚动 ----
         // 数字键盘必须**完整**可见（它是最常按的东西），所以它和保存键钉在
         // 底部，中段字段放进修不过的滚动区——内容总高超过一屏时滚上去看，
         // 键盘永远在。上一版没有这个分区，内容一多键盘就被顶出屏幕外。
+        val formScroll=rememberScrollState()
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
+                .clipToBounds()
+                .drawWithContent {
+                    drawContent()
+                    val range=formScroll.maxValue
+                    if(!imeVisible && range>0 && range<Int.MAX_VALUE) {
+                        val inset=8.dp.toPx()
+                        val track=(size.height-2*inset).coerceAtLeast(0f)
+                        val length=if(track==0f)0f else
+                            (track*size.height/(size.height+range))
+                                .coerceIn(minOf(20.dp.toPx(),track),minOf(42.dp.toPx(),track))
+                        if(length>0f) drawRoundRect(
+                            color=tones.secondary.copy(alpha=.34f),
+                            topLeft=Offset(size.width-7.dp.toPx(),inset+(track-length)*formScroll.value/range),
+                            size=Size(1.5.dp.toPx(),length),cornerRadius=CornerRadius(.75.dp.toPx()),
+                        )
+                    }
+                }
+                .verticalScroll(formScroll)
+                .padding(start=KapiPageMargin,end=KapiPageMargin,bottom=9.dp),
         ) {
 
             // The photo action stays available in the header; recognition feedback appears only after picking.
@@ -286,40 +353,56 @@ fun AddTransactionScreen(
                 RecognizeBar(state = recognize, cloudOnly = llmStore?.load()?.cloudOnlyScreenshots == true, onPick = {
                     recognize = RecognizeState.Idle
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }, onConfigure = onOpenLlmSettings)
+                }, onConfigure = onOpenLlmSettings, onManual = { recognize = RecognizeState.Idle; showNumbers = true })
                 Spacer(Modifier.height(12.dp))
             }
 
-            // ---- 金额 ----
-            Box(
-                Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (amount.isEmpty()) "0.00" else amount,
-                    style = AmountBig,
-                    maxLines = 1,
-                    modifier=Modifier.glassClickable {calculator=true}.testTag("add.calculator"),
-                    color = when {
-                        amount.isEmpty() -> InkSoft.copy(alpha = 0.75f)
-                        isExpense -> ExpenseRed
-                        else -> IncomeGreen
-                    },
+            KapiPanel(Modifier.fillMaxWidth(), prominent = true) {
+            Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=9.dp),
+                horizontalAlignment=Alignment.CenterHorizontally) {
+                KapiSegments(
+                    labels=listOf("支出","收入"),
+                    selectedIndex=if(directionNeedsReview)-1 else if(isExpense)0 else 1,
+                    onSelect={index->isExpense=index==0;directionNeedsReview=false},
+                    modifier=Modifier.widthIn(max=234.dp).fillMaxWidth(),
                 )
+                Text("金额（元）",style=MaterialTheme.typography.bodySmall,color=tones.secondary,
+                    modifier=Modifier.padding(top=6.dp))
+                KapiTapSurface(onClick={calculator=true},fill=Color.Transparent,
+                    modifier=Modifier.fillMaxWidth().heightIn(min=58.dp)
+                        .semantics {contentDescription="计算金额"}.testTag("add.calculator")) {
+                BoxWithConstraints(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
+                    val shownAmount=amount.ifEmpty {"0.00"}
+                    val widthFit=(maxWidth.value-12f)/((shownAmount.length.coerceAtLeast(1)*.67f+.56f)*density.fontScale)
+                    val size=widthFit.coerceIn(14f,57f).sp
+                    Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        Text("¥",style=AmountBig.copy(fontSize=size*.44f,lineHeight=size*.44f,
+                            fontWeight=FontWeight.Medium,letterSpacing=0.sp),color=tones.secondary,
+                            modifier=Modifier.alignByBaseline().clearAndSetSemantics {})
+                        Text(shownAmount,style=AmountBig.copy(fontSize=size,lineHeight=size,
+                            fontWeight=FontWeight.Medium,letterSpacing=(-.65).sp),maxLines=1,
+                            color=if(amount.isEmpty())tones.secondary else tones.ink,modifier=Modifier.alignByBaseline())
+                    }
+                }
+                }
+                FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(KapiControlGap,Alignment.CenterHorizontally)) {
+                    FlowShortcut("计算金额") {calculator=true}
+                    FlowShortcut(if(currencyJson==null)"外币换算" else "查看外币",
+                        Modifier.testTag("add.currency")) {currencyChooser=true}
+                    if(!imeVisible) FlowShortcut(if(showNumbers)"收起数字键盘" else "输入金额",quiet=true) {showNumbers=!showNumbers}
+                }
+                kapi.core.llm.CurrencyConversion.decode(currencyJson)?.let {fx->
+                    Text(fx.currency+" "+fx.originalAmount+" · "+when(fx.kind) {
+                        "IDENTIFIED"->"币种已确认";"SETTLED"->"人民币实付";else->"参考换算"
+                    },style=MaterialTheme.typography.bodySmall,color=tones.secondary)
+                }
             }
-            AppTextButton(onClick={currencyChooser=true},modifier=Modifier.align(Alignment.CenterHorizontally).testTag("add.currency")) {
-                Text(kapi.core.llm.CurrencyConversion.decode(currencyJson)?.let {it.currency+" "+it.originalAmount+" · "+(if(it.kind=="IDENTIFIED")"币种已确认" else if(it.kind=="SETTLED")"人民币实付" else "参考换算")} ?: "外币换算")
             }
-
-            // ---- 支出 / 收入 ----
-            Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                SegmentedTab("支出", isExpense, Modifier.weight(1f)) { isExpense = true }
-                SegmentedTab("收入", !isExpense, Modifier.weight(1f)) { isExpense = false }
+            if(directionNeedsReview) {
+                Spacer(Modifier.height(9.dp))
+                Banner(Brand,"没能判断是支出还是收入，请先选方向。")
             }
+            Spacer(Modifier.height(12.dp))
 
             categoryDecision?.let {decision->
                 Text(if(categoryManuallyPicked) "分类依据：你的本次选择" else "分类依据：${decision.reason}",style=MaterialTheme.typography.bodySmall,color=InkSoft)
@@ -329,146 +412,64 @@ fun AddTransactionScreen(
                     }
                 }
             }
-            // ---- 分类（咔皮式一行 + 下钻宫格）----
-            // 原来是横滑小 chips 墙：50 多个分类一屏只露 4 颗，滑动找类目
-            // 要划好几屏。咔皮的构造是一行式——「分类  支出：餐饮-快餐 ›」，
-            // 点击下钻进宫格选择器。这里照搬：行显示已选路径，宫格两级
-            // （大类图标 → 细类），选中即回填。
-            if (visibleCategories.isNotEmpty()) {
-                val selectedCat = visibleCategories.firstOrNull { it.id == categoryId }
-                val selectedPath = selectedCat?.let { c ->
-                    val parent = visibleCategories.firstOrNull { it.id == c.parentId }
-                    if (parent != null) parent.name + "/" + c.name else c.name
-                }
-                Spacer(Modifier.height(18.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp).clip(MaterialTheme.shapes.medium)
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .35f))
-                        .glassClickable { showCategoryPicker = true }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("分类", style = MaterialTheme.typography.bodyMedium, color = InkSoft)
-                    Spacer(Modifier.width(12.dp))
-                    if (selectedCat != null) {
-                        CategoryArtwork(selectedCat.name, selectedCat.icon, size = 25.dp)
-                        Spacer(Modifier.width(8.dp))
+            KapiPanel(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth()) {
+                FlowFormRow(
+                    title=if(resolvedLedger!=null)"记入：$ledgerName" else "正在确认入账账本",
+                    detail=activeAccount?.name?.let {"账户 · $it"} ?:
+                        if(manualAccounts.isEmpty())"没有可用的人民币账户" else "选择账户",
+                    action=if(manualAccounts.isEmpty())null else "全部账户",
+                    titleModifier=Modifier.testTag("add.ledger"),
+                    onClick=if(manualAccounts.isEmpty())null else { {showAccountPicker=true} },
+                )
+                if(visibleCategories.isNotEmpty()) {
+                    HorizontalDivider(color=tones.line,modifier=Modifier.padding(horizontal=15.dp))
+                    val selectedCat=visibleCategories.firstOrNull {it.id==categoryId}
+                    val selectedPath=selectedCat?.let {c->
+                        val parent=visibleCategories.firstOrNull {it.id==c.parentId}
+                        if(parent!=null) parent.name+" / "+c.name else c.name
                     }
-                    Text(
-                        selectedPath ?: "未选择",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (selectedCat != null) MaterialTheme.colorScheme.onSurface else InkFaint,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = InkFaint,
-                    )
+                    FlowFormRow("分类",selectedPath ?: "未选择",null) {showCategoryPicker=true}
                 }
             }
-
-            // ---- 账户 ----
-            // 子钱包（余额宝/零钱/花呗…）是自动记账铺的平台行，手动记一笔
-            // 默认**不显示**——十颗芯片的噪音（2026-10-03 用户反馈）。
-            // 默认只列主账户（现金/银行卡/支付宝/微信）+ 用户自建；当前选中
-            // 的恰好是子钱包时（识别回填）它单独保留；「子钱包」钮展开全部。
-            if (manualAccounts.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                SectionLabel("账户")
-                val subAccounts = manualAccounts.filter { it.id in SubWallet.ACCOUNT_IDS }
-                val primary = manualAccounts.filter { it.id !in SubWallet.ACCOUNT_IDS }
-                val selectedIsSub = subAccounts.any { it.id == accountId }
-                var showSubWallets by remember { mutableStateOf(selectedIsSub) }
-                val visibleAccounts = if (showSubWallets) manualAccounts else (subAccounts.filter { it.id == accountId } + primary).distinctBy { it.id }
-                val accountRowState = rememberLazyListState()
-                LaunchedEffect(accountId, visibleAccounts.map { it.id }) {
-                    val selected = visibleAccounts.indexOfFirst { it.id == accountId }
-                    if (selected >= 0) accountRowState.animateScrollToItem(selected)
-                }
-                LazyRow(
-                    state = accountRowState,
-                    contentPadding = PaddingValues(horizontal = 0.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(visibleAccounts, key = { it.id }) { a ->
-                        Chip(
-                            text = a.name,
-                            selected = a.id == accountId,
-                            tone = AccountTone,
-                            onClick = { accountId = a.id },
-                        )
-                    }
-                    if (subAccounts.isNotEmpty() && !showSubWallets) {
-                        item(key = "sub-toggle") {
-                            Chip(
-                                text = "子钱包 +${subAccounts.size}",
-                                selected = false,
-                                tone = AccountTone,
-                                onClick = { showSubWallets = true },
-                            )
-                        }
-                    }
-                }
-            } else {
-                Text("当前账本没有可用的人民币账户，请到设置的账户管理中调整。", color = InkSoft,
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 14.dp))
             }
-
-            Spacer(Modifier.height(16.dp))
-
-            // ---- 商户 / 备注 ----
-            CompactField(merchant, "商户（可留空）") { merchant = it }
-            Spacer(Modifier.height(8.dp))
-            CompactField(note, "备注（可留空）") { note = it }
-
-            // ---- 标签（可选，逗号分隔；跨分类聚合用）----
-            Spacer(Modifier.height(8.dp))
-            CompactField(tags, "标签（可选，逗号分隔）") { tags = it }
-
-            // ---- 时间 ----
-            Spacer(Modifier.height(10.dp))
-            val isToday = occurredAt.toLocalDate() == LocalDate.now()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .clickable {
-                        // 补记只需要「今天/昨天」两档。完整的日期选择器会把一个
-                        // 两秒钟的操作变成一屏表单，是这类 App 最常见的流失点。
-                        occurredAt = if (isToday) {
-                            LocalDateTime.now().minusDays(1)
-                        } else {
-                            LocalDateTime.now()
-                        }
+            Spacer(Modifier.height(7.dp))
+            KapiTapSurface(onClick={showOptional=!showOptional},fill=Color.Transparent,
+                modifier=Modifier.fillMaxWidth().semantics {selected=showOptional}) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=15.dp,vertical=7.dp),
+                horizontalArrangement=Arrangement.spacedBy(9.dp),verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                    Text("补充信息",style=MaterialTheme.typography.titleSmall,color=tones.ink)
+                    val entered=listOf(merchant,note,tags).count {it.isNotBlank()}
+                    Text(if(entered==0)"商户、备注、标签、时间" else "已填 $entered 项",
+                        style=MaterialTheme.typography.bodySmall,color=tones.secondary)
+                }
+                Icon(if(showOptional)Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription=if(showOptional)"收起补充信息" else "展开补充信息",
+                    tint=tones.secondary,modifier=Modifier.size(20.dp))
+            }
+            }
+            if(showOptional) {
+                CompactField(merchant, "商户（可留空）", imeSettled=!imeAnimating) { merchant=it }
+                Spacer(Modifier.height(8.dp))
+                CompactField(note, "备注（可留空）", imeSettled=!imeAnimating) { note=it }
+                Spacer(Modifier.height(8.dp))
+                CompactField(tags, "标签（可选，逗号分隔）", imeSettled=!imeAnimating) { tags=it }
+                Spacer(Modifier.height(10.dp))
+                val isToday=occurredAt.toLocalDate()==LocalDate.now()
+                KapiPanel(Modifier.fillMaxWidth()) {
+                    FlowFormRow("时间",TIME_FMT.format(occurredAt),
+                        if(isToday)"改成昨天" else "改回今天") {
+                        occurredAt=if(isToday)LocalDateTime.now().minusDays(1) else LocalDateTime.now()
                     }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("时间", style = MaterialTheme.typography.bodyMedium, color = InkSoft)
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    TIME_FMT.format(occurredAt),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    if (isToday) "改成昨天" else "改回今天",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Brand,
-                )
+                }
             }
         }
 
         // ---- 保存（钉底，永远可见）----
         fun snapshotSave(minor: Long): suspend () -> Unit {
             val expense = isExpense; val account = accountId; val category = categoryId
+            val ledgerAtClick=ledgerId
             val memo = note; val counterparty = merchant; val at = localDateTimeToMillis(occurredAt)
             val labels = tags.split("，", ",").map { it.trim() }.filter { it.isNotEmpty() }
             val source = if (categoryManuallyPicked) "MANUAL" else recognizedSource
@@ -476,6 +477,7 @@ fun AddTransactionScreen(
             val originalCurrencyText=currencyCaptureText
             val fx=currencyJson?.takeIf {kapi.core.llm.CurrencyConversion.decode(it)?.baseAmountMinor==minor}
             return {
+                check(vm.selectedLedger.value==ledgerAtClick) {"账本已切换，请核对账户后再保存"}
                 check(originalCurrencyText==null || fx!=null) {"请先核对币种与人民币金额"}
                 check(categoryManuallyPicked || categoryDecision?.needsReview!=true) {"请先核对并选择分类"}
                 vm.saveTransaction(
@@ -499,12 +501,70 @@ fun AddTransactionScreen(
 
         var showDupConfirm by remember { mutableStateOf(false) }
         var dupTxn by remember { mutableStateOf<kapi.ledger.data.TxnEntity?>(null) }
-        saveError?.let { Text(it, color = ExpenseRed, style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
-        AppPrimaryButton(
+        val saveHint=saveError ?: when {
+            saving || recognize is RecognizeState.Busy -> null
+            directionNeedsReview -> "选择支出或收入后可保存"
+            amount.isEmpty() -> "输入金额后可保存"
+            amountMinor==null || amountMinor<=0L ->
+                "请输入大于 0 的金额，最多保留两位小数"
+            resolvedLedger==null -> "正在确认入账账本，确认后可保存"
+            activeAccount==null -> "选择本账本的账户后可保存"
+            else -> null
+        }
+        // The form can scroll, but the commitment the button represents must not
+        // scroll away. Keep the amount, direction and destination in the fixed area.
+        KapiPanel(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(top=3.dp)) {
+        if(canSave && amountMinor!=null) {
+            val amountStyle=MaterialTheme.typography.titleSmall.copy(fontFeatureSettings="tnum")
+            val amountLabel=(if(isExpense)"支出 " else "收入 ")+"¥"+Money.toYuanDisplay(amountMinor)
+            // Direction is explicit; the stored amount stays a positive magnitude.
+            val opticalAmount=buildAnnotatedString {
+                append(if(isExpense)"支出 " else "收入 ")
+                withStyle(SpanStyle(fontSize=amountStyle.fontSize*.87f,fontWeight=FontWeight.Medium,color=tones.secondary)) {
+                    append("¥")
+                }
+                append(Money.toYuanDisplay(amountMinor))
+            }
+            val accountName=activeAccount?.name.orEmpty()
+            val footer=Modifier.fillMaxWidth().padding(horizontal=KapiPageMargin,vertical=5.dp).testTag("add.saveContext")
+            if(density.fontScale>=1.55f || amountLabel.length>15) {
+                Column(footer,verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                    Text(opticalAmount,style=amountStyle,fontWeight=FontWeight.SemiBold,
+                        color=tones.ink)
+                    FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text("入账到：$ledgerName",style=MaterialTheme.typography.bodySmall,color=tones.ink)
+                        Text("账户：$accountName",style=MaterialTheme.typography.bodySmall,color=tones.secondary)
+                    }
+                }
+            } else {
+                Row(footer,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Text(opticalAmount,style=amountStyle,fontWeight=FontWeight.SemiBold,
+                        color=tones.ink,modifier=Modifier.weight(1f))
+                    Column(Modifier.weight(1f),horizontalAlignment=Alignment.End) {
+                        Text("入账到：$ledgerName",style=MaterialTheme.typography.bodySmall,color=tones.ink)
+                        Text("账户：$accountName",style=MaterialTheme.typography.bodySmall,color=tones.secondary)
+                    }
+                }
+            }
+        }
+        saveHint?.let {
+            Text(it,color=if(saveError!=null) ExpenseRed else InkSoft,style=MaterialTheme.typography.bodySmall,
+                modifier=Modifier.padding(horizontal=KapiPageMargin,vertical=4.dp)
+                    .semantics {if(saveError!=null)liveRegion=LiveRegionMode.Polite},
+                maxLines=2,overflow=TextOverflow.Ellipsis)
+        }
+        KapiVisualAction(
             onClick = {
-                if (!canSave || saving) return@AppPrimaryButton
-                val minor = amountMinor ?: return@AppPrimaryButton
+                if (!canSave || saving) return@KapiVisualAction
+                if(compactLargeIme) {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                    return@KapiVisualAction
+                }
+                // No ledger action on a tap while the platform is moving the keyboard slot.
+                if(imeAnimating) return@KapiVisualAction
+                val minor = amountMinor ?: return@KapiVisualAction
                 val operation = snapshotSave(minor)
                 val counterparty = merchant.trim(); val direction = if (isExpense) "EXPENSE" else "INCOME"
                 val at = localDateTimeToMillis(occurredAt)
@@ -527,20 +587,18 @@ fun AddTransactionScreen(
                   } catch (e: Throwable) { showSaveError(e) } finally { saving = false }
                 }
             },
-            enabled = canSave,
-            shape = MaterialTheme.shapes.medium,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Brand,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                disabledContentColor = InkFaint,
-            ),
+            enabled = canSave && (!imeAnimating || compactLargeIme),
+            tone=KapiActionTone.Primary,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal=KapiPageMargin)
                 .heightIn(min = 50.dp),
         ) {
-            Text(if (saving) "保存中…" else "保存", style = MaterialTheme.typography.titleMedium)
+            Text(when {
+                saving -> "保存中…"
+                compactLargeIme && canSave -> "收起键盘，核对后保存"
+                else -> "保存"
+            }, style=MaterialTheme.typography.titleMedium)
         }
 
         if (showDupConfirm && dupTxn != null) {
@@ -575,9 +633,9 @@ fun AddTransactionScreen(
 
         // 自定义数字键盘与系统键盘互斥：商户/备注拉起系统键盘时把数字盘
         // 收起来——两块键盘叠在一屏，既挤又会让系统键盘显示不全。
-        if (!imeVisible) {
-            Spacer(Modifier.height(12.dp))
+        if (!imeVisible && showNumbers) {
             Keypad(
+                modifier=Modifier.onSizeChanged { keyDeckHeightPx=it.height },
                 onDigit = { d ->
                     amount = when {
                         d == "." && amount.contains(".") -> amount
@@ -589,10 +647,32 @@ fun AddTransactionScreen(
                 onDelete = { amount = amount.dropLast(1) },
             )
         } else {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(with(density){dockReservePx.toDp()}))
         }
+        } // measured fixed dock
+        } // shared dock surface
+    }
     }
 
+    if(showAccountPicker) {
+        FormDialog(
+            onDismissRequest={showAccountPicker=false},
+            title={Text("选择账户")},
+            text={
+                Column(Modifier.fillMaxWidth().heightIn(max=320.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Text("只显示「$ledgerName」可用的人民币账户",style=MaterialTheme.typography.bodySmall,color=InkSoft)
+                    manualAccounts.forEach { account ->
+                        ChoiceChip(selected=account.id==accountId,onClick={
+                            accountId=account.id;showAccountPicker=false
+                        },label={Text(account.name)},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp))
+                    }
+                }
+            },
+            confirmButton={},
+            dismissButton={DialogDismissButton(onClick={showAccountPicker=false}){Text("返回")}},
+        )
+    }
     if(calculator)AmountCalculatorSheet(amount,{calculator=false}){amount=it;currencyJson=null;calculator=false}
     if(currencyChooser)CurrencyConversionSheet(currencyJson,localDateTimeToMillis(occurredAt),foreignCode,foreignAmount,{currencyChooser=false}) {
         currencyJson=it?.encode();it?.let {fx->amount=Money.toYuanDisplay(fx.baseAmountMinor)};currencyChooser=false
@@ -625,50 +705,61 @@ fun AddTransactionScreen(
 }
 
 @Composable
-private fun SegmentedTab(
-    text: String,
-    selected: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent)
-            .glassClickable { onClick() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleMedium,
-            color = if (selected) MaterialTheme.colorScheme.onSurface else InkSoft,
-        )
+private fun FlowShortcut(title:String,modifier:Modifier=Modifier,quiet:Boolean=false,onClick:()->Unit) {
+    KapiVisualAction(onClick=onClick,modifier=modifier.heightIn(min=48.dp),
+        tone=if(quiet)KapiActionTone.Quiet else KapiActionTone.Secondary,
+        contentPadding=PaddingValues(horizontal=8.dp,vertical=4.dp)) {
+        Text(title,style=MaterialTheme.typography.labelMedium)
     }
 }
 
-/**
- * 截图识别入口 + 结果横幅。
- *
- * 状态全部在这个组件里表达，不去改表单本身：识别失败绝不能让用户已经手输的
- * 金额消失。所以 [RecognizeState.Fail] 只显示一句话，表单一个字段都不动。
- */
+@Composable
+private fun FlowFormRow(
+    title:String,detail:String,action:String?,titleModifier:Modifier=Modifier,
+    onClick:(()->Unit)?=null,
+) {
+    val tones=kapiVisual()
+    val stackAction=action!=null && LocalDensity.current.fontScale>=1.6f
+    val content: @Composable () -> Unit = {
+    Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(horizontal=15.dp,vertical=8.dp),
+        horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically) {
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            Text(title,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold,
+                color=tones.ink,modifier=titleModifier)
+            Text(detail,style=MaterialTheme.typography.bodySmall,color=tones.secondary)
+            if(stackAction) Text(requireNotNull(action),style=MaterialTheme.typography.labelMedium,color=tones.accent)
+        }
+        if(action!=null && !stackAction) Text(action,style=MaterialTheme.typography.labelMedium,color=tones.accent)
+        if(onClick!=null)Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,contentDescription=null,
+            tint=tones.secondary,modifier=Modifier.size(17.dp))
+    }
+    }
+    if(onClick==null) content()
+    else KapiTapSurface(onClick=onClick,modifier=Modifier.fillMaxWidth(),fill=Color.Transparent) {content()}
+}
+
 @Composable
 private fun RecognizeBar(
     state: RecognizeState,
     cloudOnly: Boolean,
     onPick: () -> Unit,
     onConfigure: () -> Unit,
+    onManual: () -> Unit,
 ) {
+    val visual=kapiVisual()
     when (state) {
-        is RecognizeState.Busy -> Banner(Brand, state.message)
+        is RecognizeState.Busy -> Banner(visual.accent, state.message)
         is RecognizeState.Fail -> {
-            Banner(ExpenseRed, state.detail)
-            AppTextButton(onClick = onConfigure) { Text("云端识别设置") }
+            Banner(ExpenseRed, state.detail.substringBefore("。配置云端大模型") +
+                if (state.detail.contains("。配置云端大模型")) "。可以手动填金额，或换图重试。" else "")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                KapiVisualAction(onClick=onManual,tone=KapiActionTone.Secondary) { Text("手动填写") }
+                KapiVisualAction(onClick=onConfigure,tone=KapiActionTone.Quiet) { Text("云端设置（可选）") }
+            }
         }
         is RecognizeState.Done -> {
             val low = state.draft.confidence < 0.5
-            Banner(if (low) ExpenseRed else Brand, buildString {
+            Banner(if (low) ExpenseRed else visual.accent, buildString {
                 append(if (state.onDevice) "端侧识别出来了" else "云端识别出来了")
                 state.draft.merchant?.let { append(" · $it") }
                 append(if (low) "。把握不大，麻烦核一下金额和分类" else "，核一下再保存")
@@ -697,21 +788,16 @@ private fun RecognizeBar(
     }
     if (state !is RecognizeState.Busy) {
         if (state != RecognizeState.Idle) Spacer(Modifier.height(8.dp))
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surface).glassClickable { onPick() }
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Filled.ImageSearch, contentDescription = null, tint = Brand, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(if (state == RecognizeState.Idle) "从截图识别" else "重新选图",
-                    style = MaterialTheme.typography.bodyLarge, color = Ink)
-                Text(if (cloudOnly) "直接使用已配置的云端模型；核对后保存" else "先在手机上识别，无需配置云端；核对后保存",
-                    style = MaterialTheme.typography.bodySmall, color = InkFaint)
-            }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = InkFaint)
+        KapiPanel(Modifier.fillMaxWidth()) {
+            KapiVisualRow(
+                title=if(state==RecognizeState.Idle)"从截图识别" else "重新选图",
+                subtitle=if(cloudOnly)"直接使用已配置的云端模型；核对后保存"
+                    else "先在手机上识别，无需配置云端；核对后保存",
+                onClick=onPick,leading={
+                    Icon(Icons.Filled.ImageSearch,contentDescription=null,tint=visual.accent,
+                        modifier=Modifier.size(20.dp))
+                },
+            )
         }
     }
 }
@@ -739,121 +825,42 @@ private fun Banner(color: Color, text: String) {
 }
 
 @Composable
-private fun SectionLabel(text: String) {    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = InkFaint,
-        modifier = Modifier.padding(bottom = 6.dp),
-    )
-}
-
-@Composable
-private fun Chip(
-    text: String,
-    selected: Boolean,
-    tone: CategoryTone,
-    onClick: () -> Unit,
-) {
-    // 未选中时也保留一层很淡的分类色底 + 彩色字：分类色是这个 App 里唯一
-    // 跨页面一致的东西，用户在统计页认的是颜色，这里不给色就等于断掉这条线索。
-    // 选中靠「底色更实 + 描边 + 加粗」三重区分，不只靠颜色（色觉障碍也要能看出）。
-    val border = if (selected) 1.5.dp else 1.dp
-    val borderColor = if (selected) tone.base else tone.base.copy(alpha = 0.20f)
-    val container = if (selected) tone.base.copy(alpha = 0.22f) else tone.base.copy(alpha = 0.09f)
-    val content = if (selected) tone.base else tone.base.copy(alpha = 0.82f)
-    Row(
-        modifier = Modifier
-            .heightIn(min = 44.dp)
-            .clip(MaterialTheme.shapes.small)
-            .background(container)
-            .border(border, borderColor, MaterialTheme.shapes.small)
-            .glassClickable { onClick() }
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        // 图标和文字同色。分类一多（内置 11 个支出 + 6 个收入）就横着滚，
-        // 全靠文字的话第一屏和第二屏长得一样；图标让每一颗 chip 一眼可辨。
-        // chip 高度只有 34dp，图标给 15dp 再高一点字就被挤到贴边了。
-        //
-        // 有 emoji（对标咔皮的彩色分类图标）优先 emoji——🍳🧋⛽ 的辨识度比
-        // 一排同款单色线性图标高得多。emoji 表没收录的名字（账户四件套、
-        // 自建分类）退回矢量图标，别硬塞问号。
-        val emoji = CategoryEmoji.emojiOf(text)
-        if (emoji != null) {
-            Text(
-                text = emoji,
-                fontSize = 15.sp,
-                maxLines = 1,
-            )
-        } else {
-            Icon(
-                imageVector = CategoryIcons.of(text),
-                contentDescription = null,
-                tint = content,
-                modifier = Modifier.size(15.dp),
-            )
-        }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = content,
-        )
+private fun CompactField(value:String,label:String,imeSettled:Boolean,onChange:(String)->Unit) {
+    val bringIntoView=remember {BringIntoViewRequester()}
+    var focused by remember {mutableStateOf(false)}
+    LaunchedEffect(focused,imeSettled) {
+        if(focused && imeSettled) {delay(75);bringIntoView.bringIntoView()}
     }
-}
-
-@Composable
-private fun CompactField(value: String, label: String, onChange: (String) -> Unit) {
     FormField(
         value = value,
         onValueChange = onChange,
-        placeholder = {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = InkFaint)
-        },
+        label = {Text(label,style=MaterialTheme.typography.bodyMedium)},
         singleLine = true,
         shape = MaterialTheme.shapes.medium,
         textStyle = MaterialTheme.typography.bodyLarge,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView)
+            .onFocusChanged {focused=it.isFocused},
     )
 }
 
 @Composable
-private fun Keypad(onDigit: (String) -> Unit, onDelete: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            // 必须避开系统导航条。edge-to-edge 之后键盘贴着屏幕底边画，
-            // 最后一排的「0 / ⌫」会被手势条压住——而这两个恰恰是记账时最常按的键。
-            .navigationBarsPadding()
-    ) {
-        for (rowKeys in KEYPAD) {
-            Row(Modifier.fillMaxWidth()) {
-                for (key in rowKeys) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(58.dp)
-                            .clickable { if (key == "del") onDelete() else onDigit(key) },
-                        contentAlignment = Alignment.Center,
+private fun Keypad(modifier:Modifier=Modifier,onDigit:(String)->Unit,onDelete:()->Unit) {
+    val tones=kapiVisual()
+    Column(modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=KapiPageMargin,vertical=8.dp),
+        verticalArrangement=Arrangement.spacedBy(5.dp)) {
+        for(rowKeys in KEYPAD) {
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                for(key in rowKeys) {
+                    KapiTapSurface(
+                        modifier=Modifier.weight(1f).heightIn(min=48.dp),
+                        onClick={if(key=="del")onDelete() else onDigit(key)},
+                        fill=if(key=="del")tones.activeFill else tones.raised,
+                        strong=true,
                     ) {
-                        if (key == "del") {
-                            Icon(
-                                Icons.Outlined.Backspace,
-                                contentDescription = "删除",
-                                tint = InkSoft,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        } else {
-                            Text(
-                                text = key,
-                                fontSize = 24.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
+                        if(key=="del") Icon(Icons.Outlined.Backspace,contentDescription="删除",
+                            tint=tones.accent,modifier=Modifier.size(20.dp))
+                        else Text(key,style=AmountBig.copy(fontSize=23.sp),color=tones.ink,
+                            modifier=Modifier.padding(vertical=3.dp))
                     }
                 }
             }

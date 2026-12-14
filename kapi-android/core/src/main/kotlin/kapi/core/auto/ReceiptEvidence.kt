@@ -9,8 +9,9 @@ import kapi.core.llm.ScreenshotBillParser
 /** One field-level decision for native text, local OCR, routing and the review UI.
  * Values are private evidence. Only enum names/counts belong in diagnostics. */
 object ReceiptEvidence {
-    const val VERSION="receipt-evidence-20261214-r2"
-    enum class Field { PAID_AMOUNT, ORIGINAL_AMOUNT, CURRENCY, STATUS, MERCHANT, PAYMENT_TIME, PAYMENT_ID, ACCOUNT }
+    const val VERSION="receipt-evidence-20261214-r3"
+    const val AMOUNT_REVIEW_TAG = "证据金额待核对\n"
+    enum class Field { PAID_AMOUNT, ORIGINAL_AMOUNT, CURRENCY, STATUS, MERCHANT, PAYMENT_TIME, PAYMENT_ID, ACCOUNT, DIRECTION }
     enum class Confidence { VERIFIED, REFERENCE, MISSING, UNVERIFIED, CONFLICT }
     enum class Verdict { READY, REVIEW, WAIT, REJECT }
     enum class Reason { COMPLETE, FIELDS_NEED_REVIEW, LOADING, EMPTY, NOT_WALLET, WRONG_PAGE,
@@ -31,7 +32,7 @@ object ReceiptEvidence {
         val reviewMessage:String? get()=reviewFields.takeIf {it.isNotEmpty()}?.joinToString("、") {when(it) {
             Field.MERCHANT->"商户名称";Field.PAYMENT_TIME->"交易时间";Field.CURRENCY->"币种与人民币金额"
             Field.ACCOUNT->"收付款账户";Field.STATUS->if("部分退款" in text)"部分退款，按原支出核对，退款到账另记" else "交易状态";Field.PAID_AMOUNT->"实付金额"
-            Field.PAYMENT_ID->"交易凭证";Field.ORIGINAL_AMOUNT->"原币金额"
+            Field.PAYMENT_ID->"交易凭证";Field.ORIGINAL_AMOUNT->"原币金额";Field.DIRECTION->"收支方向"
         }}?.let {"请核对：$it"}
         fun fact(field:Field)=fields[field] ?: Fact(null,Confidence.MISSING)
     }
@@ -49,6 +50,9 @@ object ReceiptEvidence {
             Assessment(pkg,text,verdict,reason,fields.toMap(),p,t,id,detail,completion,reviews.toSet(),proof)
         if(pkg !in walletPackages)return result(Verdict.REJECT,Reason.NOT_WALLET)
         if(text.isBlank())return result(Verdict.WAIT,Reason.EMPTY)
+        PaymentGate.hardBoundaryProblem(raw)?.let {why->
+            return result(Verdict.REJECT,if(why.startsWith("流水列表"))Reason.MULTIPLE_PAYMENTS else Reason.NOT_SETTLED)
+        }
         if(!PaymentGate.hasAmount(text) && lines.any {it.contains("加载中")})return result(Verdict.WAIT,Reason.LOADING)
         if(text.length>8000)return result(Verdict.REJECT,Reason.WRONG_PAGE)
         if(PaymentGate.authenticationPending(text))return result(Verdict.REJECT,Reason.AUTHENTICATION)
@@ -80,24 +84,39 @@ object ReceiptEvidence {
         val shape=PaymentShape.inspect(candidate.lines().map {PaymentShape.Node(it)})
         val initial=if(foreign!=null)foreign.preview().let {LocalTextParser.LocalParseResult(listOf(it.amountMinor),it.direction,it.merchant,it.occurredAt,it.confidence)}
             else LocalTextParser.parse((shape as? PaymentShape.Verdict.OneTransaction)?.text ?: candidate,now)
+        val provider=PaymentId.importIdentity(text)
+        val detail=PaymentPageIdentity.isDetail(text) || peer!=null || refund!=null || bank!=null ||
+            (provider!=null && statusLabels.any(text::contains) && methods.any(text::contains))
         val amount=initial?.best?.amountMinor
         val resolveMerchant=pkg in WalletPaymentCompletion.packages && settled && foreign==null &&
             peer==null && refund==null && completed==null && initial?.direction==Direction.EXPENSE &&
             !WechatQrCounterparty.hasConflictingRecipients(text) && WechatQrCounterparty.read(text)==null &&
             lines.none { row->listOf("对方账户","转账备注","红包说明","转账单号","还款到").any { row.startsWith(it) } }
         val resolved=if(resolveMerchant && amount!=null)
-            WalletReceiptRecognition.merchant(pkg,lines,initial?.merchant,amount) else null
-        val p=if(resolved==null)initial else initial?.copy(merchant=resolved.name)
+            WalletReceiptRecognition.merchant(pkg,lines,null,amount) else null
+        val choice=WalletMerchantEvidence.choose(pkg,lines,order,settled,detail,initial,completed,peer,refund)
+        // Preserve verified storefronts from reversed Alipay nodes and OCR. Do not
+        // promote an arbitrary parser fallback or a peer nickname to a store.
+        val merchantEvidence=when {
+            choice.label=="个人交易" -> choice
+            resolved?.conflict==true -> WalletMerchantEvidence.Choice(null,Confidence.CONFLICT)
+            resolved?.name!=null -> WalletMerchantEvidence.Choice(resolved.name,Confidence.VERIFIED,"账单商户")
+            else -> choice
+        }
+        // Keep only a structured outgoing transfer label for display and
+        // matching. It is not evidence of a shop or of a spending category.
+        val party = if (merchantEvidence.label=="个人交易" && refund==null &&
+            initial?.direction==Direction.EXPENSE) {
+            peer?.merchant ?: initial.merchant?.takeIf { completed?.kind==WalletPaymentCompletion.Kind.TRANSFER }
+        } else null
+        val p=initial?.copy(merchant=merchantEvidence.name ?: party)
         if(wallet.refunded && p?.direction==Direction.EXPENSE)return result(Verdict.REJECT,Reason.NOT_SETTLED)
         val direction=p?.direction ?: Direction.UNKNOWN
         val time=TransactionTime.resolve(candidate,now,direction.name)
-        val provider=PaymentId.importIdentity(text)
         val identity=provider?.let {Identity(it,direction.name)}
         fields[Field.PAYMENT_ID]=Fact(provider,if(provider!=null)Confidence.VERIFIED else Confidence.MISSING)
-        val detail=PaymentPageIdentity.isDetail(text) || peer!=null || refund!=null || bank!=null ||
-            (provider!=null && statusLabels.any(text::contains) && methods.any(text::contains))
-        val merchant=p?.merchant?.takeUnless {it.isBlank() || MerchantName.isInterfaceLabel(it)}
-        fields[Field.MERCHANT]=Fact(merchant,when {resolved?.conflict==true->Confidence.CONFLICT;merchant!=null->Confidence.VERIFIED;else->Confidence.MISSING})
+        val merchant=merchantEvidence.name
+        fields[Field.MERCHANT]=merchantEvidence.fact()
         fields[Field.PAYMENT_TIME]=Fact(time.selectedAt.takeIf {time.source in setOf("PAYMENT","REFUND") && !time.requiresReview}?.toString(),
             if(time.source in setOf("PAYMENT","REFUND") && !time.requiresReview)Confidence.VERIFIED else Confidence.UNVERIFIED,time.source)
         val method=methods.firstNotNullOfOrNull {label->ScreenFields.valueNear(lines,label,order)}
@@ -107,7 +126,7 @@ object ReceiptEvidence {
             fields[Field.ORIGINAL_AMOUNT]=Fact(foreign.amount,Confidence.VERIFIED)
             fields[Field.CURRENCY]=Fact(foreign.currency,if(foreign.currency!=null)Confidence.VERIFIED else Confidence.UNVERIFIED)
             reviews+=Field.CURRENCY
-            if(merchant==null)reviews+=Field.MERCHANT
+            if(merchant==null && merchantEvidence.label!="个人交易")reviews+=Field.MERCHANT
             if(detail && fields[Field.PAYMENT_TIME]?.confidence!=Confidence.VERIFIED)reviews+=Field.PAYMENT_TIME
             return result(Verdict.REVIEW,Reason.FIELDS_NEED_REVIEW,p,time,identity,detail,completed!=null)
         }
@@ -120,6 +139,20 @@ object ReceiptEvidence {
         if(amount!=null && amount>0)ForeignReceipt.fromSettlement(text,amount,time.selectedAt)?.let {fx->
             fields[Field.ORIGINAL_AMOUNT]=Fact(fx.currency+" "+fx.originalAmount,Confidence.REFERENCE,"原价")}
         if(shape is PaymentShape.Verdict.ManyTransactions)return result(Verdict.REJECT,if(PaymentGate.hasAmount(text))Reason.MULTIPLE_PAYMENTS else Reason.AMOUNT_UNVERIFIED,p,time,identity,detail,completed!=null)
+        if(p!=null && amount!=null && amount>0 && (p.amountConflict || direction==Direction.UNKNOWN)) {
+            val actualProof = settled && detail && shape is PaymentShape.Verdict.OneTransaction &&
+                PaymentId.authoritative(text)!=null && (method!=null || fields[Field.PAYMENT_TIME]?.confidence==Confidence.VERIFIED) &&
+                PaymentGate.screenVerdict(candidate,pkg)==PaymentGate.Verdict.LooksLikePayment
+            if(actualProof && (p.amountConflict || unique)) {
+                fields[Field.DIRECTION]=Fact(null,Confidence.UNVERIFIED)
+                reviews+=Field.DIRECTION
+                if(p.amountConflict) {
+                    fields[Field.PAID_AMOUNT]=Fact(null,Confidence.CONFLICT)
+                    reviews+=Field.PAID_AMOUNT
+                }
+                return result(Verdict.REVIEW,if(p.amountConflict)Reason.AMOUNT_CONFLICT else Reason.DIRECTION_CONFLICT,p,time,identity,detail,completed!=null)
+            }
+        }
         if(!unique || amount==null || amount<=0 || direction==Direction.UNKNOWN)return result(Verdict.REJECT,Reason.AMOUNT_UNVERIFIED,p,time,identity,detail,completed!=null)
         if(!settled)return result(if(lines.any {it.contains("加载中")})Verdict.WAIT else Verdict.REJECT,
             if(lines.any {it.contains("加载中")})Reason.LOADING else Reason.STATUS_UNVERIFIED,p,time,identity,detail,completed!=null)
@@ -132,7 +165,7 @@ object ReceiptEvidence {
             PaymentGate.verdict(candidate)==PaymentGate.Verdict.LooksLikePayment
         val gate=PaymentGate.screenVerdict(candidate,pkg)
         if(gate!=PaymentGate.Verdict.LooksLikePayment && !proof)return result(Verdict.REJECT,Reason.WRONG_PAGE,p,time,identity,detail,completed!=null)
-        if(merchant==null)reviews+=Field.MERCHANT
+        if(merchant==null && merchantEvidence.label!="个人交易")reviews+=Field.MERCHANT
         if(detail && fields[Field.PAYMENT_TIME]?.confidence!=Confidence.VERIFIED)reviews+=Field.PAYMENT_TIME
         return result(if(reviews.isEmpty())Verdict.READY else Verdict.REVIEW,
             if(reviews.isEmpty())Reason.COMPLETE else Reason.FIELDS_NEED_REVIEW,p,time,identity,detail,completed!=null,proof)

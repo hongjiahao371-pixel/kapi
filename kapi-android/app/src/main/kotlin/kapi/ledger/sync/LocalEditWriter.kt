@@ -75,6 +75,9 @@ class LocalEditWriter(private val db: KapiDatabase,private val familyIdentity:((
         val conversion=currencyConversionJson?.let {requireNotNull(kapi.core.llm.CurrencyConversion.decode(it)) {"外币信息无效"}.validate(amountMinor).encode()}
             ?: captureText?.let {kapi.core.auto.ForeignReceipt.fromSettlement(it,amountMinor,occurredAt)?.encode()}
         require(conversion!=null || captureText==null || kapi.core.auto.ForeignReceipt.review(captureText,occurredAt)==null) {"请先核对币种和人民币金额"}
+        require(captureText?.startsWith(kapi.core.auto.ReceiptEvidence.AMOUNT_REVIEW_TAG)!=true || amountMinor>0) {
+            "实付金额有冲突，请先手动输入实际人民币金额"
+        }
         require(amountMinor >= 0) { "amountMinor 是分单位的非负整数，收到 $amountMinor" }
         require(direction in setOf("INCOME", "EXPENSE")) { "新账必须明确收支或划转方向" }
         require(db.accountDao().byId(accountId)?.let { !it.deleted && it.currency=="CNY" && it.availableIn(ledgerId) }==true) { "请选择适用于当前账本的人民币账户" }
@@ -86,7 +89,7 @@ class LocalEditWriter(private val db: KapiDatabase,private val familyIdentity:((
                 "原账单状态已变化，请重新核对"
             }
             require(externalKey == null || old.externalKey == null || old.externalKey == externalKey) { "交易号与原账单不一致" }
-            require(externalKey == null || db.txnDao().byExternalKey(externalKey,direction)?.id in setOf(null,old.id)) { "相同交易号已存在" }
+            require(externalKey == null || db.txnDao().byExternalKey(ledgerId,externalKey,direction)?.id in setOf(null,old.id)) { "相同交易号已存在" }
             val reviewed = old.copy(amountMinor=amountMinor, accountId=accountId, occurredAt=occurredAt,
                 merchant=merchant?.trim(), note=note?.trim(), categoryId=categoryId, source=source, confidence=confidence,
                 externalKey=externalKey ?: old.externalKey,
@@ -105,7 +108,7 @@ class LocalEditWriter(private val db: KapiDatabase,private val familyIdentity:((
             db.txnDao().update(stored); saveLamport(clock.current)
             return@withTransaction stored
         }
-        if(!externalKey.isNullOrBlank()) require(db.txnDao().byExternalKey(externalKey,direction)==null) { "相同交易号已存在，请检查原账单或回收站" }
+        if(!externalKey.isNullOrBlank()) require(db.txnDao().byExternalKey(ledgerId,externalKey,direction)==null) { "相同交易号已存在，请检查原账单或回收站" }
         kapi.core.llm.CurrencyConversion.decode(conversion)?.let {fx->
             if(!merchant.isNullOrBlank()) {
                 val possible=db.txnDao().foreignIdentityCandidates(ledgerId,merchant,occurredAt,direction)

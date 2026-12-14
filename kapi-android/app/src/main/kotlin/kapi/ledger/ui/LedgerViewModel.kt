@@ -37,6 +37,7 @@ data class LedgerUiState(
     val lastError: String? = null,
     val loaded: Boolean = false,
     val ledgerId: String = LedgerRepository.DEFAULT_LEDGER_ID,
+    val pendingFamilyJoin: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -72,6 +73,7 @@ class LedgerViewModel(
         base.copy(
             pendingCount = pending,
             isPaired = sync.isPaired,
+            pendingFamilyJoin = sync.pendingFamilyJoin,
             lastSyncAt = syncState?.lastSyncAt ?: 0L,
             lastError = syncState?.lastError,
         )

@@ -31,6 +31,24 @@ class DraftConfirmationTest {
   while(model.busy.value && SystemClock.uptimeMillis()<deadline) SystemClock.sleep(20)
   assertFalse("Queue remained busy",model.busy.value)
  }
+ @Test fun snapshotDiscardSkipsNewAndUpdatedDrafts()=runBlocking<Unit> {exercise {db,model->
+  val first=draft("first",100);val second=draft("second",200);val third=draft("third",300)
+  listOf(first,second.copy(amountMinor=210),third).forEach {db.autoDraftDao().upsert(it)}
+  instrument.runOnMainSync {model.discardAll(listOf(first,second))};finish(model)
+  assertNull(db.autoDraftDao().byId(first.id))
+  assertEquals(210L,db.autoDraftDao().byId(second.id)?.amountMinor)
+  assertEquals(2,db.autoDraftDao().count())
+ }}
+ @Test fun cannotDirectlyPostWeakMatchAndCanKeepOriginal()=runBlocking<Unit> {exercise {db,model->
+  val prior=LocalEditWriter(db).createTransaction(1250,"EXPENSE","A1",System.currentTimeMillis(),"L1","queue-test",merchant="咖啡店")
+  val twin=draft("twin",1250,duplicate=prior.id)
+  db.autoDraftDao().upsert(twin)
+  instrument.runOnMainSync {model.confirm(twin)};finish(model)
+  assertNotNull(db.autoDraftDao().byId(twin.id))
+  instrument.runOnMainSync {model.keepExisting(twin,prior)};finish(model)
+  assertNull(db.autoDraftDao().byId(twin.id))
+  assertEquals(prior,db.txnDao().allNotDeleted().single())
+ }}
  @Test fun failedSingleConfirmationIsVisibleAndRetainsDraft()=runBlocking<Unit> {exercise {db,model->
   val bad=draft("bad",100,"missing");db.autoDraftDao().upsert(bad)
   instrument.runOnMainSync {model.confirm(bad)};finish(model)
@@ -56,5 +74,29 @@ class DraftConfirmationTest {
   db.autoDraftDao().upsert(first);db.autoDraftDao().upsert(second)
   instrument.runOnMainSync {model.confirm(first);model.confirm(second)};finish(model)
   assertEquals(1,db.txnDao().allNotDeleted().size);assertNotNull(db.autoDraftDao().byId(second.id))
+ }}
+ @Test fun conflictedRmbDraftRejectsInvalidAmountsAndRequiresIndividualConfirmation()=runBlocking<Unit> {exercise {db,model->
+  val pending=draft("rmb-conflict",0).copy(direction="UNKNOWN",rawText="证据金额待核对\n账单详情\n交易成功\n测试商户")
+  db.autoDraftDao().upsert(pending)
+  for (value in listOf("0","-11.00","3.141","12元")) {
+   instrument.runOnMainSync {model.resolveRmbAmount(pending,value)};finish(model)
+   assertEquals(0L,db.autoDraftDao().byId(pending.id)?.amountMinor)
+   assertTrue(model.feedbackIsError.value)
+  }
+  instrument.runOnMainSync {model.resolveRmbAmount(pending,"42.50")};finish(model)
+  val withAmount=requireNotNull(db.autoDraftDao().byId(pending.id))
+  assertEquals(4250L,withAmount.amountMinor)
+  assertEquals(pending.rawText,withAmount.rawText)
+  assertTrue(withAmount.sources.split(',').contains("MANUAL_AMOUNT"))
+  assertTrue(db.txnDao().allNotDeleted().isEmpty())
+  instrument.runOnMainSync {model.confirm(withAmount)};finish(model)
+  assertTrue(db.txnDao().allNotDeleted().isEmpty())
+  instrument.runOnMainSync {model.chooseDirection(withAmount,"EXPENSE")};finish(model)
+  instrument.runOnMainSync {model.confirmAll()};finish(model)
+  assertTrue(db.txnDao().allNotDeleted().isEmpty())
+  val reviewed=requireNotNull(db.autoDraftDao().byId(pending.id))
+  instrument.runOnMainSync {model.confirm(reviewed)};finish(model)
+  assertEquals(4250L,db.txnDao().allNotDeleted().single().amountMinor)
+  assertNull(db.autoDraftDao().byId(pending.id))
  }}
 }

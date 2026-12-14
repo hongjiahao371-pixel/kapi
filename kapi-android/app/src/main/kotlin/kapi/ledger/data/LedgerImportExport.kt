@@ -8,7 +8,6 @@ import kapi.ledger.auto.AutoCategory
 import kapi.core.io.BankBillParser
 import kapi.core.io.LedgerCsv
 import kapi.core.io.LedgerJson
-import kapi.core.io.TransferFingerprint
 import kapi.core.io.TransferRow
 import kapi.core.io.ImportDuplicateMatcher
 import kapi.ledger.sync.LocalEditWriter
@@ -209,10 +208,10 @@ class LedgerImportExport(
         val accounts=db.accountDao().allForPush().filter { !it.deleted && it.availableIn(ledger) }
         val categories=db.categoryDao().allForPush().filter { !it.deleted && it.ledgerId==ledger }
         val remembered=categoryPreferences?.load(ledger).orEmpty()
-        val old=db.txnDao().allIncludingDeleted()
+        val old=db.txnDao().allInLedgerIncludingDeleted(ledger)
         val cn=categories.associate { it.id to it.name }; val an=db.accountDao().allForPush().associate { it.id to it.name }
         val oldById=old.associateBy { it.id }
-        val local=old.filter { it.ledgerId==ledger && !it.deleted }
+        val local=old.filterNot { it.deleted }
         val oldLocalRows=local.map { toTransferRow(it,cn,an) }
         val matcher=ImportDuplicateMatcher(oldLocalRows)
         val strong=buildMap<String,TxnEntity> {
@@ -221,7 +220,7 @@ class LedgerImportExport(
                 // Capture notes may contain both a commerce order and its wallet transaction ID.
                 val alias=PaymentId.importIdentity(t.note.orEmpty())
                 if(alias!=null && (t.externalKey==null || t.externalKey==alias ||
-                    !(t.externalKey.startsWith("ALIPAY_TXN:") || t.externalKey.startsWith("WECHAT_TXN:")))) put("$alias:${t.direction}",t)
+                    LedgerDedupe.walletKey(t.externalKey)==null)) put("$alias:${t.direction}",t)
             }
         }
         val autoCategory=kapi.ledger.auto.AutoCategory.importDecisionResolver(db,ledger)
@@ -260,8 +259,15 @@ class LedgerImportExport(
             val acct=account(r.account); val to=account(r.toAccount)
             val resolved=r.copy(category=cn[cat],account=an[acct],toAccount=an[to])
             val id=r.externalKey
-            val exact=id?.let { strong["$it:${r.direction}"] ?: knownPayment(it)?.let(oldById::get)?.takeIf { t -> t.direction==r.direction } }
-            val weak=if(exact==null) matcher.suspected(resolved) else emptyList()
+            val identity=LedgerDedupe.identity(id,r.note)
+            val exact=id?.let { strong["$it:${r.direction}"] ?: knownPayment(LedgerDedupe.cacheKey(ledger,it))?.let(oldById::get)?.takeIf { t ->
+                t.direction==r.direction && LedgerDedupe.compatibleIdentity(identity,LedgerDedupe.identity(t.externalKey,t.note))
+            } }
+            val weak=if(exact==null) matcher.suspected(resolved).filter { hit ->
+                val row=local[hit.index]
+                LedgerDedupe.compatibleAccount(acct,row.accountId) &&
+                    LedgerDedupe.compatibleIdentity(identity,LedgerDedupe.identity(row.externalKey,row.note))
+            } else emptyList()
             val existing=if(exact!=null) ExistingMatch(toTransferRow(exact,cn,an),exact.deleted,if(r.source==kapi.core.io.BankPdfTable.SOURCE) "银行明细标识相同" else "交易号相同",id=exact.id)
                 else weak.firstOrNull()?.let { hit -> ExistingMatch(oldLocalRows[hit.index],local[hit.index].deleted,hit.reason.label,weak.size) }
             Candidate(r,acct,cat,to,if(exact?.deleted==true && exact.ledgerId==ledger) Match.DELETED else if(exact!=null) Match.DUPLICATE else if(weak.isNotEmpty()) Match.SUSPECTED else Match.NEW,existing,cn[cat],if(learned!=null) kapi.core.auto.CategoryIntelligence.Decision(learned,"IMPORT_MAPPING","你保存的导入分类映射",listOf(kapi.core.auto.CategoryIntelligence.Candidate(learned,"你的映射"))) else decision)
@@ -337,7 +343,7 @@ class LedgerImportExport(
                 val categoryId=approvedAi ?: c.categoryId ?: if(preserveSourceCategories && c.classification?.needsReview!=true) r.category?.let { path -> importedCategories[path to r.direction] ?: importedCategory(path,r.direction,preview.ledgerId,deviceId).also {importedCategories[path to r.direction]=it} } else null
                 val created=editor.createTransaction(r.amountMinor,r.direction,account,r.occurredAt,preview.ledgerId,deviceId,
                     note=r.note,merchant=r.merchant,categoryId=categoryId,toAccountId=c.toAccountId,source=if(r.source=="MANUAL") "IMPORT" else r.source,
-                    externalKey=r.externalKey,id=r.externalKey?.let { TransferFingerprint.stableImportId(it,r.direction) } ?: java.util.UUID.randomUUID().toString(),confidence=if(categoryId!=null) 0.8 else 0.0,
+                    externalKey=r.externalKey,id=r.externalKey?.let { LedgerDedupe.importRecordId(preview.ledgerId,it,r.direction) } ?: java.util.UUID.randomUUID().toString(),confidence=if(categoryId!=null) 0.8 else 0.0,
                     timeEvidenceJson=r.timeEvidence?.let(kapi.core.auto.TransactionTime::encode),excludeFromBudget=r.excludeFromBudget,currencyConversionJson=r.currencyConversionJson)
                 writtenIndices.add(i)
                 if(rememberCategoryMappings) preview.manualCategories[i]?.let {id ->kapi.core.io.ImportReview.categoryKey(r)?.let {key ->learned.getOrPut(key){mutableSetOf()}.add(id)}}

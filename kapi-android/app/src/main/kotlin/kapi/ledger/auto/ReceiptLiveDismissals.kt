@@ -19,12 +19,16 @@ internal object ReceiptLiveDismissals {
         val key=java.security.MessageDigest.getInstance("SHA-256").digest(page.toByteArray()).joinToString("") { "%02x".format(it) }
         val p=prefs(context)
         if(p.getString("page",null)==key)return
+        val old = visit(context)
         p.edit().putString("page",key).remove(KEY).putString("visit",java.util.UUID.randomUUID().toString()).commit()
+        BillOverlayService.retireVisit(context, old)
     }
     fun leavePage(context: Context) {
         val p=prefs(context)
         if(p.getString("page",null)==null && p.getString(KEY,"").isNullOrEmpty())return
+        val old = visit(context)
         p.edit().remove("page").remove(KEY).putString("visit",java.util.UUID.randomUUID().toString()).commit()
+        BillOverlayService.retireVisit(context, old)
     }
     fun contains(context: Context, id: String) = id in prefs(context).getString(KEY, "").orEmpty().split('\n')
     fun record(context: Context, id: String, pageVisit: String = visit(context)) {

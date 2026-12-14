@@ -70,6 +70,37 @@ class AutoBookStore(context: Context) {
         get() = prefs.getBoolean(KEY_WALLET_SCREENSHOT, false)
         set(v) = prefs.edit().putBoolean(KEY_WALLET_SCREENSHOT, v).apply()
 
+    /** Old installs keep the previous capture order; text-only is an explicit choice. */
+    var screenReadMode: String
+        get() = prefs.getString(KEY_SCREEN_READ_MODE, null)?.takeIf {
+            it in setOf(READ_TEXT_ONLY, READ_TEXT_FIRST, READ_IMAGE_FIRST)
+        } ?: if (preferWalletScreenshot) READ_IMAGE_FIRST else READ_TEXT_FIRST
+        set(value) = prefs.edit().putString(KEY_SCREEN_READ_MODE, value).apply()
+
+    val allowAutomaticScreenshot: Boolean get() = screenReadMode != READ_TEXT_ONLY
+    val preferAutomaticScreenshot: Boolean get() = screenReadMode == READ_IMAGE_FIRST
+
+    // Compatibility: automatic entry was only effective with an authorized minimal popup.
+    // Freeze this value before changing any old popup property, so styling cannot change it.
+    private val appContext = context.applicationContext
+    var autoBookEligibleDrafts: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_ENTRY, prefs.getBoolean(KEY_INHERITED_ENTRY, legacyAutoEntry()))
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_ENTRY, value).apply()
+
+    private fun legacyAutoEntry(): Boolean =
+        overlayConfirmEnabled && popupStyle == POPUP_MINIMAL &&
+            android.provider.Settings.canDrawOverlays(appContext)
+
+    fun preserveEntryPolicy() {
+        if (!prefs.contains(KEY_AUTO_ENTRY) && !prefs.contains(KEY_INHERITED_ENTRY)) {
+            prefs.edit().putBoolean(KEY_INHERITED_ENTRY, legacyAutoEntry()).apply()
+        }
+    }
+
+    /** Existing high-confidence option cannot override the visible automatic-entry switch. */
+    val allowLegacyHighConfidenceEntry: Boolean
+        get() = autoBookEligibleDrafts && autoPostHighConfidence
+
     /**
      * 高置信度直接入账，不进待确认。
      *
@@ -192,10 +223,12 @@ class AutoBookStore(context: Context) {
 
     /** 关联元数据和普通交易号一起持久化、转挂和删除，不保存屏幕原文。 */
     fun commerceLinks(): List<Pair<String, SeenTxn>> = synchronized(lock) {
-        idStamps.filterKeys { it.startsWith(kapi.core.auto.CommercePaymentLink.PREFIX) }.mapNotNull { (key,raw) ->
+        idStamps.mapNotNull { (key,raw) ->
+            val bare=kapi.ledger.data.LedgerDedupe.bareCacheKey(key)
+            if (!bare.startsWith(kapi.core.auto.CommercePaymentLink.PREFIX)) return@mapNotNull null
             val at=raw.substringBefore(':').toLongOrNull() ?: return@mapNotNull null
             val id=raw.substringAfter(':', "").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            key to SeenTxn(at,id)
+            bare to SeenTxn(at,id)
         }
     }
 
@@ -203,12 +236,19 @@ class AutoBookStore(context: Context) {
     private val draftRedirects = linkedMapOf<String,String>()
 
     fun hasOtherCommerceOrder(key: String, targetId: String): Boolean = synchronized(lock) {
-        idStamps.any { (k,v) -> k != key && (k.startsWith("JD_ORDER:") || k.startsWith("TAOBAO_ORDER:") || k.startsWith("PDD_ORDER:")) && v.substringAfter(':') == targetId }
+        idStamps.any { (k,v) ->
+            val bare=kapi.ledger.data.LedgerDedupe.bareCacheKey(k)
+            v.substringAfter(':')==targetId && bare!=key &&
+                (bare.startsWith("JD_ORDER:") || bare.startsWith("TAOBAO_ORDER:") || bare.startsWith("PDD_ORDER:"))
+        }
     }
 
     fun hasOtherWalletPayment(key: String, targetId: String): Boolean = synchronized(lock) {
         val kind=key.substringBefore(':') + ":"
-        idStamps.any { (k,v) -> k != key && k.startsWith(kind) && v.substringAfter(':') == targetId }
+        idStamps.any { (k,v) ->
+            val bare=kapi.ledger.data.LedgerDedupe.bareCacheKey(k)
+            v.substringAfter(':')==targetId && bare!=key && bare.startsWith(kind)
+        }
     }
 
     fun markTxnIdSeen(txnKey: String, now: Long, txnId: String?) {
@@ -439,6 +479,12 @@ class AutoBookStore(context: Context) {
     companion object {
         private const val TAG = "AutoBookStore"
         private const val KEY_A11Y = "a11y_enabled"
+        private const val KEY_SCREEN_READ_MODE = "screen_read_mode_v2"
+        private const val KEY_AUTO_ENTRY = "auto_entry_v2"
+        private const val KEY_INHERITED_ENTRY = "auto_entry_legacy_migration"
+        const val READ_TEXT_ONLY = "text_only"
+        const val READ_TEXT_FIRST = "text_first"
+        const val READ_IMAGE_FIRST = "image_first"
         private const val KEY_WALLET_SCREENSHOT = "prefer_wallet_screenshot"
         private const val KEY_AUTO_POST = "auto_post_high_conf"
         private const val KEY_THRESHOLD = "auto_post_threshold"

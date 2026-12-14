@@ -1,8 +1,9 @@
 package kapi.ledger.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.ripple
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.background
@@ -11,6 +12,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,25 +29,33 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -60,8 +73,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
@@ -96,20 +124,44 @@ fun LedgerScreen(
     container: kapi.ledger.AppContainer,
     listState: LazyListState = rememberLazyListState(),
     onDelete: suspend (String) -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenHistory: (String) -> Unit,
     onOpenBooks: () -> Unit = {},
     contentPadding: PaddingValues,
+    pendingCount: Int = 0,
+    onOpenPending: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val state by vm.state.collectAsStateWithLifecycle()
+    val reported by vm.state.collectAsStateWithLifecycle()
+    val activeLedger by vm.selectedLedger.collectAsStateWithLifecycle()
+    // On a book switch, never present the previous book's row snapshot under the new label.
+    val state = reported.takeIf { it.ledgerId == activeLedger }
+        ?: LedgerUiState(month = reported.month, ledgerId = activeLedger)
     val books by remember(container) { container.db.ledgerDao().observeAll() }.collectAsStateWithLifecycle(initialValue=emptyList())
     val allTransactions by vm.allRows.collectAsStateWithLifecycle()
     // 标签：txnId → [tag]。设备本地（txn_tag 表），用于行展示 + 按标签筛选。
     val familyAuthors by vm.familyAuthors.collectAsStateWithLifecycle()
     val tagRows by vm.txnTags.collectAsStateWithLifecycle()
     val tagsByTxn = remember(tagRows) { tagRows.groupBy({ it.txnId }, { it.tag }) }
-    val allTags = remember(tagRows) { tagRows.map { it.tag }.distinct().sorted() }
-    var tagFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    val allTags = remember(state.rows, tagsByTxn) {
+        state.rows.flatMap { tagsByTxn[it.id].orEmpty() }.distinct().sorted()
+    }
+    var tagFilter by rememberSaveable(state.ledgerId, state.month) { mutableStateOf<String?>(null) }
+    var query by rememberSaveable(state.ledgerId, state.month) { mutableStateOf("") }
+    var kindName by rememberSaveable(state.ledgerId, state.month) { mutableStateOf(LedgerSearch.Kind.ALL.name) }
+    var showFilters by rememberSaveable(state.ledgerId, state.month) { mutableStateOf(false) }
+    var searchFocused by remember { mutableStateOf(false) }
+    val kind = LedgerSearch.Kind.valueOf(kindName)
+    val focus = LocalFocusManager.current
+    val visual = kapiVisual()
+    val compactAllowed = LocalDensity.current.fontScale < 1.35f
+    var expandRowSearch by rememberSaveable(state.ledgerId) { mutableStateOf(false) }
+    var showAllEntries by rememberSaveable(state.ledgerId) { mutableStateOf(false) }
+    val largeLedgerText = LocalDensity.current.fontScale >= 1.55f
+    val narrowList = query.isNotBlank() || searchFocused || kind != LedgerSearch.Kind.ALL || tagFilter != null
+    val bookName = books.firstOrNull { it.id == state.ledgerId && !it.deleted }?.name ?: "我的账本"
+    fun clearFilters() {
+        query = ""; kindName = LedgerSearch.Kind.ALL.name; tagFilter = null
+    }
 
     // 预算和金额使用同一个选中月份，历史月不能套用当前月预算。
     val budgetSnapshot by vm.monthBudgets.collectAsStateWithLifecycle()
@@ -128,9 +180,9 @@ fun LedgerScreen(
     var editing by remember { mutableStateOf<TxnEntity?>(null) }
     var askDelete by remember { mutableStateOf<TxnEntity?>(null) }
     // 长按进入多选模式：选中的 txnId 集合，支持批量删除。
-    var selectionMode by remember(state.month, state.ledgerId, tagFilter) { mutableStateOf(false) }
-    val selected = remember(state.month, state.ledgerId, tagFilter) { mutableStateListOf<String>() }
-    var askBatchDelete by remember(state.month, state.ledgerId, tagFilter) { mutableStateOf<List<String>?>(null) }
+    var selectionMode by remember(state.month, state.ledgerId, tagFilter, kindName, query) { mutableStateOf(false) }
+    val selected = remember(state.month, state.ledgerId, tagFilter, kindName, query) { mutableStateListOf<String>() }
+    var askBatchDelete by remember(state.month, state.ledgerId, tagFilter, kindName, query) { mutableStateOf<List<String>?>(null) }
     var deleting by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
 
@@ -143,10 +195,16 @@ fun LedgerScreen(
         if (selected.contains(id)) selected.remove(id) else selected.add(id)
         if (selected.isEmpty()) selectionMode = false
     }
-    // 按标签筛选：选中标签时只显示打了它的账。
-    val visibleRows = remember(state.rows, tagFilter, tagsByTxn) {
-        if (tagFilter == null) state.rows
-        else state.rows.filter { tagsByTxn[it.id]?.contains(tagFilter) == true }
+    // Tag totals retain the existing ledger behavior. Text/type are find tools,
+    // not accounting periods; do not silently turn a search subset into monthly totals.
+    val tagRowsInMonth = remember(state.rows, tagFilter, tagsByTxn) {
+        state.rows.filter { tagFilter == null || tagsByTxn[it.id]?.contains(tagFilter) == true }
+    }
+    val visibleRows = remember(tagRowsInMonth, kind, query, categoryNames, accountNames) {
+        tagRowsInMonth.filter { row ->
+            val category = categoryNames[row.categoryId]
+            kind.matches(row, category) && LedgerSearch.matchesText(row, query, category, accountNames[row.accountId])
+        }
     }
     val visibleIds = remember(visibleRows) { visibleRows.map { it.id }.toSet() }
     LaunchedEffect(visibleIds) {
@@ -156,136 +214,170 @@ fun LedgerScreen(
 
     val grouped = remember(visibleRows,allTransactions) { groupByDay(visibleRows, originals=allTransactions) }
 
-    // 月度合计跟着筛选走：筛选后的行重算汇总，用户看到的数字自洽。
-    val monthSummary = remember(visibleRows) {
-        var e = 0L; var i = 0L
-        for (r in visibleRows) {
-            if (r.toAccountId != null) continue
-            when (r.direction) {
-                "INCOME" -> i += r.amountMinor
-                "EXPENSE" -> e += r.amountMinor
-            }
-        }
-        kapi.ledger.data.MonthSummary(e, i)
+    // Month/day/statistics all classify a linked refund as a negative expense,
+    // not a new income. Text/type still find rows without changing the total.
+    val monthSummary = if (tagFilter == null) state.summary else remember(
+        tagRowsInMonth, allTransactions, state.ledgerId
+    ) {
+        val totals = tagRowsInMonth.netTotals(allTransactions.filter { it.ledgerId == state.ledgerId })
+        kapi.ledger.data.MonthSummary(totals.expense, totals.income)
     }
 
     Scaffold(
         modifier = modifier,
-        // 透明：KapiRoot 已经铺了液态背景，这里再铺一层不透明底色，
-        // 玻璃和光斑就全被盖死了——页面会退回成一块平色。
-        containerColor = Color.Transparent,
+        containerColor = visual.canvas,
         // 底部导航条由外层 KapiRoot 画，所以这里的 inset 必须归零，
         // 否则 Scaffold 会自己再垫一份，列表底部凭空多出一大块空白。
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { inner ->
-        // 工具栏和列表必须纵向排布；同层叠放会让满屏列表遮住删除按钮。
+        // Reserve actual viewport space before drawing the list. The floating
+        // tab bar must never sit over a tappable transaction or a result message.
         Column(
-            modifier = Modifier.fillMaxSize().padding(
-                top = contentPadding.calculateTopPadding() + inner.calculateTopPadding() + 4.dp,
+            modifier = Modifier.fillMaxSize().imePadding().padding(
+                top = contentPadding.calculateTopPadding() + inner.calculateTopPadding() + 2.dp,
+                bottom = contentPadding.calculateBottomPadding(),
             ),
         ) {
-            // 同一个固定高度的栏切换内容，不改变下面列表的起点和滚动位置。
-            Box(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 16.dp)) {
-                Crossfade(
-                    targetState = selectionMode,
-                    animationSpec = tween(160),
-                    modifier = Modifier.fillMaxSize(),
-                    label = "ledger-selection-toolbar",
-                ) { selecting ->
-                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                        if (selecting) {
-                            Text("已选 ${selected.size} 笔", style = MaterialTheme.typography.titleSmall, color = Ink)
-                            Spacer(Modifier.weight(1f))
-                            val allSelected = visibleIds.isNotEmpty() && selected.containsAll(visibleIds)
-                            AppTextButton(enabled = !deleting && visibleIds.isNotEmpty(), onClick = {
-                                selected.clear()
-                                if (!allSelected) selected.addAll(visibleIds)
-                            }) {
-                                Text(if (allSelected) "全不选" else if (tagFilter == null) "全选本月" else "全选筛选", color = Brand)
-                            }
-                            AppTextButton(enabled = !deleting && selected.isNotEmpty(), onClick = { askBatchDelete = selected.toList() }) {
-                                Text(if (deleting) "删除中" else "删除", color = ExpenseRed)
-                            }
-                            AppTextButton(enabled = !deleting, onClick = { exitSelection() }) { Text("取消", color = InkSoft) }
-                        } else {
-                            AppTextButton(onClick = onOpenBooks) {
-                                Text((books.firstOrNull { it.id == state.ledgerId }?.name ?: "我的账本") + "  ›", color = Ink)
-                            }
-                            Spacer(Modifier.weight(1f))
-                            AppTextButton(enabled = state.loaded && visibleRows.isNotEmpty(), onClick = { selectionMode = true }) {
-                                Text("多选", color = Brand)
-                            }
-                        }
-                    }
-                }
-            }
-
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 0.dp,
-                    bottom = contentPadding.calculateBottomPadding() + 24.dp,
-                ),
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("ledger-viewport"),
+                // Root owns the dock and IME insets. This is only breathing room after the last row.
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (largeLedgerText) 22.dp else 19.dp),
             ) {
-                item {
-                    MonthBar(
-                        state = state,
-                        onPrev = { vm.shiftMonth(-1) },
-                        onNext = { vm.shiftMonth(1) },
-                        onToday = { vm.goToCurrentMonth() },
-                        // 齿轮保留着：底部导航说明"这是三个平级页面"，而设置
-                        // 从任何页面一键可到更符合"顺手"这个直觉。配 NAS 是
-                        // 低频操作，但它是这个产品最核心的一步，藏在二级页里
-                        // 等于把它变成一个"没人会找到的功能"。
-                        onSettings = onOpenSettings,
-                    )
+                if (selectionMode) {
+                    stickyHeader(key = "ledger-heading") {
+                        Box(Modifier.fillMaxWidth().background(visual.canvas)
+                            .padding(top = 5.dp, bottom = 8.dp).heightIn(min = 52.dp),
+                            contentAlignment = Alignment.CenterStart) {
+                            LedgerSelectionBar(
+                                selectedCount = selected.size,
+                                allSelected = visibleIds.isNotEmpty() && selected.containsAll(visibleIds),
+                                hasVisible = visibleIds.isNotEmpty(),
+                                canDelete = !deleting && selected.isNotEmpty(),
+                                deleting = deleting,
+                                scoped = narrowList,
+                                onToggleAll = {
+                                    val wasAll = visibleIds.isNotEmpty() && selected.containsAll(visibleIds)
+                                    selected.clear()
+                                    if (!wasAll) selected.addAll(visibleIds)
+                                },
+                                onDelete = { askBatchDelete = selected.toList() },
+                                onCancel = { exitSelection() },
+                            )
+                        }
+                    }
+                } else {
+                    item(key = "ledger-heading") {
+                        LedgerHeader(bookName = bookName, onBook = onOpenBooks,
+                            pendingCount = pendingCount, onPending = onOpenPending)
+                    }
                 }
-
-                item {
-                    SummaryCard(
-                        state.copy(summary = monthSummary),
-                        monthBudget,
-                        Modifier.padding(top = 4.dp),
-                    )
+                item(key = "ledger-section") {
+                        KapiSegments(labels = listOf("概览", "流水"), selectedIndex = if (showAllEntries) 1 else 0,
+                            onSelect = { index ->
+                                focus.clearFocus()
+                                exitSelection()
+                                showAllEntries = index == 1
+                                expandRowSearch = false
+                                scope.launch { listState.scrollToItem(0) }
+                            }, modifier = Modifier.padding(top = 1.dp, bottom = 6.dp).testTag("ledger-section-switch"))
                 }
-                if (allTags.isNotEmpty()) {
-                    item(key = "tag-filter") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(top = 4.dp),
-                        ) {
-                            item {
-                                TagFilterChip("全部", tagFilter == null) { tagFilter = null }
-                            }
-                            items(allTags) { t ->
-                                TagFilterChip("#" + t, tagFilter == t) { tagFilter = if (tagFilter == t) null else t }
+                val showSummary = !showAllEntries && state.loaded && query.isBlank() && !searchFocused &&
+                    kind == LedgerSearch.Kind.ALL
+                val compact = showAllEntries && !expandRowSearch && query.isBlank() && compactAllowed
+                item(key = "ledger-period") {
+                    val previous = { focus.clearFocus(); vm.shiftMonth(-1) }
+                    val next = { focus.clearFocus(); vm.shiftMonth(1) }
+                    val current = { focus.clearFocus(); vm.goToCurrentMonth() }
+                    if (showSummary) {
+                        SummaryCard(state.copy(summary = monthSummary), monthBudget, tag = tagFilter,
+                            onPrev = previous, onNext = next, onToday = current)
+                    } else {
+                        KapiPanel(Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) { MonthBar(state, previous, next, current) }
+                                if (compact) {
+                                    KapiIconAction(onClick = { expandRowSearch = true }) {
+                                        Icon(Icons.Filled.Search, contentDescription = "展开搜索", tint = Ink)
+                                    }
+                                    KapiIconAction(onClick = { showFilters = true }) {
+                                        Icon(Icons.Filled.Tune, contentDescription = "筛选流水", tint = if (narrowList) Brand else Ink)
+                                    }
+                                }
                             }
                         }
                     }
+                }
+                if (!compact) item(key = "ledger-search") {
+                    LedgerSearchField(
+                        query = query, onQuery = { query = it },
+                        enabled = state.loaded && !selectionMode,
+                        activeCount = (if (kind != LedgerSearch.Kind.ALL) 1 else 0) + (if (tagFilter != null) 1 else 0),
+                        onFilter = { focus.clearFocus(); showFilters = true }, onFocus = { searchFocused = it },
+                        onSearch = { focus.clearFocus() },
+                    )
+                }
+                if (state.loaded && !selectionMode && (searchFocused || query.isNotBlank())) {
+                    item(key = "ledger-search-history") {
+                        KapiVisualAction(onClick = {
+                            focus.clearFocus()
+                            onOpenHistory(query.trim())
+                        }, tone = KapiActionTone.Quiet, iconAndText = true,
+                            modifier = Modifier.testTag("ledger-history-button"),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp)) {
+                            Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("搜索历史流水")
+                        }
+                    }
+                }
+                if (narrowList && state.loaded && (kind != LedgerSearch.Kind.ALL || tagFilter != null)) {
+                    item(key = "ledger-active-filters") {
+                        val summaryLabel = listOfNotNull(
+                            kind.takeUnless { it == LedgerSearch.Kind.ALL }?.title,
+                            tagFilter?.let { "#$it" },
+                        ).joinToString(" · ")
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(summaryLabel, style = MaterialTheme.typography.labelMedium, color = InkSoft,
+                                modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            KapiVisualAction(onClick = { kindName = LedgerSearch.Kind.ALL.name; tagFilter = null },
+                                tone = KapiActionTone.Utility, modifier = Modifier.testTag("ledger-clear-filters")) {
+                                Text("清除筛选")
+                            }
+                        }
+                    }
+                }
+
+                item(key = "ledger-list-heading") {
+                    LedgerEntriesHeading(
+                        count = visibleRows.size.takeIf { state.loaded },
+                        narrowed = narrowList,
+                        onSelect = { focus.clearFocus(); selectionMode = true },
+                        canSelect = state.loaded && visibleRows.isNotEmpty() && !selectionMode && !searchFocused,
+                    )
                 }
 
                 if (!state.loaded) {
-                    item { EmptyState("正在载入…", showHint = false) }
-                } else if (state.rows.isEmpty()) {
-                    item {
+                    item(key = "ledger-loading") { EmptyState("正在载入账本…", hint = null) }
+                } else if (visibleRows.isEmpty()) {
+                    item(key = "ledger-empty") {
+                        val finding = query.isNotBlank() || kind != LedgerSearch.Kind.ALL || tagFilter != null
                         EmptyState(
-                            if (isCurrentMonth(state)) "这个月还没有记账" else "这个月没有记录",
-                            showHint = true,
+                            text = if (finding) "没有匹配的账单" else "本月没有流水",
+                            hint = if (finding) "清除条件，或搜索其他月份的账单。"
+                                else "点底栏「记一笔」，记录第一笔支出或收入。",
+                            action = if (finding) "重置搜索和筛选" else null,
+                            onAction = if (finding) ::clearFilters else null,
                         )
                     }
-                } else if (visibleRows.isEmpty()) {
-                    item { EmptyState("没有符合标签的记录", showHint = false) }
                 } else {
                     for (group in grouped) {
                         item(key = "h-${group.day}") { DayHeader(group) }
-                        items(group.rows, key = { it.id }) { row ->
+                        itemsIndexed(group.rows, key = { _, value -> value.id }) { rowIndex, row ->
                             val isSelected = row.id in selected
                             TxnRow(
                                 row = row,
+                                firstInDay = rowIndex == 0, lastInDay = rowIndex == group.rows.lastIndex,
                                 category = row.categoryId?.let { categoryNames[it] },
                                 categoryIcon = row.categoryId?.let { categoryIcons[it] },
                                 account = row.accountId?.let { accountNames[it] },
@@ -295,7 +387,7 @@ fun LedgerScreen(
                                 selected = isSelected,
                                 onClick = {
                                     if (!deleting) {
-                                        if (selectionMode) toggleSelect(row.id) else editing = row
+                                        if (selectionMode) toggleSelect(row.id) else { focus.clearFocus(); editing = row }
                                     }
                                 },
                                 onLongClick = {
@@ -312,6 +404,15 @@ fun LedgerScreen(
         }
     }
 
+    if (showFilters) {
+        LedgerFilters(
+            kind = kind, currentTag = tagFilter, tags = allTags, onDismiss = { showFilters = false },
+            onApply = { selectedKind, selectedTag ->
+                kindName = selectedKind.name; tagFilter = selectedTag; showFilters = false
+            },
+        )
+    }
+
     askBatchDelete?.let { ids ->
         FormDialog(
             onDismissRequest = { askBatchDelete = null },
@@ -321,7 +422,7 @@ fun LedgerScreen(
             text = {
                 val book = books.firstOrNull { it.id == state.ledgerId }?.name ?: "我的账本"
                 Text("$book · ${state.month.year}年${state.month.monthValue}月" +
-                    (tagFilter?.let { " · #$it 筛选结果" } ?: "") +
+                    (if (narrowList) " · 当前筛选结果" else "") +
                     "\n删除后这些账单会从账本和统计中移除，并同步到 NAS。不会删除其他月份或账本的记录。")
             },
             confirmButton = {
@@ -395,139 +496,192 @@ fun LedgerScreen(
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun MonthBar(
-    state: LedgerUiState,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-    onToday: () -> Unit,
-    onSettings: () -> Unit,
+private fun LedgerHeader(bookName: String, onBook: () -> Unit, pendingCount: Int, onPending: () -> Unit) {
+    val largeLabels = LocalDensity.current.fontScale >= 1.65f
+    KapiScreenTitle(title = bookName, onTitleClick = onBook, titleClickLabel = "切换账本",
+        horizontalPadding = 0.dp) {
+        KapiVisualAction(onClick = onPending, selected = pendingCount > 0,
+            contentPadding = PaddingValues(horizontal = if (largeLabels) 8.dp else 11.dp, vertical = 7.dp),
+            modifier = Modifier.testTag("ledger-pending")) {
+            Text(if (pendingCount > 0) "待确认 $pendingCount" else "待确认", softWrap = false)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LedgerSelectionBar(
+    selectedCount: Int, allSelected: Boolean, hasVisible: Boolean, canDelete: Boolean,
+    deleting: Boolean, scoped: Boolean, onToggleAll: () -> Unit, onDelete: () -> Unit, onCancel: () -> Unit,
 ) {
-    val isCurrent = isCurrentMonth(state)
-    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-        Row(
-            modifier = Modifier.align(Alignment.Center),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AppIconButton(onClick = onPrev) {
-                Icon(Icons.Filled.ChevronLeft, contentDescription = "上一月", tint = InkSoft)
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "${state.month.monthValue} 月",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = if (isCurrent) "${state.month.year} 年 · 本月" else "${state.month.year} 年",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isCurrent) Brand else InkFaint,
-                )
-            }
-            AppIconButton(onClick = onNext) {
-                Icon(Icons.Filled.ChevronRight, contentDescription = "下一月", tint = InkSoft)
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("已选 ${selectedCount} 笔", style = MaterialTheme.typography.titleSmall, color = Ink,
+            modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+        KapiVisualAction(enabled = !deleting && hasVisible, onClick = onToggleAll, tone = KapiActionTone.Utility) {
+            Text(if (allSelected) "全不选" else if (scoped) "全选结果" else "全选本月")
+        }
+        KapiVisualAction(enabled = canDelete, onClick = onDelete, tone = KapiActionTone.Quiet) {
+            Text(if (deleting) "删除中" else "删除", color = if (canDelete) ExpenseRed else kapiVisual().secondary)
+        }
+        KapiVisualAction(enabled = !deleting, onClick = onCancel, tone = KapiActionTone.Utility,
+            modifier = Modifier.testTag("ledger-cancel-selection")) { Text("取消") }
+    }
+}
+
+@Composable
+private fun MonthBar(
+    state: LedgerUiState, onPrev: () -> Unit, onNext: () -> Unit, onToday: () -> Unit,
+    inOverview: Boolean = false,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("${state.month.year}年${state.month.monthValue}月",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Ink, modifier = Modifier.testTag("ledger-period"))
+            if (isCurrentMonth(state) && inOverview) {
+                val status = when {
+                    !state.loaded -> "正在加载"
+                    state.pendingFamilyJoin -> "家庭账本加入待完成"
+                    kapi.core.sync.SyncNamespace.isFamilyId(state.ledgerId) -> "家庭账本"
+                    !state.isPaired -> "仅本机"
+                    state.lastError != null -> "同步未完成"
+                    state.lastSyncAt > 0L -> "上次同步 " + LEDGER_SYNC_TIME_FMT.format(
+                        Instant.ofEpochMilli(state.lastSyncAt).atZone(ZoneId.systemDefault()))
+                    else -> "已配对 NAS · 尚未同步"
+                }
+                Text(status, style = MaterialTheme.typography.bodySmall,
+                    color = if (state.isPaired && state.lastError != null) MaterialTheme.colorScheme.error else InkSoft)
+            } else if (!isCurrentMonth(state)) {
+                KapiVisualAction(onClick = onToday, tone = KapiActionTone.Quiet,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp)) {
+                    Text("回到本月", style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
-
-        // 回到本月：只在离开了本月时出现，给一个常驻的"本月"按钮不如
-        // 在标题里标出"你现在不在本月"来得省地方。
-        if (!isCurrent) {
-            Text(
-                text = "回到本月",
-                style = MaterialTheme.typography.labelMedium,
-                color = Brand,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .clip(RoundedCornerShape(8.dp))
-                    .glassClickable { onToday() }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-            )
-        }
-
-        AppIconButton(
-            onClick = onSettings,
-            modifier = Modifier.align(Alignment.CenterEnd),
-        ) {
-            Icon(Icons.Filled.Settings, contentDescription = "设置", tint = InkSoft)
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            LedgerMonthStep(previous = true, onClick = onPrev)
+            LedgerMonthStep(previous = false, onClick = onNext)
         }
     }
 }
 
 @Composable
-private fun SummaryCard(
-    state: LedgerUiState,
-    monthBudget: Long?,
-    modifier: Modifier = Modifier,
+private fun LedgerMonthStep(previous: Boolean, onClick: () -> Unit) {
+    KapiIconAction(onClick = onClick) {
+        Icon(if (previous) Icons.Filled.ChevronLeft else Icons.Filled.ChevronRight,
+            if (previous) "上一月" else "下一月", tint = kapiVisual().ink)
+    }
+}
+
+private val LEDGER_SYNC_TIME_FMT = DateTimeFormatter.ofPattern("M月d日 HH:mm")
+
+@Composable
+private fun LedgerSearchField(
+    query: String, onQuery: (String) -> Unit, enabled: Boolean, activeCount: Int,
+    onFilter: () -> Unit, onFocus: (Boolean) -> Unit, onSearch: () -> Unit,
 ) {
-    val negative = state.summary.balanceMinor < 0
-    val periodLabel = if (isCurrentMonth(state)) "本月" else "${state.month.monthValue}月"
-    CondensedCard(modifier = modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${periodLabel}结余",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Ink,
-                )
+    val v = kapiVisual()
+    val fill = v.surface
+    val shortPlaceholder = LocalDensity.current.fontScale >= 1.55f
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FormField(
+            value = query, onValueChange = onQuery,
+            modifier = Modifier.weight(1f).onFocusChanged { onFocus(it.isFocused) }.testTag("ledger-search-field"),
+            enabled = enabled, singleLine = true, textStyle = MaterialTheme.typography.bodyMedium,
+            shape = KapiActionShape,
+            colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = fill, unfocusedContainerColor = fill,
+                disabledContainerColor = fill, focusedBorderColor = v.accent,
+                unfocusedBorderColor = v.line, disabledBorderColor = v.line,
+                cursorColor = v.accent, focusedTextColor = v.ink, unfocusedTextColor = v.ink),
+            placeholder = { Text(if (shortPlaceholder) "搜索账单" else "搜索本月账单",
+                style = MaterialTheme.typography.bodyMedium, color = InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(Icons.Filled.Search, null, tint = InkSoft, modifier = Modifier.size(19.dp)) },
+            trailingIcon = if (query.isNotBlank()) ({
+                KapiIconAction(onClick = { onQuery("") }, enabled = enabled) {
+                    Icon(Icons.Filled.Close, "清除搜索", tint = InkSoft)
+                }
+            }) else null,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+        )
+        KapiVisualAction(onClick = onFilter, enabled = enabled, tone = KapiActionTone.Utility, iconAndText = true,
+            modifier = Modifier.heightIn(min = 54.dp).testTag("ledger-filters"), selected = activeCount > 0,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+            Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(if (activeCount == 0) "筛选" else "筛选 $activeCount", softWrap = false)
+        }
+    }
+}
+
+@Composable
+private fun LedgerEntriesHeading(count: Int?, narrowed: Boolean, onSelect: () -> Unit, canSelect: Boolean) {
+    val v = kapiVisual()
+    var more by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(top = 3.dp, start = 2.dp).heightIn(min = 48.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text((if (narrowed) "匹配流水" else "本月流水") + (count?.let { " · $it 笔" } ?: ""),
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), color = v.ink,
+            modifier = Modifier.weight(1f).padding(vertical = 6.dp).semantics { heading() }.testTag("ledger-entry-count"))
+        if (canSelect) {
+            if (LocalDensity.current.fontScale < 1.35f) {
+                KapiVisualAction(onClick = onSelect, tone = KapiActionTone.Quiet,
+                    modifier = Modifier.testTag("ledger-select-visible")) { Text("多选") }
             }
-
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "¥ ${Money.toYuanDisplay(state.summary.balanceMinor)}",
-                style = MoneyLarge,
-                color = Ink,
-                maxLines = 1,
-            )
-
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth()) {
-                // 两列**左对齐**、竖条挂标签——咔皮的排版。竖条颜色是语义：
-                // 支出红、收入绿，比字的颜色更快一层。
-                SummaryColumn("月净支出", state.summary.expenseMinor, ExpenseRed, Modifier.weight(1f))
-                SummaryColumn("月收入", state.summary.incomeMinor, IncomeGreen, Modifier.weight(1f))
+            Box {
+                KapiTapSurface(onClick = { more = true }, modifier = Modifier.size(48.dp)
+                    .testTag("ledger-more-actions"), shape = CircleShape, fill = Color.Transparent) {
+                    Icon(Icons.Filled.MoreHoriz, contentDescription = "更多流水操作", tint = v.secondary,
+                        modifier = Modifier.size(22.dp))
+                }
+                DropdownMenu(expanded = more, onDismissRequest = { more = false }, shape = KapiActionShape,
+                    containerColor = v.surface) {
+                    DropdownMenuItem(text = { Text("多选账单", color = v.ink) }, leadingIcon = {
+                        Icon(Icons.AutoMirrored.Filled.PlaylistAddCheck, contentDescription = null, tint = v.secondary)
+                    }, onClick = { more = false; onSelect() }, modifier = Modifier.testTag("ledger-multiselect-button"))
+                }
             }
+        }
+    }
+    LaunchedEffect(canSelect) { if (!canSelect) more = false }
+}
 
-            // ---- 本月预算行（设了预算才出现）：细进度条 + 剩余额 ----
-            // 预算页负责设置；这里只负责"看一眼还剩多少"。超支整行转红。
-            if (monthBudget != null && monthBudget > 0) {
-                val spent = state.summary.expenseMinor
-                val over = spent > monthBudget
-                val remain = monthBudget - spent
-                Spacer(Modifier.height(14.dp))
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .padding(vertical = 4.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (over) "${periodLabel}已超支" else "${periodLabel}预算剩余",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (over) ExpenseRed else InkSoft,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            "¥ " + Money.toYuanDisplay(if(over) -remain else remain),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (over) ExpenseRed else Ink,
-                        )
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+private fun LedgerFilters(kind: LedgerSearch.Kind, currentTag: String?, tags: List<String>,
+    onDismiss: () -> Unit, onApply: (LedgerSearch.Kind, String?) -> Unit) {
+    var proposedKind by rememberSaveable { mutableStateOf(kind.name) }
+    var proposedTag by rememberSaveable { mutableStateOf(currentTag) }
+    val v = kapiVisual()
+    ModalBottomSheet(onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = KapiMajorShape, containerColor = v.surface, contentColor = v.ink) {
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 22.dp)) {
+            item {
+                KapiSectionHeading("筛选本月账单", subtitle = "账单类型")
+                Spacer(Modifier.height(10.dp))
+                val kinds = LedgerSearch.Kind.entries
+                KapiSegments(labels = kinds.map { it.title }, selectedIndex = kinds.indexOfFirst { it.name == proposedKind },
+                    onSelect = { proposedKind = kinds[it].name })
+            }
+            if (tags.isNotEmpty()) item {
+                Spacer(Modifier.height(8.dp))
+                Text("本月标签", style = MaterialTheme.typography.titleSmall, color = InkSoft)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceChip(selected = proposedTag == null, onClick = { proposedTag = null }, label = { Text("不限标签") })
+                    tags.forEach {
+                        ChoiceChip(selected = proposedTag == it, onClick = { proposedTag = it }, label = { Text("#$it", maxLines = 1, overflow = TextOverflow.Ellipsis) })
                     }
-                    Spacer(Modifier.height(5.dp))
-                    val frac = if (monthBudget > 0) (spent.toFloat() / monthBudget).coerceIn(0f, 1f) else 0f
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(InkFaint.copy(alpha = 0.18f)),
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(frac)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(if (over) ExpenseRed else Brand),
-                        )
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KapiVisualAction(onClick = { proposedKind = LedgerSearch.Kind.ALL.name; proposedTag = null },
+                        modifier = Modifier.weight(1f)) { Text("重置") }
+                    KapiVisualAction(onClick = { onApply(LedgerSearch.Kind.valueOf(proposedKind), proposedTag) },
+                        tone = KapiActionTone.Primary, modifier = Modifier.weight(1f).testTag("ledger-apply-filters")) {
+                        Text("应用筛选")
                     }
                 }
             }
@@ -536,33 +690,130 @@ private fun SummaryCard(
 }
 
 @Composable
-private fun SummaryColumn(
-    label: String,
-    minor: Long,
-    accent: androidx.compose.ui.graphics.Color,
-    modifier: Modifier,
+private fun ledgerSurfaceColor() = kapiVisual().surface
+
+@Composable
+private fun SummaryCard(
+    state: LedgerUiState,
+    monthBudget: Long?,
+    modifier: Modifier = Modifier,
+    tag: String? = null,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onToday: () -> Unit,
 ) {
+    val periodLabel = if (isCurrentMonth(state)) "本月" else "${state.month.monthValue}月"
+    val v = kapiVisual()
+    val amount = ledgerGroupedYuan(state.summary.balanceMinor)
+    val headline = LocalDensity.current.fontScale
+    val amountSize = when {
+        amount.length > 20 -> 23
+        amount.length > 14 -> 29
+        headline >= 1.55f -> 31
+        else -> 39
+    }
+    // Keep the currency mark and number in a single baseline/accessible Text node.
+    val opticalAmount = buildAnnotatedString {
+        withStyle(SpanStyle(fontSize = (amountSize * .72f).sp, fontWeight = FontWeight.Medium)) {
+            append("¥")
+            append('\u202f')
+        }
+        append(amount)
+    }
+    Column(modifier.fillMaxWidth().testTag("ledger-month-report")
+        .kapiPanelSurface(prominent = true)
+        .drawWithCache {
+            val diffuse = Brush.radialGradient(
+                listOf(v.activeFill.copy(alpha = .62f), Color.Transparent),
+                center = Offset(size.width * .91f, -size.height * .04f), radius = size.width * .58f)
+            onDrawBehind { drawRect(diffuse) }
+        }
+        .padding(start = 15.dp, end = 15.dp, top = 6.dp, bottom = 12.dp)) {
+        MonthBar(state, onPrev, onNext, onToday, inOverview = true)
+        Spacer(Modifier.height(4.dp))
+        Text(if (tag == null) "${periodLabel}结余" else "#$tag · ${periodLabel}结余",
+            style = MaterialTheme.typography.labelLarge, color = InkSoft)
+        Spacer(Modifier.height(1.dp))
+        Text(opticalAmount, style = MoneyLarge.copy(
+            fontSize = amountSize.sp, lineHeight = (amountSize + 5).sp,
+            letterSpacing = (-.65).sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum",
+        ), color = Ink)
+        Spacer(Modifier.height(9.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp)
+            .background(v.line.copy(alpha = .80f)))
+        Spacer(Modifier.height(9.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+            SummaryColumn("月净支出", state.summary.expenseMinor, ExpenseRed, modifier = Modifier.weight(1f),
+                income = false)
+            SummaryColumn("月收入", state.summary.incomeMinor, IncomeGreen, modifier = Modifier.weight(1f),
+                income = true)
+        }
+
+        // ---- 本月预算行（设了预算才出现）：细进度条 + 剩余额 ----
+        // 预算页负责设置；这里只负责"看一眼还剩多少"。超支整行转红。
+        if (monthBudget != null && monthBudget > 0) {
+            val spent = state.summary.expenseMinor
+            val over = spent > monthBudget
+            val remain = monthBudget - spent
+            Spacer(Modifier.height(14.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .padding(vertical = 4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (over) "${periodLabel}已超支" else "${periodLabel}预算剩余",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (over) ExpenseRed else InkSoft,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        ledgerCurrencyAmount(if (over) -remain else remain),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (over) ExpenseRed else Ink,
+                    )
+                }
+                Spacer(Modifier.height(5.dp))
+                val frac = if (monthBudget > 0) (spent.toFloat() / monthBudget).coerceIn(0f, 1f) else 0f
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(InkFaint.copy(alpha = 0.18f)),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(frac)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (over) ExpenseRed else Brand),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryColumn(label: String, minor: Long, accent: Color, modifier: Modifier, income: Boolean) {
+    val amount = ledgerCurrencyAmount(minor)
+    val useIcon = LocalDensity.current.fontScale < 1.55f && amount.length <= 13
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .width(3.dp)
-                .height(26.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(accent),
-        )
-        Spacer(Modifier.width(8.dp))
-        Column {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelSmall,
-                color = InkSoft,
-            )
-            Text(
-                "¥ ${Money.toYuanDisplay(minor)}",
-                style = MoneyMedium,
-                color = Ink,
-                maxLines = 1,
-            )
+        if (useIcon) {
+            Box(Modifier.size(28.dp).clip(RoundedCornerShape(11.dp)).background(accent.copy(alpha = .10f)),
+                contentAlignment = Alignment.Center) {
+                Icon(if (income) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward,
+                    contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = InkSoft)
+            Text(amount, style = MoneyMedium.copy(fontFeatureSettings = "tnum",
+                fontSize = if (amount.length > 14) 14.sp else 16.sp), color = Ink)
         }
     }
 }
@@ -570,30 +821,33 @@ private fun SummaryColumn(
 @Composable
 private fun DayHeader(group: DayGroup) {
     val isToday = group.day == LocalDate.now()
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = if (isToday) "今天" else DAY_FMT.format(group.day),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            WEEKDAY[group.day.dayOfWeek.value - 1],
-            style = MaterialTheme.typography.bodySmall,
-            color = InkFaint,
-        )
-        Spacer(Modifier.weight(1f))
-        // 当日无支出就什么都不显示——"支出 ¥0.00" 是一行纯噪音，
-        // 咔皮的列表里没有这种零账提示。
-        if (group.expenseMinor != 0L) {
-            Text(
-                "净支出 ¥${Money.toYuanDisplay(group.expenseMinor)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = InkSoft,
-            )
+    val largeLabels = LocalDensity.current.fontScale >= 1.55f
+    val dateLabel = if (isToday) "今天 · ${DAY_FMT.format(group.day)}" else DAY_FMT.format(group.day)
+    val header = Modifier.fillMaxWidth().testTag("ledger-day-${group.day}")
+        .padding(start = 4.dp, end = 4.dp, top = 13.dp, bottom = 7.dp)
+    val dateStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+    val netStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+    val caption = when {
+        group.expenseMinor == 0L -> null
+        group.expenseMinor < 0L -> "净退款 " + ledgerCurrencyAmount(group.expenseMinor).replace("−", "")
+        else -> "净支出 " + ledgerCurrencyAmount(group.expenseMinor)
+    }
+    if (largeLabels) {
+        // Keep a date intact instead of wrapping its last unit around the much larger amount.
+        Column(header, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(dateLabel, style = dateStyle, color = MaterialTheme.colorScheme.onBackground)
+            caption?.let { Text(it, style = netStyle, color = InkSoft) }
+        }
+    } else {
+        Row(header, verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(dateLabel, style = dateStyle, color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(6.dp))
+                Text(WEEKDAY[group.day.dayOfWeek.value - 1], style = MaterialTheme.typography.bodySmall, color = InkSoft)
+            }
+            caption?.let { Text(it, style = netStyle, color = InkSoft) }
         }
     }
 }
@@ -607,9 +861,12 @@ private val ROW_TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
  * 光 HH:mm 对不上账（用户拿它跟微信账单页核对的），日期必须带上。 */
 private val TXN_FULL_TIME_FMT = DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm")
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun TxnRow(
     row: TxnEntity,
+    firstInDay: Boolean,
+    lastInDay: Boolean,
     category: String?,
     account: String?,
     categoryIcon: String? = null,
@@ -625,59 +882,97 @@ private fun TxnRow(
     // 而"橙色 = 购物"是用户要记住的东西。统计页用的是同一张表，两处颜色一致。
     val tone = categoryTone(category)
     val title = ledgerTransactionTitle(row, category)
-    val sign = if (isExpense) "-" else "+"
-    val color = when (row.direction) {
-        "INCOME" -> IncomeGreen
-        "EXPENSE" -> ExpenseRed
-        else -> InkSoft
-    }
+    val isTransfer = row.toAccountId != null
+    val status = if (isTransfer) "划转" else if (row.refundOfId != null) "退款" else null
+    val sign = if (isTransfer) "" else if (isExpense) "−" else "+"
+    val displayAmount = sign + ledgerGroupedYuan(row.amountMinor)
+    val enlarged = LocalDensity.current.fontScale >= 1.45f
+    val color = if (isTransfer) Ink else if (isExpense) ExpenseRed else IncomeGreen
 
+    val top = if (firstInDay) 24.dp else 0.dp
+    val bottom = if (lastInDay) 24.dp else 0.dp
+    val rowShape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+    val v = kapiVisual()
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) Brand.copy(alpha = 0.14f) else Color.Transparent)
-            .glassClickable(onLongClick = onLongClick) { onClick() }
-            .padding(vertical = 10.dp, horizontal = 2.dp),
+            .testTag("ledger-row-${row.id}")
+            .semantics { if (selectionMode) this.selected = selected }
+            .clip(rowShape)
+            .background(if (selected) v.activeFill else v.surface)
+            .kapiControlFeedback(interaction, rowShape)
+            .drawWithCache {
+                onDrawBehind {
+                    if (!lastInDay) drawLine(
+                        color = v.line.copy(alpha = .75f),
+                        start = Offset(55.dp.toPx(), size.height - .6.dp.toPx()),
+                        end = Offset(size.width - 12.dp.toPx(), size.height - .6.dp.toPx()),
+                        strokeWidth = .7.dp.toPx())
+                }
+            }
+            .combinedClickable(interactionSource = interaction, indication = ripple(),
+                onLongClickLabel = if (selectionMode) "切换此账单的选择" else "多选这笔账单",
+                onLongClick = onLongClick, onClick = onClick)
+            .heightIn(min = 53.dp)
+            .padding(vertical = 8.dp, horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(42.dp)
-                .clip(CircleShape)
+                .size(34.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(tone.container),
             contentAlignment = Alignment.Center,
         ) {
-            CategoryArtwork(category, categoryIcon, size = 30.dp)
+            if (category.isNullOrBlank() && categoryIcon.isNullOrBlank()) {
+                val tint = if (isTransfer) v.accent else color
+                Icon(when {
+                    isTransfer -> androidx.compose.material.icons.Icons.Filled.SwapHoriz
+                    isExpense -> Icons.Filled.ArrowUpward
+                    else -> Icons.Filled.ArrowDownward
+                }, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+            } else if (LocalDensity.current.fontScale >= 1.55f && CategoryArt.resource(category) == null) {
+                // The decorative initial can overflow its tile at large system text. The full category is still text below.
+                Icon(CategoryIcons.of(category), contentDescription = null, tint = tone.onContainer,
+                    modifier = Modifier.size(23.dp))
+            } else {
+                CategoryArtwork(category, categoryIcon, size = 25.dp)
+            }
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = if (enlarged) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            // 副标题不能把标题再抄一遍。标题已经用了分类的时候（没填商户和备注），
-            // 副标题就只留账户——否则每行都会显示两次"餐饮"。
+            // Keep the account visible and don't repeat a note already used as the title.
             val subtitle = buildList {
-                if(kapi.core.sync.SyncNamespace.isFamilyId(row.ledgerId))recorder?.takeIf {it.isNotBlank()}?.let {add(it)}
-                if (title != category) category?.let { add(it) }
-                add(row.note ?: account ?: "")
+                status?.let { add(it) }
+                if (kapi.core.sync.SyncNamespace.isFamilyId(row.ledgerId))
+                    recorder?.takeIf { it.isNotBlank() }?.let { add(it) }
+                category?.let { add(it.trim()) }
+                account?.let { add(it.trim()) }
+                row.note?.trim()?.let { note ->
+                    // The row already labels a linked refund, so don't repeat the generated note prefix.
+                    add(if (row.refundOfId != null) note.removePrefix("退款 · ").trim() else note)
+                }
                 tags.forEach { add("#" + it) }
-            }.filter { it.isNotBlank() }.joinToString(" · ")
+            }.filter { it.isNotBlank() && it != title.trim() }.distinct().joinToString(" · ")
             if (subtitle.isNotEmpty()) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = InkSoft,
-                    maxLines = 1,
+                    maxLines = if (enlarged) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(9.dp))
         if (selectionMode) {
             Box(
                 modifier = Modifier
@@ -695,8 +990,9 @@ private fun TxnRow(
         // 已经是「类目 · 备注 · 标签」拼的，再挤进去会被省略号吃掉。
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = sign + Money.toYuanDisplay(row.amountMinor),
-                style = MoneyMedium,
+                text = displayAmount,
+                style = MoneyMedium.copy(fontFeatureSettings = "tnum",
+                    fontSize = if (displayAmount.length > 14) 14.sp else 16.sp),
                 color = color,
                 maxLines = 1,
             )
@@ -713,58 +1009,15 @@ private fun TxnRow(
 }
 
 @Composable
-private fun EmptyState(text: String, showHint: Boolean) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 64.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.size(64.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Outlined.ReceiptLong,
-                    contentDescription = null,
-                    tint = InkFaint,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        if (showHint) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "点底部「记一笔」开始记录",
-                style = MaterialTheme.typography.bodyMedium,
-                color = InkSoft,
-                textAlign = TextAlign.Center,
-            )
+private fun EmptyState(text: String, hint: String?, action: String? = null, onAction: (() -> Unit)? = null) {
+    KapiPanel(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(text, style = MaterialTheme.typography.titleSmall, color = Ink)
+            hint?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = InkSoft) }
+            if (action != null && onAction != null) KapiVisualAction(onClick = onAction,
+                tone = KapiActionTone.Utility) { Text(action) }
         }
     }
-}
-
-
-@Composable
-private fun TagFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Text(
-        label,
-        style = MaterialTheme.typography.labelMedium,
-        color = if (selected) Ink else InkSoft,
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f))
-            .border(0.7.dp, InkFaint.copy(alpha = if (selected) 0.14f else 0f), RoundedCornerShape(14.dp))
-            .glassClickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-    )
 }
 
 private fun isCurrentMonth(state: LedgerUiState) = state.month == YearMonth.now()

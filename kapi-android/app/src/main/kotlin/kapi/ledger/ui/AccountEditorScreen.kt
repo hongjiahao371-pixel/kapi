@@ -37,10 +37,10 @@ internal fun accountArt(kind:String)=when(kind) {
     var bookScope by remember { mutableStateOf(runCatching { Json.parseToJsonElement(original?.ledgerScopeJson ?: "[]").jsonArray.map { it.jsonPrimitive.content }.toSet() }.getOrDefault(emptySet())) }
     var busy by remember { mutableStateOf(false) };var error by remember { mutableStateOf<String?>(null) }
     FullPageDialog(onDismiss={ if(!busy) onClose() }) {
-        DetailPage(if(original==null) "新增账户" else "编辑账户",{ if(!busy) onClose() }) {
+        KapiFinanceDetail(if(original==null) "新增账户" else "编辑账户", { if(!busy) onClose() }, close = true) {
             Column(Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                    item { SettingsPanel(spacing = 12.dp) {
+                    item { FinancePanel(spacing = 12.dp) {
                         FormField(name,{ name=it },label={ Text("账户名称") },singleLine=true,modifier=Modifier.fillMaxWidth())
                         Text("账户类型",style=MaterialTheme.typography.titleSmall)
                         FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { ACCOUNT_KINDS.forEach { (key,label) ->
@@ -48,7 +48,7 @@ internal fun accountArt(kind:String)=when(kind) {
                         } }
                         Text(when(kind) {"CREDIT"->"欠款填负数，溢缴款填正数。";"LOAN"->"正数表示借出，负数表示借入。";"INVESTMENT"->"账户总额会自动汇总现金和持仓市值。这里只填写剩余现金，无现金请填 0；不要填写基金总市值。";"VIRTUAL"->"积分等虚拟资产不计入人民币净资产。";else->"余额可留空，之后在资产页面校准。"},color=InkSoft,style=MaterialTheme.typography.bodySmall)
                     } }
-                    item { SettingsPanel(spacing = 12.dp) {
+                    item { FinancePanel(spacing = 12.dp) {
                         Text("账户图标",style=MaterialTheme.typography.titleSmall)
                         FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { ACCOUNT_KINDS.forEach { (key,label) ->
                             ChoiceChip(selected=icon==key,onClick={icon=key},label={ Icon(accountArt(key),label,Modifier.size(22.dp)) })
@@ -61,7 +61,7 @@ internal fun accountArt(kind:String)=when(kind) {
                         FormField(amount,{ amount=it },label={ Text(if(currency=="POINT") "当前积分" else if(kind=="INVESTMENT") "剩余现金（可留空）" else "余额（可负数）") },singleLine=true,modifier=Modifier.fillMaxWidth())
                         FormField(at,{ at=it },label={ Text("校准时点 · 年-月-日 时:分:秒") },singleLine=true,modifier=Modifier.fillMaxWidth())
                     } }
-                    item { SettingsPanel(spacing = 12.dp) {
+                    item { FinancePanel(spacing = 12.dp) {
                         Row { Checkbox(included,{included=it},enabled=currency=="CNY" && kind!="VIRTUAL");Text("计入人民币净资产",Modifier.padding(top=10.dp)) }
                         Row { Checkbox(hidden,{hidden=it});Text("隐藏账户（保留历史和自动记账）",Modifier.padding(top=10.dp)) }
                         Text("适用账本",style=MaterialTheme.typography.titleSmall)
@@ -72,8 +72,8 @@ internal fun accountArt(kind:String)=when(kind) {
                     } }
                 }
                 error?.let { Text(it,color=ExpenseRed,modifier=Modifier.padding(8.dp)) }
-                AppPrimaryButton(enabled=!busy && name.isNotBlank(),modifier=Modifier.fillMaxWidth().padding(vertical=10.dp),onClick={
-                    if (busy) return@AppPrimaryButton
+                KapiVisualAction(tone=KapiActionTone.Primary,enabled=!busy && name.isNotBlank(),modifier=Modifier.fillMaxWidth().padding(vertical=10.dp),onClick={
+                    if (busy) return@KapiVisualAction
                     busy=true;error=null
                     scope.launch {
                     runCatching { withContext(Dispatchers.IO) {

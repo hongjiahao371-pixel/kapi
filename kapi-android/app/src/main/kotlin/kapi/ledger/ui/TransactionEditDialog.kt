@@ -70,7 +70,7 @@ internal fun TransactionEditDialog(txn:TxnEntity,vm:LedgerViewModel,onDismiss:()
     val categoryName=if(parent!=null) parent.name+" / "+chosen?.name else chosen?.name ?: "未分类"
     FullPageDialog(onDismiss=close,closing=closing,onClosed=onDismiss) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            PageHeader(if (editable) "编辑账单" else "账单详情", onBack = close, close = true, backDescription = "关闭")
+            KapiScreenTitle(if (editable) "编辑账单" else "账单详情", onBack = close, close = true, backLabel = "关闭")
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
                 if(kapi.core.sync.SyncNamespace.isFamilyId(txn.ledgerId)) {
                     SettingsPanel(spacing=6.dp) {
@@ -81,10 +81,14 @@ internal fun TransactionEditDialog(txn:TxnEntity,vm:LedgerViewModel,onDismiss:()
                 CondensedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
                         if(!editable)Text(if(txn.toAccountId!=null) "账户划转" else if(direction=="INCOME") "收入" else "支出",color=InkSoft,style=MaterialTheme.typography.labelLarge)
-                        else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {listOf("EXPENSE","INCOME").forEach {kind->
-                            ChoiceChip(direction==kind,{direction=kind;if(categories.none {it.id==category&&it.kind==kind})category=null},
-                                {Text(if(kind=="EXPENSE")"支出" else "收入")},modifier=Modifier.weight(1f),enabled=editable&&!busy&&!closing&&txn.toAccountId==null&&txn.refundOfId==null)
-                        }}
+                        else KapiSegments(labels = listOf("支出", "收入"),
+                            selectedIndex = when (direction) { "EXPENSE" -> 0; "INCOME" -> 1; else -> -1 },
+                            enabled = editable && !busy && !closing && txn.toAccountId == null && txn.refundOfId == null,
+                            onSelect = { index ->
+                                val kind = if (index == 0) "EXPENSE" else "INCOME"
+                                direction = kind
+                                if (categories.none { it.id == category && it.kind == kind }) category = null
+                            })
                         Text("金额",style=MaterialTheme.typography.labelMedium,color=InkSoft)
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             Text("¥",fontSize=24.sp,color=InkSoft)
@@ -117,10 +121,12 @@ internal fun TransactionEditDialog(txn:TxnEntity,vm:LedgerViewModel,onDismiss:()
                 error?.let {Text(it,color=ExpenseRed,style=MaterialTheme.typography.bodySmall)}
                 onAskDelete?.takeIf {editable}?.let {AppTextButton(enabled=editable&&!busy&&!closing,onClick=it,modifier=Modifier.align(Alignment.CenterHorizontally)) {Text("删除这笔账单",color=ExpenseRed)}}
             }
-            Row(Modifier.fillMaxWidth().background(Surface.copy(alpha=.7f)).padding(horizontal=20.dp,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                if(editable)DialogDismissButton(enabled=!busy&&!closing,onClick=close) {Text("取消")}
-                if(!editable)AppPrimaryButton(enabled=!busy&&!closing,onClick=close,modifier=Modifier.weight(1f)) {Text("关闭")}
-                else AppPrimaryButton(enabled=editable&&!busy&&!closing,onClick={
+            Row(Modifier.fillMaxWidth().background(kapiVisual().surface).padding(horizontal=20.dp,vertical=12.dp),
+                horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                if (editable) KapiVisualAction(enabled = !busy && !closing, onClick = close) { Text("取消") }
+                if (!editable) KapiVisualAction(enabled = !busy && !closing, onClick = close,
+                    tone = KapiActionTone.Primary, modifier = Modifier.weight(1f)) { Text("关闭") }
+                else KapiVisualAction(enabled = editable && !busy && !closing, tone = KapiActionTone.Primary, onClick = {
                     unfocus();busy=true;error=null;scope.launch {
                         try {
                             val minor=requireNotNull(Money.parse(amount)?.minor) {"请填写有效金额"}

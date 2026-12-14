@@ -3,12 +3,10 @@ package kapi.ledger.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,17 +31,19 @@ internal fun CategoryTransactionsScreen(vm:LedgerViewModel, categoryId:String?, 
     val zone=ZoneId.systemDefault()
     val timestamp=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     val date=DateTimeFormatter.ofPattern("yyyy.MM.dd")
-    DetailPage(name+"明细",onBack) {
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            item { SettingsPanel {
+    val v = kapiVisual()
+    KapiFinanceDetail(name+"明细", onBack, subtitle = "按当前统计时间范围查看") {
+        LazyColumn(contentPadding=PaddingValues(bottom=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            item { FinancePanel(prominent = true, spacing = 7.dp) {
                 Text("${Instant.ofEpochMilli(from).atZone(zone).format(date)} — ${Instant.ofEpochMilli(until-1).atZone(zone).format(date)}",color=InkSoft,style=MaterialTheme.typography.bodySmall)
                 Text("净支出 ¥ ${Money.toYuanDisplay(rows.netTotals(all).expense)}",style=MaterialTheme.typography.titleLarge,color=ExpenseRed)
-                Text("${rows.size} 笔记录 · 包含关联退款",color=InkSoft,style=MaterialTheme.typography.bodySmall)
+                Text("${rows.size} 笔记录 · 关联退款会冲减支出",color=InkSoft,style=MaterialTheme.typography.bodySmall)
             } }
-            if(rows.isEmpty()) item { Text("这个周期没有该分类的记录",color=InkSoft) }
+            if(rows.isEmpty()) item { FinanceEmpty("这个周期没有该分类的记录", "返回统计可切换时间范围。") }
             items(rows,key={it.id}) { row ->
-                SurfaceCard(Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).glassClickable {selected=row}.padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
+                KapiTapSurface(onClick={selected=row}, modifier=Modifier.fillMaxWidth(), shape=KapiPanelShape,
+                    fill=v.surface, onClickLabel="打开账单") {
+                    Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
                         CategoryArtwork(name,categories.firstOrNull {it.id==categoryId}?.icon)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {

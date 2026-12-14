@@ -156,16 +156,45 @@ class BillEditingUiTest {
         c.db.autoDraftDao().upsert(AutoDraftEntity(id,"L1",1094,"EXPENSE",at,merchant=name,accountId="A1",note="午餐",source="A11Y",confidence=.95,fingerprint=id,createdAt=at,rawText="账单详情\n商户全称 $name\n-10.94\n交易成功\n支付时间 ${date(at)}\n商品说明 午餐"))
         val scenario=ActivityScenario.launch(MainActivity::class.java)
         try {
+            kapi.ledger.privacy.PrivacyStore(ctx).accept()
+            check(kapi.ledger.privacy.PrivacyAccess.allowed)
+            check(android.provider.Settings.canDrawOverlays(ctx))
+            kapi.ledger.auto.ReceiptLiveDismissals.beginPage(ctx,"edit-"+id)
             i.runOnMainSync {BillOverlayService.show(ctx,id)}
             await {it.text?.toString()=="识别到一笔账单"};SystemClock.sleep(500)
-            change("10.94","");click("确认入账");assertNotNull(c.db.autoDraftDao().byId(id))
+            fun bounds(node:AccessibilityNodeInfo) = android.graphics.Rect().also(node::getBoundsInScreen)
+            fun amount(value:String) = await {
+                it.isVisibleToUser && it.contentDescription?.toString()=="编辑金额" && it.text?.toString()==value
+            }
+            val initialAmountHeight=bounds(amount("10.94")).height()
+            val initialSignHeight=bounds(await {it.isVisibleToUser && it.text?.toString()=="-"}).height()
+            val invalidAmount="请填写大于 0 的有效金额"
+            change("10.94","");click("确认入账")
+            assertNotNull(await {it.isVisibleToUser && it.text?.toString()==invalidAmount})
+            assertNotNull(c.db.autoDraftDao().byId(id))
             click("计算金额");click("清空")
             assertNotNull(await {it.text?.toString()=="确认入账" && !it.isEnabled})
             assertNotNull(c.db.autoDraftDao().byId(id))
             for(key in listOf("1","2",".","9","9"))click(key)
             capture("overlay-calculator");click("使用金额")
-            assertNotNull(await {it.contentDescription?.toString()=="编辑金额" && it.text?.toString()=="12.99"})
-            change(name,name+"更正");change(date(at),date(at+60000));capture("overlay-edit-before-save");click("确认入账")
+            assertNotNull(amount("12.99"))
+            assertNull("A valid calculation must clear only the old amount error",
+                find {it.isVisibleToUser && it.text?.toString()==invalidAmount})
+            change(name,name+"更正");change(date(at),date(at+60000))
+            val editedTime=await {it.isVisibleToUser && it.contentDescription?.toString()=="编辑交易时间"}
+            val timeLabel=await {it.isVisibleToUser && it.text?.toString()=="支付时间"}
+            val config=ctx.resources.configuration
+            if(config.fontScale>=1.25f || config.screenWidthDp<=350) {
+                assertTrue("The large-text time label fits above its full-width field",
+                    bounds(timeLabel).bottom<=bounds(editedTime).top+1)
+            }
+            assertEquals("The amount remains completely visible after editing the fields below",
+                initialAmountHeight,bounds(amount("12.99")).height())
+            assertEquals("The debit sign must not be cropped",initialSignHeight,
+                bounds(await {it.isVisibleToUser && it.text?.toString()=="-"}).height())
+            assertNull(find {it.isVisibleToUser && it.text?.toString()==invalidAmount})
+            assertNotNull(c.db.autoDraftDao().byId(id))
+            capture("overlay-edit-before-save");click("确认入账")
             val end=SystemClock.uptimeMillis()+6000
             while(SystemClock.uptimeMillis()<end && c.db.autoDraftDao().byId(id)!=null)SystemClock.sleep(80)
             val saved=c.db.txnDao().allNotDeleted().single {it.merchant==name+"更正"}

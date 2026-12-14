@@ -1,6 +1,7 @@
 package kapi.core.llm
 
 import java.util.Locale
+import kapi.core.auto.CaptureBoundary
 
 /**
  * 本地规则解析：完全离线，不消耗任何 token，不依赖任何 API。
@@ -136,6 +137,7 @@ object LocalTextParser {
         val merchant: String?,
         val occurredAt: Long,
         val confidence: Double,
+        val amountConflict: Boolean = false,
     ) {
         val best: TransactionDraft?
             get() = amountsMinor.firstOrNull()?.let {
@@ -174,9 +176,8 @@ object LocalTextParser {
      * 1. 先把 `付款方式` / `收款方式` 这组复合词剥掉（见 [parse]）。
      * 2. 找金额在文本里的位置。
      * 3. 两侧的方向词按**字符距离**排序，最近的赢。
-     * 4. 距离相同（正前方 vs 正后方）→ 判支出。钱的默认归属是"我付出去了"，
-     *    这也是老代码在两个都没命中时的兜底，保持一致。
-     * 5. 全文根本没有方向词 → 判支出，**但有一种结构例外**：见
+     * 4. 两侧同样近，方向未确认。
+     * 5. 全文根本没有方向词 → 方向未确认，**但有一种结构例外**：见
      *    [isReceivedMoneyShape]——支付宝收款详情页整屏没有方向词，
      *    唯一的方向证据是「对方账户」在而「付款方式」不在。
      */
@@ -196,7 +197,7 @@ object LocalTextParser {
                     val i = t.indexOf(hint, from)
                     if (i < 0) break
                     val d = kotlin.math.abs(i + hint.length / 2 - center)
-                    if (best == null || d < best) best = d
+                    if (d <= 54 && (best == null || d < best)) best = d
                     from = i + 1
                 }
             }
@@ -207,10 +208,11 @@ object LocalTextParser {
         val expense = nearest(EXPENSE_HINTS)
         return when {
             income == null && expense == null ->
-                if (receivedShape) Direction.INCOME else Direction.EXPENSE
+                if (receivedShape) Direction.INCOME else Direction.UNKNOWN
             income == null -> Direction.EXPENSE
             expense == null -> Direction.INCOME
-            expense <= income -> Direction.EXPENSE
+            expense == income -> Direction.UNKNOWN
+            expense < income -> Direction.EXPENSE
             else -> Direction.INCOME
         }
     }
@@ -306,27 +308,6 @@ object LocalTextParser {
         return TXN_WORDS.any { line.contains(it) }
     }
 
-    /** 取包含 [index] 那一整行的文本。 */
-    private fun lineAt(t: String, index: Int): String {
-        var start = 0
-        for (i in 0 until index) if (t[i] == '\n') start = i + 1
-        var end = t.length
-        for (i in index until t.length) {
-            if (t[i] == '\n') { end = i; break }
-        }
-        return t.substring(start, end)
-    }
-
-    /**
-     * 金额在文本中的位置。找不到就返回 -1（此时退化成"以全文中部为基准"）。
-     *
-     * 直接复用 [amountMatches] 而不是自己再扫一遍正则：判方向锚在哪个数字上，
-     * 和最终取哪个数字当金额，**必须是同一个**。两处各写一套正则时，
-     * 一处加了行过滤另一处没加，方向就会锚到一个已经被丢掉的钱包余额上。
-     */
-    private fun amountSpan(t: String): IntRange =
-        amountMatches(t).firstOrNull()?.first ?: IntRange.EMPTY
-
     fun parse(text: String?, now: Long = System.currentTimeMillis()): LocalParseResult? {
         if (text.isNullOrBlank()) return null
         val t = text.trim()
@@ -337,6 +318,7 @@ object LocalTextParser {
             val debit = parse(original,now) ?: return null
             return debit.copy(direction=Direction.EXPENSE, occurredAt=guessTime(original,now,Direction.EXPENSE))
         }
+        if (CaptureBoundary.problem(t) != null) return null
         if (kapi.core.auto.ReceiptCurrency.unsupportedSettlement(t)) return null
         if (kapi.core.auto.PeerPaymentReceipt.rejectionReason(t) != null) return null
 
@@ -363,8 +345,13 @@ object LocalTextParser {
                 receipt.merchant, now, 0.55)
         }
 
-        val amounts = extractAmounts(t)
-        if (amounts.isEmpty()) return null
+        // Reuse one ranked capture for amount and direction; parsing twice could anchor
+        // direction in a different field and was an avoidable costly screen scan.
+        val candidates = amountMatches(t)
+        val chosen = candidates.firstOrNull() ?: return null
+        if (chosen.minor == 0L) return null
+        val amounts = candidates.asSequence().map { it.minor }.filter { it > 0 }.distinct().take(3).toList()
+        val amountConflict = candidates.any { it.rank == chosen.rank && it.rank <= 1 && it.minor != chosen.minor }
 
         // 判方向的文本要先剥掉两类干扰：界面外壳，和「X方式」这组复合词。
         //
@@ -386,7 +373,7 @@ object LocalTextParser {
             .replace("付款方式", "    ")
             .replace("收款方式", "    ")
 
-        val span = amountSpan(t)
+        val span = chosen.span
         // 结构判据必须看**原始**文本：directionText 已经剥掉了「付款方式」，
         // 在它上面判「付款方式缺席」永远为真。
         val receivedShape = isReceivedMoneyShape(t)
@@ -400,25 +387,29 @@ object LocalTextParser {
         }?.firstOrNull() else null
         // Alipay can omit the visible +/- in accessibility. The account-role field
         // belongs to the transaction; recommendation captions and nearby words do not.
-        val fieldDirection=if(peerFields && "账单详情" in receiptLines &&
+        val refundDetail=receiptLines.any {it=="退款详情" || it=="退款成功" || it=="已退款" ||
+            it.matches(Regex("^(?:当前状态|交易状态|退款状态)[:： ]+(?:退款成功|已退款)$"))}
+        val fieldDirection=if(!refundDetail && receiptLines.any {it in setOf("账单详情","交易详情","收款详情","转账详情")} &&
             receiptLines.any(kapi.core.auto.PaymentGate::isSettledStatusLine)) {
             val incoming=receiptField("收款方式");val outgoing=receiptField("付款方式") || receiptField("支付方式")
             if(incoming==outgoing)null else if(incoming)Direction.INCOME else Direction.EXPENSE
         }else null
-        val dir = if(signedPeer!=null) {
-            if(signedPeer=='+') Direction.INCOME else Direction.EXPENSE
-        } else if(fieldDirection!=null) {
-            fieldDirection
-        } else if (span.isEmpty()) {
-            decideDirection(directionText, 0, directionText.length, receivedShape)
-        } else {
-            decideDirection(directionText, span.first, span.last + 1, receivedShape)
+        val anchoredDir = chosen.explicitDirection
+        val signedDir = chosen.signedDirection ?: signedPeer?.let {
+            if (it == '+') Direction.INCOME else Direction.EXPENSE
+        }
+        val statusDirs = receiptLines.mapNotNull(::statusDirection).distinct()
+        val direct = listOfNotNull(signedDir, anchoredDir, fieldDirection) + statusDirs
+        val dir = when {
+            amountConflict || direct.distinct().size > 1 -> Direction.UNKNOWN
+            direct.isNotEmpty() -> direct.first()
+            else -> decideDirection(directionText, span.first, span.last + 1, receivedShape)
         }
 
-        val merchant = guessMerchant(t, amounts)
+        val merchant = guessMerchant(t, chosen.span)
         // 候选越少越可信。多个金额时不能确定哪个是实付，信心要再压低。
         val confidence = when (amounts.size) {
-            1 -> 0.55
+            1 -> if (hasMultiplePrices(t)) 0.45 else 0.55
             2 -> 0.40
             else -> 0.25
         }
@@ -429,6 +420,7 @@ object LocalTextParser {
             merchant = merchant,
             occurredAt = guessTime(t, now, dir),
             confidence = confidence,
+            amountConflict = amountConflict,
         )
     }
 
@@ -455,74 +447,98 @@ object LocalTextParser {
      * 压到最后（[lineRank] 的 3 分档）。trustworthyLine 的否定词表同步补
      * 「优惠/原价」：优惠行自身整行被否定是第一道闸，邻接降权是第二道。
      */
-    private fun amountMatches(t: String): List<Pair<IntRange, Long>> {
-        val out = LinkedHashMap<Long, IntRange>()
-        val candidateText = kapi.core.auto.ReceiptCurrency.maskReferences(t)
-        for (p in AMOUNT_PATTERNS) {
-            for (m in p.findAll(candidateText)) {
-                val g = m.groupValues.getOrNull(1) ?: continue
-                val money = Money.parse(g) ?: continue
-                if (!trustworthyLine(lineAt(t, m.range.first))) continue
-                if (!out.containsKey(money.minor)) out[money.minor] = m.range
+    private data class AmountCandidate(
+        val span: IntRange, val minor: Long, val rank: Int,
+        val explicitDirection: Direction?, val signedDirection: Direction?,
+    )
+
+    private val mainLabels = setOf("实付", "实收", "实际支付", "退款金额", "实退", "实际退款", "到账金额", "付款金额", "支付金额")
+    private val incomingLabels = setOf("实收", "退款金额", "实退", "实际退款", "到账金额", "收入", "收款", "入账")
+    private val outgoingLabels = setOf("实付", "实际支付", "付款金额", "支付金额", "支出", "扣款", "消费", "消费金额", "转出")
+    private val referenceLabels = setOf("原价", "优惠", "折扣", "立减", "满减", "运费", "抵扣", "手续费", "订单金额", "余额", "划线价")
+    private val labelEnd = Regex("""(实际支付|退款金额|实退|实际退款|到账金额|付款金额|支付金额|消费金额|订单金额|交易金额|实付|实收|支出|收入|收款|入账|扣款|消费|转出|原价|优惠|折扣|立减|满减|运费|抵扣|手续费|余额|划线价)\s*[:：]?\s*(?:[+\-−¥￥]\s*){0,2}$""")
+    private val signEnd = Regex("""([+\-−])\s*[¥￥]?\s*$""")
+    private val suffixAnchor = Regex("""^\s*(?:元)?\s*$""")
+    private val candidateSeparated = setOf('，', '；', ';', '、')
+    private val signedAmount = Regex("""(?<![\d.,])[+\-−]\s*[¥￥]?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?![\d.,])""")
+
+    private val explicitStatusField = Regex("""^(?:当前状态|交易状态|付款状态|支付状态|转账状态|退款状态)\s*[:：]\s*(.+)$""")
+
+    private fun statusDirection(row: String): Direction? {
+        val value = explicitStatusField.matchEntire(row)?.groupValues?.get(1)?.trim() ?: row
+        return when (value) {
+            "收款成功", "入账成功", "已入账", "已到账", "退款成功", "已退款", "已收款" -> Direction.INCOME
+            "支付成功", "付款成功", "扣款成功", "消费成功", "已支付", "成功支付", "还款成功", "还款完成" -> Direction.EXPENSE
+            else -> null
+        }
+    }
+
+    private val captureAmountPatterns = AMOUNT_PATTERNS + signedAmount
+
+    private fun hasMultiplePrices(text: String): Boolean {
+        if (DISCOUNT_LABELS.none(text::contains)) return false
+        // Competing prices reduce certainty, but never return a coupon as an alternative payment.
+        return AMOUNT_PATTERNS.asSequence().flatMap { it.findAll(text) }
+            .mapNotNull { Money.parse(it.groupValues[1])?.minor }.distinct().take(2).count() > 1
+    }
+
+    private fun amountMatches(t: String): List<AmountCandidate> {
+        val masked = kapi.core.auto.ReceiptCurrency.maskReferences(t)
+        val lines = t.split('\n')
+        val maskedLines = masked.split('\n')
+        val candidates = ArrayList<AmountCandidate>()
+        val reconciled = kapi.core.auto.ReceiptAmountBreakdown.read(t)
+        var offset = 0
+        for ((index, line) in lines.withIndex()) {
+            val currentOffset = offset
+            offset += line.length + 1
+            if (line.none(Char::isDigit) || !trustworthyLine(line)) continue
+            val maskedLine = maskedLines.getOrNull(index) ?: continue
+            val prev = lines.getOrNull(index - 1).orEmpty()
+            val next = lines.getOrNull(index + 1).orEmpty()
+            val seenSpans = HashSet<IntRange>()
+            for (pattern in captureAmountPatterns) for (m in pattern.findAll(maskedLine)) {
+                val g = m.groups[1] ?: continue
+                val r = g.range
+                if (maskedLine.getOrNull(r.last + 1)?.let { it == '.' || it == ',' || it.isDigit() } == true ||
+                    maskedLine.getOrNull(r.first - 1)?.let { it == '.' || it == ',' || it.isDigit() } == true) continue
+                if (!seenSpans.add(r)) continue
+                val amount = Money.parse(g.value)?.minor ?: continue
+                if (reconciled != null && amount != reconciled.paidMinor) continue
+                val prefix = line.substring(0, r.first).drop(line.substring(0, r.first).indexOfLast { it in candidateSeparated } + 1).trim()
+                val suffix = line.substring(r.last + 1).takeWhile { it !in candidateSeparated }
+                val directLabel = labelEnd.find(prefix)?.groupValues?.get(1)
+                val isStandalone = prefix.all { it in "+-−¥￥ " } && suffixAnchor.matches(suffix)
+                // A title price, coupon or balance is not a candidate just because the
+                // actual payment amount appears in another segment of the same node.
+                if (directLabel in referenceLabels && directLabel != "订单金额") continue
+                if (isStandalone && (prev.endsWith("立减金") || next.endsWith("立减金"))) continue
+                val explicit = when (directLabel) {
+                    in incomingLabels -> Direction.INCOME
+                    in outgoingLabels -> Direction.EXPENSE
+                    else -> null
+                }
+                val sign = signEnd.find(prefix)?.groupValues?.get(1)?.firstOrNull()?.takeIf { isStandalone || directLabel in mainLabels || explicit != null }
+                val signDirection = sign?.let { if (it == '+') Direction.INCOME else Direction.EXPENSE }
+                val rank = when {
+                    directLabel == "订单金额" -> 6
+                    directLabel in mainLabels -> 0
+                    explicit != null || signDirection != null -> 1
+                    AMOUNT_LINE_SIGNALS.any { line.contains(it) } -> 2
+                    DISCOUNT_LABELS.any { line.contains(it) || prev.contains(it) || next.contains(it) } -> 5
+                    line.length <= 24 -> 3
+                    else -> 4
+                }
+                val span = (currentOffset + r.first)..(currentOffset + r.last)
+                candidates.add(AmountCandidate(span, amount, rank, explicit, signDirection))
             }
         }
-        val reconciled=kapi.core.auto.ReceiptAmountBreakdown.read(t)
-        return out.filter {reconciled==null || it.key==reconciled.paidMinor}
-            .map { it.value to it.key }.sortedBy { (range, _) -> lineRank(t, range) }
+        // Order subtotal is a fallback only when no payable amount or discount was shown.
+        return candidates.filter { it.rank != 6 || (candidates.size == 1 && DISCOUNT_LABELS.none(t::contains)) }
+            .sortedBy { it.rank }
     }
 
-    /**
-     * 金额候选所在行的质量分（小者胜）。
-     *
-     * 0 = 行里带方向/实付词（`支出49.5元`、`实付 ¥88.00`）——这是账本要的那一笔
-     * 1 = 干净短行（≤24 字，且自己与紧邻行都不含优惠/原价标记）
-     * 2 = 长行——商品名/描述里的数字（`云南手机充值50元电信话费直充快充`）
-     * 3 = **优惠/原价邻接**的金额——它是折扣额或划线原价，不是实付
-     *     （2026-10-02 微信「腾讯文档会员」页：实付 -13.00，划线原价 ¥18.00，
-     *     优惠行 ￥5.00——原价和优惠都必须排在 13.00 之后）
-     */
-    private fun lineRank(t: String, range: IntRange): Int {
-        val (line, prev, next) = lineWithNeighbours(t, range.first)
-        // 带正负号的金额行（微信 -13.00 / +100.00）是账本要的那一笔：
-        // 原价/优惠行的数字从不带符号。与方向词同档，同档内保持模式优先序。
-        val signed = line.trimStart().let { it.startsWith("-") || it.startsWith("+") || it.startsWith("−") }
-        return when {
-            AMOUNT_LINE_SIGNALS.any { line.contains(it) } || signed -> 0
-            DISCOUNT_LABELS.any { line.contains(it) || prev.contains(it) || next.contains(it) } -> 3
-            line.length <= 24 -> 1
-            else -> 2
-        }
-    }
-
-    /** 优惠/原价类标记：这些词旁边的金额是折扣额或划线原价，不是实付。 */
     private val DISCOUNT_LABELS = listOf("原价", "优惠", "立减", "满减", "折扣", "抵扣", "划线价")
-
-    /** 金额所在行及其前后行（邻接判断用）。返回三元组 (本行, 前行, 后行)。 */
-    private fun lineWithNeighbours(t: String, charIndex: Int): Triple<String, String, String> {
-        var lineIndex = 0
-        var acc = 0
-        for ((i, l) in t.lines().withIndex()) {
-            val next = acc + l.length + 1
-            if (charIndex < next) {
-                lineIndex = i
-                break
-            }
-            acc = next
-        }
-        val lines = t.lines()
-        val line = lines.getOrNull(lineIndex).orEmpty()
-        val prev = lines.getOrNull(lineIndex - 1).orEmpty()
-        val next = lines.getOrNull(lineIndex + 1).orEmpty()
-        return Triple(line, prev, next)
-    }
-
-    private fun extractAmounts(t: String): List<Long> {
-        val candidates = amountMatches(t)
-        // 主金额为零时，不能跳过去拿说明里的未来扣款金额。支付宝先用后付的
-        // 零元关联订单会写「订单完成后再付款10.10元」，实际收支另有一笔账单。
-        if (candidates.firstOrNull()?.second == 0L) return emptyList()
-        return candidates.map { it.second }.filter { it > 0 }.take(3)
-    }
 
     /** [lineRank] 最高优先级（0 分）的行信号：说明这行说的是"这笔实付了多少"。 */
     private val AMOUNT_LINE_SIGNALS = listOf(
@@ -561,7 +577,7 @@ object LocalTextParser {
      *
      * ## 三条改动的理由
      *
-     * 1. **按数值找金额行，不拿展示串去 `contains`。**
+     * 1. **按已经选中的金额位置找行，不按金额值在其他行重新匹配。**
      *    支付宝写的是 `10.1元`（尾零被它自己丢掉了），而
      *    `Money.toYuanDisplay(1010)` 是 `10.10`——两个字符串永远不相等，
      *    整屏 30 行里找不到金额行，商户直接返回 null。金额长什么样是对方 App
@@ -581,9 +597,9 @@ object LocalTextParser {
      * 仍然刻意保守：猜错商户不如不猜。错误的商户名会污染历史统计，而空着
      * 用户一秒就能补。
      */
-    private fun guessMerchant(t: String, amounts: List<Long>): String? {
-        val target = amounts.firstOrNull() ?: return null
-        val lines = t.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    private fun guessMerchant(t: String, selectedAmount: IntRange): String? {
+        val rawLines = t.split('\n')
+        val lines = rawLines.map { it.trim() }.filter { it.isNotEmpty() }
         if (lines.isEmpty()) return null
         if(kapi.core.auto.WechatQrCounterparty.hasConflictingRecipients(t))return null
         kapi.core.auto.WechatQrCounterparty.read(t)?.let { return it }
@@ -600,9 +616,11 @@ object LocalTextParser {
                 ?.let { candidate(it, 100, allowDigits = true) }?.let { return it }
         }
 
-        // 按**数值**定位金额行，见上面第 1 条。
-        val idx = lines.indexOfFirst { line -> amountMatches(line).any { it.second == target } }
-        if (idx < 0) return null
+        // Use the selected match itself. Re-parsing every line both costs time and
+        // can pick an equal-valued promotional amount instead of the paid line.
+        val rawIndex = t.take(selectedAmount.first).count { it == '\n' }
+        val idx = rawLines.take(rawIndex).count { it.isNotBlank() }
+        if (idx !in lines.indices) return null
 
         // 先下后上，各看两行。顺序与窗口见上面第 2 条。
         val order = listOf(idx + 1, idx - 1, idx + 2, idx - 2)
@@ -626,7 +644,7 @@ object LocalTextParser {
 
     /** 金额行前面那个前缀（`实付 ¥` 这种）先单独试一次。 */
     private fun merchantAt(lines: List<String>, i: Int, allowDigits: Boolean = false): String? {
-        if(kapi.core.auto.MerchantName.belongsToMetadata(lines,i))return null
+        if(kapi.core.auto.MerchantName.belongsToMetadata(lines,i) || kapi.core.auto.MerchantName.isMetadataRow(lines[i]))return null
         candidate(lines[i], allowDigits = allowDigits) ?: return null
         // 下一行是纯标签 ⇒ 这一行是那个字段的值，不是商户。见上面第 3 条。
         val next = lines.getOrNull(i + 1)

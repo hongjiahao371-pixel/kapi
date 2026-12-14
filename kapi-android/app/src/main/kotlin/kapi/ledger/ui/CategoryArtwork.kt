@@ -24,7 +24,7 @@ internal object CategoryArt {
         fun names(drawable: Int, vararg names: String) { names.forEach { put(it, drawable) } }
         names(R.drawable.cat_art_bowl, "餐饮", "晚餐")
         names(R.drawable.cat_art_dumpling, "早餐")
-        names(R.drawable.cat_art_lunch, "正餐", "午餐")
+        names(R.drawable.cat_art_lunch, "正餐", "午餐", "简餐", "小吃")
         names(R.drawable.cat_art_hotpot, "火锅")
         names(R.drawable.cat_art_bread, "烘焙")
         names(R.drawable.cat_art_cookie, "零食")

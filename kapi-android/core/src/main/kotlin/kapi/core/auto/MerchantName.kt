@@ -23,11 +23,27 @@ object MerchantName {
         return v in chrome || isDetailNavigationRow(v) || card.matches(v) || v in ScreenFields.FIELD_LABELS ||
             (tokens.size>1 && tokens.all {it in chrome})
     }
+    private val formattedMetadata = Regex("""^(?:商品(?:说明|名称|详情)?|收单机构|支付服务商|支付渠道|受理机构|付款方备注|收款方备注|付款方式|支付方式|收款方式|退款方式|交易类型|交易类别|当前状态|退款状态|订单编号|商家订单号|备注)[:：\s]+.+$""")
+    private val providerNames = setOf("财付通", "财付通支付", "财付通支付科技有限公司",
+        "支付宝", "支付宝支付", "支付宝（中国）网络技术有限公司", "支付宝(中国)网络技术有限公司",
+        "微信支付", "银联", "中国银联", "花呗", "余额", "余额宝", "零钱", "零钱通")
+    private val funding = setOf("零钱", "零钱通", "余额", "余额宝", "花呗", "支付宝余额", "账户余额")
+    private val fundingCard = Regex("""^.{1,40}(?:银行|信用社|储蓄卡|借记卡|信用卡|银行卡).{0,24}[（(]\d{4}[）)](?:\s.*)?$""")
+    fun isFundingValue(value: String): Boolean = value in funding || fundingCard.matches(value)
+
+    fun isMetadataRow(value: String): Boolean {
+        val text=value.trim()
+        return formattedMetadata.matches(text) || text in providerNames || card.matches(text)
+    }
+
     /** A product, funding account or status value cannot become the merchant just
      * because it happens to be next to the amount. Follow the page's field order. */
-    fun belongsToMetadata(lines:List<String>,index:Int):Boolean {
+    fun belongsToMetadata(lines:List<String>,index:Int):Boolean =
+        belongsToMetadata(lines,index,ScreenFields.orientation(lines))
+
+    fun belongsToMetadata(lines:List<String>,index:Int,orientation:ScreenFields.Orientation?):Boolean {
         fun label(i:Int)=lines.getOrNull(i)?.trim()?.trimEnd(':','：') in metadata
-        return when(ScreenFields.orientation(lines)) {
+        return when(orientation) {
             ScreenFields.Orientation.VALUE_AFTER_LABEL -> label(index-1)
             ScreenFields.Orientation.VALUE_BEFORE_LABEL -> label(index+1)
             null -> label(index-1) || label(index+1)

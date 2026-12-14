@@ -3,6 +3,7 @@ package kapi.ledger.auto
 import android.content.Context
 import androidx.room.withTransaction
 import kapi.core.auto.PaymentId
+import kapi.ledger.data.LedgerDedupe
 import kapi.core.auto.PaymentLink
 import kapi.core.auto.TransactionTime
 import kapi.ledger.container
@@ -42,15 +43,24 @@ internal object ReceiptInlineReview {
         val captureClock = time.source == "READ_TIME" && !time.malformed &&
             kotlin.math.abs(time.selectedAt-draft.occurredAt) < 1000
         val ledgerActive = db.ledgerDao().all().any { it.id == draft.ledgerId && !it.deleted }
-        val duplicate = PaymentId.importIdentity(draft.rawText.orEmpty())?.let { db.txnDao().byExternalKey(it, draft.direction)?.let { row -> !row.deleted || row.id != draft.restoreTxnId || row.ledgerId != draft.ledgerId } == true } ?: false
+        val duplicate = PaymentId.importIdentity(draft.rawText.orEmpty())?.let { db.txnDao().byExternalKey(draft.ledgerId, it, draft.direction)?.let { row -> !row.deleted || row.id != draft.restoreTxnId } == true } ?: false
+        val relevantNearMatch = draft.likelyDuplicateOf?.let { id ->
+            // An unresolved link may belong to another pending draft. Do not
+            // allow a one-tap save while it cannot be verified.
+            val row=db.txnDao().byId(id) ?: return@let true
+            !row.deleted && row.ledgerId==draft.ledgerId &&
+                LedgerDedupe.compatibleAccount(draft.accountId,row.accountId) &&
+                LedgerDedupe.compatibleIdentity(PaymentId.importIdentity(draft.rawText.orEmpty()),LedgerDedupe.identity(row.externalKey,row.note))
+        } == true
         val warning = when {
             !ledgerActive -> "账本需要核对"
+            CaptureEntryPolicy.needsIndividualReview(draft) -> "请到待确认逐笔核对"
             draft.currencyConversionJson==null && kapi.core.auto.ForeignReceipt.review(draft.rawText.orEmpty())!=null -> "请先核对币种和人民币金额"
             duplicate -> "相同交易号已存在，请核对已有账单"
             draft.amountMinor <= 0 || draft.direction !in setOf("EXPENSE", "INCOME") -> "金额或收支方向需要核对"
             draft.merchant.isNullOrBlank() -> "商户名称需要核对"
             fieldReview.message != null -> fieldReview.message
-            PaymentLink.needsReview(draft.rawText) || draft.likelyDuplicateOf != null -> "可能与已有账单重复，请先核对"
+            PaymentLink.needsReview(draft.rawText) || relevantNearMatch -> "可能与已有账单重复，请先核对"
             classification.needsReview -> classification.reason
             account == null -> "付款账户需要核对"
             fieldReview.requiresTimeConfirmation ||
@@ -70,14 +80,16 @@ internal object ReceiptInlineReview {
         return Preview(category?.id, categoryLabel, account?.name, token, warning, timeLabel,
             classification.reason, classification.candidates.mapNotNull { db.categoryDao().byId(it.categoryId)?.name }, creationTime)
     }
-    suspend fun confirm(context: Context, id: String, token: String): Result = context.container.db.withTransaction {
+    suspend fun confirm(context: Context, id: String, token: String,
+        presentation: String? = ReceiptLiveNotification.currentPresentationToken(context)): Result = context.container.db.withTransaction {
         kapi.ledger.diagnostics.CaptureDiagnostics.draft(id,kapi.core.auto.CaptureTimeline.Stage.CONFIRM_REQUESTED)
         val c = context.container
-        if (ReceiptLiveNotification.currentDraftId(context) != id) return@withTransaction Result.Unchanged
+        if (!ReceiptLiveNotification.owns(context, id, presentation)) return@withTransaction Result.Unchanged
         val fresh = c.db.autoDraftDao().byId(id) ?: return@withTransaction Result.Unchanged
         val shown = preview(context, fresh)
         if (shown.warning != null) return@withTransaction Result.NeedsReview(shown.warning)
         if (token != shown.token) return@withTransaction Result.NeedsReview("账单信息已更新，请重新核对卡片")
+        if (!ReceiptLiveNotification.owns(context, id, presentation)) return@withTransaction Result.Unchanged
         val txn = c.editor.createTransaction(amountMinor = fresh.amountMinor, direction = fresh.direction,
             accountId = requireNotNull(fresh.accountId), occurredAt = fresh.occurredAt, ledgerId = fresh.ledgerId,
             deviceId = c.familyLinks.deviceFor(fresh.ledgerId) ?: c.tokenStore.deviceId, note = fresh.note, merchant = fresh.merchant, categoryId = shown.categoryId,

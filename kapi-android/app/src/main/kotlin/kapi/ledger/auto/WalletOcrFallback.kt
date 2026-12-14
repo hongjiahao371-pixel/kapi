@@ -26,6 +26,7 @@ internal class WalletOcrFallback(
     private val pause: suspend (Long) -> Unit = { delay(it) },
     private val recognizeFrame:(suspend (WalletWindow,android.graphics.Bitmap)->String)?=null,
     private val firstCapture:suspend (Int)->CommerceScreenReader.Capture = capture,
+    private val onOrdinary: () -> Unit = {},
     private val onSubmitted:(WalletWindow,String)->Unit = {_,_->},
 ) {
     fun finished(page:WalletWindow):Boolean = budget.retryAfter(page.key,clock(),loadingRecovery=true)==null
@@ -69,6 +70,7 @@ internal class WalletOcrFallback(
 
     private suspend fun runOcr(expected: WalletWindow) {
         val visitStarted=clock()
+        var previousOrdinary=false
         var previousLoading=false
         var settleOnce=false
         var nextFrameAt=0L
@@ -122,6 +124,15 @@ internal class WalletOcrFallback(
                 if(submit(expected.pkg, accepted, System.currentTimeMillis()))onSubmitted(expected,accepted)
                 return
             }
+            // The outgoing statement may still be visible during navigation.
+            // Require two independent reads of a list within this same window.
+            val ordinary = !loading && kapi.core.auto.PaymentPageIdentity.isKnownNonDetail(text)
+            if (ordinary && previousOrdinary) {
+                budget.stop(expected.key)
+                onOrdinary()
+                return
+            }
+            previousOrdinary = ordinary
             // An opaque WebView can paint the previous list and the new title
             // together. Discard this frame entirely. After a known loading frame
             // allow one fresh read, never a merge or a relaxed receipt decision.

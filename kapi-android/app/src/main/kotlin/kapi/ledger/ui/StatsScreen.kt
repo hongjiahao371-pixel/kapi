@@ -24,21 +24,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -117,11 +115,6 @@ fun StatsScreen(
     }
     val maxMinor = byCategory.maxOfOrNull { it.second } ?: 0L
     val totalExpense = byCategory.sumOf { it.second }
-    val isCurrent = when (mode) {
-        "week" -> weekOffset == 0
-        "year" -> yearOffset == 0
-        else -> state.month == YearMonth.now()
-    }
     val selectedNet = snapshot.totals.expense
     val totalIncome = snapshot.totals.income
     val totalBalance = snapshot.totals.balance
@@ -138,19 +131,19 @@ fun StatsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        item { PageHeader("统计", trailing = { AppIconButton(onClick = onOpenAdvanced) {
-            Icon(Icons.Filled.Assessment, "高级统计与年度报告", tint = InkSoft)
-        } }) }
         item {
-            // 维度切换：周 / 月。咔皮的分段控件——一颗浅底胶囊里两格，
-            // 选中的那格白底浮起；比两颗散 chip 更像"一个维度的两种取值"。
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-                SegmentedControl(
-                    options = listOf("周" to "week", "月" to "month", "年" to "year"),
-                    selected = mode,
-                    onSelect = { mode = it },
-                )
-            }
+            val visual = kapiVisual()
+            KapiScreenTitle("统计", subtitle = "了解花在哪、还剩多少", horizontalPadding = 0.dp,
+                trailing = {
+                    KapiIconAction(onClick = onOpenAdvanced) {
+                        Icon(Icons.Filled.Assessment, "高级统计与年度报告", tint = visual.accent)
+                    }
+                })
+        }
+        item {
+            val periods = listOf("week", "month", "year")
+            KapiSegments(listOf("周", "月", "年"), periods.indexOf(mode),
+                onSelect = { mode = periods[it] }, modifier = Modifier.padding(bottom = 10.dp))
             if (mode == "week") {
                 WeekHeader(
                     start = weekStart,
@@ -165,7 +158,7 @@ fun StatsScreen(
                     onPrev = { yearOffset -= 1 },
                     onNext = { yearOffset += 1 },
                 )
-                MonthTrendBars(
+                if (loaded) MonthTrendBars(
                     totals = monthlyTotals,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -174,7 +167,6 @@ fun StatsScreen(
             } else {
                 StatsHeader(
                     month = state.month,
-                    isCurrent = isCurrent,
                     onPrev = { vm.shiftMonth(-1) },
                     onNext = { vm.shiftMonth(1) },
                 )
@@ -182,16 +174,16 @@ fun StatsScreen(
         }
 
         if (!loaded) {
-            item { Text("正在载入…", color = InkSoft, modifier = Modifier.padding(top = 48.dp)) }
+            item { FinanceEmpty("正在载入…", "正在读取当前账本的统计数据。", Modifier.padding(top = 12.dp)) }
         } else if (byCategory.isEmpty()) {
-            item { TotalBlock(selectedNet,totalIncome,totalBalance) }
+            item { TotalBlock(selectedNet, totalIncome, totalBalance, Modifier.padding(top = 4.dp, bottom = 12.dp)) }
             item {
-                Text(
-                    text = if (isCurrent) "这个周期还没有支出" else "该周期没有支出记录",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(top = 64.dp),
-                )
+                val (title, note) = when {
+                    selectedRows.isEmpty() -> "该周期暂无流水" to "可切换到其他周、月或年查看记录。"
+                    selectedNet < 0 -> "没有净支出为正的分类" to "关联退款冲减超过支出，净支出为负。内部划转不计收支。"
+                    else -> "没有净支出为正的分类" to "关联退款冲减支出；内部划转不计收支。"
+                }
+                FinanceEmpty(title, note)
             }
         } else {
             item {
@@ -207,17 +199,16 @@ fun StatsScreen(
                 // 横条，一屏里没有任何一处能一眼看出**结构**——横条要一行一行
                 // 读才能拼出"居住占了八成"，而环形一眼就有。
                 val names2 = byCategory.map { (id, minor) -> (names[id] ?: "未分类") to minor }
-                DonutChart(
-                    slices = names2,
-                    total = totalExpense,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(148.dp)
-                        .padding(bottom = 14.dp),
-                )
+                FinancePanel(Modifier.padding(bottom = 12.dp), spacing = 8.dp) {
+                    KapiSectionHeading("支出构成", "仅展示净支出为正的分类；占比按图中分类计算。")
+                    DonutChart(slices = names2, total = totalExpense,
+                        modifier = Modifier.fillMaxWidth().height(
+                            if (LocalDensity.current.fontScale >= 1.45f) 174.dp else 148.dp))
+                }
             }
             items(byCategory, key = { it.first ?: "_" }) { (id, minor) ->
                 CategoryBar(
+                    modifier = Modifier.padding(bottom = 8.dp),
                     onClick = {
                         val start=when(mode) { "week" -> weekStart; "year" -> yearStart; else -> state.month.atDay(1) }
                         val end=when(mode) { "week" -> weekEnd; "year" -> yearEnd; else -> state.month.plusMonths(1).atDay(1) }
@@ -315,110 +306,35 @@ private fun DonutChart(
 }
 
 @Composable
-private fun StatsHeader(
-    month: YearMonth,
-    isCurrent: Boolean,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AppIconButton(onClick = onPrev) {
-            Icon(Icons.Filled.ChevronLeft, contentDescription = "上一月", tint = InkSoft)
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                "${month.monthValue} 月支出构成",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Text(
-                if (isCurrent) "${month.year} 年" else "${month.year} 年",
-                style = MaterialTheme.typography.labelSmall,
-                color = InkFaint,
-            )
-        }
-        AppIconButton(onClick = onNext) {
-            Icon(Icons.Filled.ChevronRight, contentDescription = "下一月", tint = InkSoft)
-        }
-    }
-}
+private fun StatsHeader(month: YearMonth, onPrev: () -> Unit, onNext: () -> Unit) =
+    StatsPeriod("${month.monthValue} 月支出构成", "${month.year} 年", "上一月", "下一月", onPrev, onNext)
 
-/** 周维度的标题：日期区间 + 前后翻周。 */
 @Composable
-private fun WeekHeader(
-    start: java.time.LocalDate,
-    isCurrent: Boolean,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AppIconButton(onClick = onPrev) {
-            Icon(Icons.Filled.ChevronLeft, contentDescription = "上一周", tint = InkSoft)
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                "本周支出构成".takeIf { isCurrent } ?: "周支出构成",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Text(
-                "%d.%d – %d.%d".format(
-                    start.monthValue, start.dayOfMonth,
-                    start.plusDays(6).monthValue, start.plusDays(6).dayOfMonth,
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = InkFaint,
-            )
-        }
-        AppIconButton(onClick = onNext) {
-            Icon(Icons.Filled.ChevronRight, contentDescription = "下一周", tint = InkSoft)
-        }
-    }
+private fun WeekHeader(start: java.time.LocalDate, isCurrent: Boolean, onPrev: () -> Unit, onNext: () -> Unit) {
+    val last = start.plusDays(6)
+    StatsPeriod(if (isCurrent) "本周支出构成" else "周支出构成",
+        "${start.monthValue}.${start.dayOfMonth} – ${last.monthValue}.${last.dayOfMonth}",
+        "上一周", "下一周", onPrev, onNext)
 }
 
 @Composable
-private fun YearHeader(
-    year: Int,
-    isCurrent: Boolean,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AppIconButton(onClick = onPrev) {
-            Icon(Icons.Filled.ChevronLeft, contentDescription = "上一年", tint = InkSoft)
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                if (isCurrent) "今年支出构成" else "年支出构成",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Text(
-                "$year 年",
-                style = MaterialTheme.typography.labelSmall,
-                color = InkFaint,
-            )
-        }
-        AppIconButton(onClick = onNext) {
-            Icon(Icons.Filled.ChevronRight, contentDescription = "下一年", tint = InkSoft)
+private fun YearHeader(year: Int, isCurrent: Boolean, onPrev: () -> Unit, onNext: () -> Unit) =
+    StatsPeriod(if (isCurrent) "今年支出构成" else "年支出构成", "$year 年", "上一年", "下一年", onPrev, onNext)
+
+@Composable
+private fun StatsPeriod(title: String, date: String, previous: String, next: String,
+    onPrev: () -> Unit, onNext: () -> Unit) {
+    val v = kapiVisual()
+    FinancePanel(Modifier.padding(bottom = 8.dp), spacing = 0.dp) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            KapiIconAction(onClick = onPrev) { Icon(Icons.Filled.ChevronLeft, previous, tint = v.ink) }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(title, color = v.ink, style = MaterialTheme.typography.titleMedium,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text(date, color = v.secondary, style = MaterialTheme.typography.labelMedium)
+            }
+            KapiIconAction(onClick = onNext) { Icon(Icons.Filled.ChevronRight, next, tint = v.ink) }
         }
     }
 }
@@ -427,13 +343,12 @@ private fun YearHeader(
 @Composable
 private fun MonthTrendBars(totals: List<Long>, modifier: Modifier = Modifier) {
     val max = totals.maxOrNull() ?: 0L
-    Column(
-        modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        Text("每月支出趋势", style = MaterialTheme.typography.labelSmall, color = InkSoft)
+    val negative = totals.mapIndexedNotNull { index, minor ->
+        if (minor < 0) "${index + 1} 月：¥ ${Money.toYuanDisplay(minor)}" else null
+    }
+    FinancePanel(modifier, spacing = 0.dp) {
+        KapiSectionHeading("每月净支出趋势",
+            if (negative.isEmpty()) "灰色短线表示净支出为零。" else "只为正值绘制蓝柱；负值见下方。")
         Spacer(Modifier.height(8.dp))
         Row(
             Modifier.fillMaxWidth().height(72.dp),
@@ -460,135 +375,59 @@ private fun MonthTrendBars(totals: List<Long>, modifier: Modifier = Modifier) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SegmentedControl(
-    options: List<Pair<String, String>>,
-    selected: String,
-    onSelect: (String) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-            .padding(3.dp),
-    ) {
-        for ((label, value) in options) {
-            val isSel = value == selected
-            val fill by animateColorAsState(if (isSel) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
-                tween(180), label = "period-fill")
-            val tint by animateColorAsState(if (isSel) Ink else InkSoft, tween(180), label = "period-text")
-            Text(
-                label,
-                style = MaterialTheme.typography.labelLarge,
-                color = tint,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(fill)
-                    .glassClickable { onSelect(value) }
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-            )
+        if (negative.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text("净支出为负（关联退款冲减超过支出）",
+                color = kapiVisual().secondary, style = MaterialTheme.typography.bodySmall)
+            Text(negative.joinToString("、"), color = kapiVisual().ink, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
 
 @Composable
-private fun TotalBlock(
-    total: Long,
-    income: Long,
-    balance: Long,
-    modifier: Modifier = Modifier,
-    onOpenAdvanced: () -> Unit = {},
-) {
-    CondensedCard(modifier = modifier.fillMaxWidth()) {
-      Column(Modifier.padding(16.dp)) {
-        Text("净支出", style = MaterialTheme.typography.labelSmall, color = InkSoft)
-        Text(
-            "¥ ${Money.toYuanDisplay(total)}",
-            style = MoneyLarge,
-            color = ExpenseRed,
-        )
-        Spacer(Modifier.height(14.dp))
-        Row {
-            MiniStat("收入", income, IncomeGreen, Modifier.weight(1f))
-            MiniStat("结余", balance, if (balance >= 0) Brand else ExpenseRed, Modifier.weight(1f))
+private fun TotalBlock(total: Long, income: Long, balance: Long, modifier: Modifier = Modifier) {
+    val v = kapiVisual()
+    FinancePanel(modifier, prominent = true, spacing = 12.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("净支出", style = MaterialTheme.typography.labelMedium, color = v.secondary)
+            Text("¥ ${Money.toYuanDisplay(total)}", style = MoneyLarge, color = v.ink)
         }
-    }
-    }
-}
-
-@Composable
-private fun MiniStat(label: String, minor: Long, color: androidx.compose.ui.graphics.Color, modifier: Modifier) {
-    Column(modifier) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = InkSoft)
-        Text(
-            "¥ ${Money.toYuanDisplay(minor)}",
-            style = MoneyMedium,
-            color = color,
+        FinanceMetricPair(
+            first = { FinanceMetric("收入", "¥ ${Money.toYuanDisplay(income)}", IncomeGreen) },
+            second = { FinanceMetric("结余", "¥ ${Money.toYuanDisplay(balance)}",
+                if (balance >= 0) v.accent else ExpenseRed) },
         )
     }
 }
 
 @Composable
-private fun CategoryBar(
-    name: String,
-    icon: String?,
-    minor: Long,
-    ratio: Float,
-    share: Float,
-    onClick: () -> Unit,
-) {
+private fun CategoryBar(name: String, icon: String?, minor: Long, ratio: Float, share: Float,
+    modifier: Modifier = Modifier, onClick: () -> Unit) {
     val tone = categoryTone(name)
+    val v = kapiVisual()
     val animated by animateFloatAsState(
-        targetValue = ratio.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 420),
-        label = "bar",
+        targetValue = ratio.coerceIn(0f, 1f), animationSpec = tween(durationMillis = 420), label = "bar",
     )
-    Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).glassClickable(role=androidx.compose.ui.semantics.Role.Button,onClick=onClick).padding(vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CategoryArtwork(name, icon, size = 25.dp)
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = name,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(72.dp),
-        )
-        Spacer(Modifier.width(10.dp))
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(animated)
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(tone.base)
-            )
+    KapiTapSurface(onClick = onClick, modifier = modifier.fillMaxWidth(),
+        shape = KapiPanelShape, fill = v.surface, onClickLabel = "查看分类明细") {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                CategoryArtwork(name, icon, size = 25.dp)
+                Text(name, style = MaterialTheme.typography.bodyLarge, color = v.ink,
+                    modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("¥ ${Money.toYuanDisplay(minor)}", color = v.ink, style = MaterialTheme.typography.titleMedium)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = v.secondary, modifier = Modifier.size(16.dp))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).height(7.dp).clip(CircleShape).background(v.raised)) {
+                    Box(Modifier.fillMaxWidth(animated).height(7.dp).clip(CircleShape).background(tone.base))
+                }
+                Text(formatShare(share), style = MaterialTheme.typography.labelMedium, color = v.secondary)
+            }
         }
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = "¥ ${Money.toYuanDisplay(minor)}",
-            style = MoneyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = formatShare(share)+"  ›",
-            style = MaterialTheme.typography.bodySmall,
-            color = InkFaint,
-        )
     }
 }
 

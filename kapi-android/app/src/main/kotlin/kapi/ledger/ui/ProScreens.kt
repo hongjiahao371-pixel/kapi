@@ -6,6 +6,20 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,7 +36,9 @@ import kapi.core.finance.Analytics
 import kapi.core.finance.Finance
 import kapi.core.finance.MerchantEntry
 import kapi.core.llm.Money
+import kapi.ledger.data.LedgerRepository
 import kapi.ledger.data.financeEntry
+import kapi.core.sync.SyncNamespace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -96,32 +112,163 @@ fun ProScreen(container: AppContainer,onDone: () -> Unit) {
 }
 
 @Composable
-fun BooksScreen(container: AppContainer,onDone: () -> Unit,onOpenPro: () -> Unit) {
-    val books by remember(container) { container.db.ledgerDao().observeAll() }.collectAsStateWithLifecycle(initialValue=emptyList())
+fun BooksScreen(container: AppContainer, onDone: () -> Unit, onOpenPro: () -> Unit) {
+    val books by remember(container) { container.db.ledgerDao().observeAll() }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
     val selected by container.bookSelection.selected.collectAsStateWithLifecycle()
-    val pro by container.proStore.status.collectAsStateWithLifecycle();val scope=rememberCoroutineScope()
-    var editing by remember { mutableStateOf<String?>(null) };var name by remember { mutableStateOf("") };var message by remember { mutableStateOf("") };var busy by remember { mutableStateOf(false) }
-    DetailPage("账本管理",onDone) {
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            item { SettingsPanel(spacing=10.dp) {
-                Text("账目与预算按账本分开，账户与分类共用。自动记账始终归入日常账本，手动记账和导入进入当前账本。",color=InkSoft)
-                Text("完整导出和完整备份包含所有账本。",style=MaterialTheme.typography.bodySmall,color=InkSoft)
-                AppPrimaryButton(onClick={if(pro.enabled){editing="";name="";message=""} else onOpenPro()},modifier=Modifier.fillMaxWidth()) { Text("新建账本") }
-            } }
-            items(books,key={it.id}) { book -> SettingsPanel(spacing=6.dp) {
-                SettingsChoiceRow(book.name,if(book.id==selected) "当前账本" else "点击切换",book.id==selected,onClick={scope.launch { runCatching { container.bookManager.select(book.id) }.onFailure { message=it.message ?: "切换失败" } }})
-                AppTextButton(onClick={editing=book.id;name=book.name;message=""}) { Text("重命名账本") }
-            } }
-            if(message.isNotBlank()) item { Text(message,color=ExpenseRed) }
+    val pro by container.proStore.status.collectAsStateWithLifecycle()
+    val visual = kapiVisual()
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf<String?>(null) }
+    var name by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val list = rememberLazyListState()
+
+    KapiPageSurface {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            KapiScreenTitle("账本管理", onBack = onDone)
+            LazyColumn(
+                state = list, modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = KapiPageMargin, end = KapiPageMargin, top = 8.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    KapiSectionHeading("选择账本", "切换查看账目、预算和统计", Modifier.padding(horizontal = 4.dp))
+                }
+                items(books, key = { it.id }) { book ->
+                    val current = book.id == selected
+                    val kind = when {
+                        SyncNamespace.isFamilyId(book.id) -> "家庭账本"
+                        book.id == LedgerRepository.DEFAULT_LEDGER_ID -> "默认个人账本"
+                        else -> "个人账本"
+                    }
+                    KapiPanel(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            KapiTapSurface(
+                                onClick = {
+                                    scope.launch {
+                                        runCatching { container.bookManager.select(book.id) }
+                                            .onSuccess { message = "" }
+                                            .onFailure { message = it.message ?: "切换失败" }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().semantics { this.selected = current },
+                                fill = if (current) visual.activeFill else visual.surface,
+                                role = Role.RadioButton,
+                                onClickLabel = "切换到${book.name}",
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(Modifier.size(34.dp).clip(KapiActionShape).background(visual.raised),
+                                        contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.Book, null, tint = visual.accent, modifier = Modifier.size(18.dp))
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(book.name, color = visual.ink, style = MaterialTheme.typography.titleMedium)
+                                        Text(if (current) "当前账本 · $kind" else kind,
+                                            color = if (current) visual.accent else visual.secondary,
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Icon(if (current) Icons.Filled.Check else Icons.Filled.ChevronRight,
+                                        null, tint = if (current) visual.accent else visual.secondary,
+                                        modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            KapiVisualAction(
+                                onClick = { editing = book.id; name = book.name; message = "" },
+                                modifier = Modifier.align(Alignment.End),
+                                tone = KapiActionTone.Quiet,
+                            ) { Text("重命名账本") }
+                        }
+                    }
+                }
+                if (message.isNotBlank() && editing == null) {
+                    item { BookNotice(message, isError = true) }
+                }
+                item {
+                    KapiVisualAction(
+                        onClick = {
+                            if (pro.enabled) { editing = ""; name = ""; message = "" } else onOpenPro()
+                        },
+                        modifier = Modifier.fillMaxWidth(), tone = KapiActionTone.Primary,
+                    ) { Text("新建账本") }
+                }
+                item {
+                    KapiPanel(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            KapiSectionHeading("记到哪里")
+                            BookRule("手动记账和导入", "进入当前账本。")
+                            BookRule("自动记账", "使用个人账本时，识别结果走默认个人账本；使用家庭账本时，识别结果先在当前家庭账本待确认。")
+                            BookRule("账户、分类和备份", "个人账本之间共用账户和分类，家庭账本独立。完整备份和完整导出包含所有账本。")
+                        }
+                    }
+                }
+            }
         }
     }
-    if(editing!=null) FormDialog(onDismissRequest={if(!busy) editing=null},title={Text(if(editing=="") "新建账本" else "重命名账本")},text={ Column {
-        FormField(name,{name=it},label={Text("账本名称")},singleLine=true)
-        if(message.isNotBlank()) Text(message,color=ExpenseRed)
-    } },confirmButton={DialogConfirmButton(enabled=name.trim().isNotEmpty() && !busy,onClick={busy=true;scope.launch {
-        runCatching { val id=editing!!;if(id=="") {val created=container.bookManager.create(name);container.bookManager.select(created)} else container.bookManager.rename(id,name) }
-            .onSuccess {editing=null;message=""}.onFailure {message=it.message ?: "保存失败"};busy=false
-    }}){Text(if(busy) "保存中" else "保存")}},dismissButton={DialogDismissButton(enabled=!busy,onClick={editing=null;message=""}){Text("取消")}})
+
+    val target = editing
+    if (target != null) {
+        val creating = target.isEmpty()
+        FormDialog(
+            onDismissRequest = { if (!busy) { editing = null; message = "" } },
+            containerColor = visual.surface,
+            title = { KapiSectionHeading(if (creating) "新建账本" else "重命名账本") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(if (creating) "创建后会切换到新账本。" else "只更改名称，不移动账单。",
+                        color = visual.secondary)
+                    FormField(name, { name = it; message = "" }, label = { Text("账本名称") },
+                        singleLine = true, enabled = !busy, isError = message.isNotBlank(),
+                        supportingText = { Text("1–24 个字") })
+                    if (message.isNotBlank()) BookNotice(message, isError = true)
+                }
+            },
+            confirmButton = {
+                KapiVisualAction(
+                    enabled = name.trim().isNotEmpty() && !busy, tone = KapiActionTone.Primary,
+                    onClick = {
+                        busy = true
+                        scope.launch {
+                            runCatching {
+                                if (creating) {
+                                    val created = container.bookManager.create(name)
+                                    container.bookManager.select(created)
+                                } else container.bookManager.rename(target, name)
+                            }.onSuccess { editing = null; message = "" }
+                                .onFailure { message = it.message ?: "保存失败" }
+                            busy = false
+                        }
+                    },
+                ) { Text(if (busy) "保存中…" else "保存") }
+            },
+            dismissButton = {
+                KapiVisualAction(onClick = { editing = null; message = "" }, enabled = !busy,
+                    tone = KapiActionTone.Secondary) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun BookRule(title: String, description: String) {
+    val visual = kapiVisual()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = visual.ink)
+        Text(description, style = MaterialTheme.typography.bodySmall, color = visual.secondary)
+    }
+}
+
+@Composable
+private fun BookNotice(message: String, isError: Boolean = false) {
+    val visual = kapiVisual()
+    Text(message, color = if (isError) ExpenseRed else visual.secondary,
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 @Composable
@@ -154,41 +301,45 @@ fun AdvancedStatsScreen(container: AppContainer,onDone: () -> Unit,onOpenPro: ()
     val save=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> val token=report;report=null
         if(token!=null) scope.launch { if(uri==null) PendingDocumentExport.discard(context,token) else message=runCatching { PendingDocumentExport.write(context,token,uri);"年度报告已保存" }.getOrElse {"保存失败：${it.message}"} }
     }
-    DetailPage("高级统计与年度报告",onDone) {
-        if(!pro.enabled) { ProGate(onOpenPro);return@DetailPage }
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            item { SettingsPanel(spacing=8.dp) {
+    KapiFinanceDetail("高级统计与年度报告",onDone,subtitle="查看同比、环比和年度走势") {
+        if(!pro.enabled) { ProGate(onOpenPro);return@KapiFinanceDetail }
+        LazyColumn(contentPadding=PaddingValues(bottom=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            item { FinancePanel(spacing=8.dp) {
                 Text(books.firstOrNull { it.id==selected }?.name ?: "当前账本",style=MaterialTheme.typography.titleMedium)
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { AppTextButton(onClick={offset--}){Text("上个月")};Text(month.toString(),modifier=Modifier.padding(top=12.dp));AppTextButton(enabled=offset<0,onClick={offset++}){Text("下个月")} }
+                Text(month.toString(),style=MaterialTheme.typography.titleLarge)
+                FinanceMetricPair(
+                    first={ KapiVisualAction(tone=KapiActionTone.Utility,onClick={offset--}) { Text("上个月") } },
+                    second={ KapiVisualAction(tone=KapiActionTone.Utility,enabled=offset<0,onClick={offset++}) { Text("下个月") } },
+                )
                 Text(if(month==YearMonth.from(today)) "截至今天，与上月、去年同月的相同天数比较" else "历史月份按完整月份比较，较短月份取其实际天数",color=InkSoft,style=MaterialTheme.typography.bodySmall)
             } }
             val i=insight
             if(i==null) item { Text("正在计算…",color=InkSoft) }
             else {
-                item { SettingsPanel(spacing=8.dp) {
+                item { FinancePanel(spacing=8.dp) {
                     Text("净支出",color=InkSoft);Text("¥"+Money.toYuanDisplay(i.current.expense),style=MoneyLarge,color=ExpenseRed)
                     Text("收入 ¥${Money.toYuanDisplay(i.current.income)} · 结余 ¥${Money.toYuanDisplay(i.current.balance)}")
                     Text("支出环比："+(Analytics.percentage(i.current.expense,i.previous.expense) ?: "上期无正支出，无法计算"))
                     Text("支出同比："+(Analytics.percentage(i.current.expense,i.lastYear.expense) ?: "去年同期无正支出，无法计算"))
                     Text("${i.count} 笔收支；转账不计收支，关联退款抵减到账月份的支出。",color=InkSoft,style=MaterialTheme.typography.bodySmall)
                 } }
-                item { SettingsPanel(spacing=10.dp) {
+                item { FinancePanel(spacing=10.dp) {
                     Text("商户净支出排行",style=MaterialTheme.typography.titleMedium)
                     if(i.merchants.isEmpty()) Text("这个月份暂无正支出的商户",color=InkSoft)
                     i.merchants.take(10).forEachIndexed { n,m -> Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { Text("${n+1}. ${m.name}",modifier=Modifier.weight(1f));Text("¥"+Money.toYuanDisplay(m.minor),color=ExpenseRed) } }
                 } }
             }
-            item { SettingsPanel(spacing=8.dp) {
+            item { FinancePanel(spacing=8.dp) {
                 Text("${month.year} 年收支走势",style=MaterialTheme.typography.titleMedium)
                 Text("每月净支出 · 结余",color=InkSoft)
                 InsightLine(monthly.map {it.expense})
                 monthly.forEachIndexed { n,t -> Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {Text("${n+1}月");Text("¥${Money.toYuanDisplay(t.expense)}  ·  ¥${Money.toYuanDisplay(t.balance)}") } }
-                AppPrimaryButton(enabled=!exporting && report==null,onClick={scope.launch {exporting=true;runCatching {
+                KapiVisualAction(tone=KapiActionTone.Primary,enabled=!exporting && report==null,onClick={scope.launch {exporting=true;runCatching {
                     val text=withContext(Dispatchers.Default) {Analytics.annualCsv(entries,month.year,books.firstOrNull {it.id==selected}?.name ?: "账本",zone)}
                     report=PendingDocumentExport.stage(context,text);save.launch("归账-${month.year}-年度报告.csv")
                 }.onFailure {message="导出失败：${it.message}"};exporting=false}},modifier=Modifier.fillMaxWidth()) { Text("导出年度报告") }
             } }
-            item { SettingsPanel(spacing=8.dp) {
+            item { FinancePanel(spacing=8.dp) {
                 Text("已校准账户净资产趋势",style=MaterialTheme.typography.titleMedium)
                 Text("跨账本汇总；只包含设置过期初余额的账户，未校准账户不计入。",color=InkSoft,style=MaterialTheme.typography.bodySmall)
                 if(accounts.none { !it.deleted && it.includeNetAssets && it.currency=="CNY" && it.kind!="VIRTUAL" && it.balanceAsOf!=null }) Text("先在资产与余额里设置期初余额，即可计算趋势。",color=InkSoft)
@@ -204,41 +355,139 @@ fun AdvancedStatsScreen(container: AppContainer,onDone: () -> Unit,onOpenPro: ()
 }
 
 @Composable
-fun NasManagementScreen(container: AppContainer,onDone: () -> Unit,onOpenPro: () -> Unit,onConnect: () -> Unit) {
-    val pro by container.proStore.status.collectAsStateWithLifecycle();val context=LocalContext.current;val scope=rememberCoroutineScope()
-    val client=remember(container) {kapi.ledger.pro.NasBackupClient(container.nasTlsTransport)};var snapshots by remember {mutableStateOf<List<kapi.ledger.pro.NasSnapshot>>(emptyList())}
-    var message by remember {mutableStateOf("")};var readingSnapshots by remember {mutableStateOf(false)};var downloading by remember {mutableStateOf(false)}
-    var pendingBackup by rememberSaveable {mutableStateOf<String?>(null)}
-    val busy=readingSnapshots || downloading
-    val save=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) {uri ->
-        val token=pendingBackup;pendingBackup=null
-        if(token!=null) scope.launch {
-            if(uri==null) PendingDocumentExport.discard(context,token)
-            else {downloading=true;message=runCatching {PendingDocumentExport.write(context,token,uri);"NAS 完整备份已保存"}.getOrElse {"保存失败：${it.message}"};downloading=false}
+fun NasManagementScreen(container: AppContainer, onDone: () -> Unit, onOpenPro: () -> Unit, onConnect: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val visual = kapiVisual()
+    val client = remember(container) { kapi.ledger.pro.NasBackupClient(container.nasTlsTransport) }
+    var snapshots by remember { mutableStateOf<List<kapi.ledger.pro.NasSnapshot>?>(null) }
+    var snapshotError by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf("") }
+    var readingSnapshots by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
+    var pendingBackup by rememberSaveable { mutableStateOf<String?>(null) }
+    val busy = readingSnapshots || downloading
+    val connected = container.tokenStore.isPaired
+    val familyProfile by container.familyLinks.state.collectAsStateWithLifecycle()
+    val pairingStatus = when {
+        familyProfile.pendingPersonal != null -> "家庭账本加入待完成"
+        connected -> "已配对 NAS"
+        else -> "未连接 NAS"
+    }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val token = pendingBackup
+        pendingBackup = null
+        if (token != null) scope.launch {
+            if (uri == null) PendingDocumentExport.discard(context, token)
+            else {
+                downloading = true
+                message = runCatching {
+                    PendingDocumentExport.write(context, token, uri)
+                    "NAS 完整备份已保存"
+                }.getOrElse { "保存失败：${it.message}" }
+                downloading = false
+            }
         }
     }
-    fun refresh() {readingSnapshots=true;message="";scope.launch {runCatching {client.list(container.tokenStore.baseUrl,container.tokenStore.token)}.onSuccess {snapshots=it}.onFailure {message=it.message ?: "读取失败"};readingSnapshots=false} }
-    LaunchedEffect(Unit) {if(container.tokenStore.isPaired) refresh()}
-    DetailPage("NAS 管理",onDone) {
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            item { SettingsPanel(spacing=12.dp) {
-                Text("自己的 NAS，自己的账本",style=MaterialTheme.typography.titleMedium)
-                Text("NAS 完整备份包含设备授权信息，请妥善保存。恢复需在 NAS 的空数据目录进行，本页不会覆盖正在运行的账本。",color=InkSoft)
-                if(!container.tokenStore.isPaired) AppPrimaryButton(onClick=onConnect,modifier=Modifier.fillMaxWidth()) {Text("先连接 NAS")}
-                else {
-                    AppPrimaryButton(enabled=!busy && pendingBackup==null,onClick={scope.launch {
-                        downloading=true;message="";runCatching {
-                            pendingBackup=PendingDocumentExport.stage(context,client.download(container.tokenStore.baseUrl,container.tokenStore.token))
-                            save.launch("归账-NAS-完整备份.zip")
-                        }.onFailure {message="下载失败：${it.message}"};downloading=false
-                    }},modifier=Modifier.fillMaxWidth()) {Text("下载 NAS 完整备份")}
-                    AppSecondaryButton(enabled=!busy,onClick={refresh()},modifier=Modifier.fillMaxWidth()) {Text("刷新快照列表")}
-                    AppSecondaryButton(onClick={runCatching {context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(container.tokenStore.baseUrl.trimEnd('/')+"/panel/")))}.onFailure {message="无法打开浏览器"}},modifier=Modifier.fillMaxWidth()) {Text("打开 NAS 电脑面板")}
+    fun refresh() {
+        readingSnapshots = true
+        snapshotError = null
+        scope.launch {
+            runCatching { client.list(container.tokenStore.baseUrl, container.tokenStore.token) }
+                .onSuccess { snapshots = it }
+                .onFailure { snapshotError = it.message ?: "读取失败" }
+            readingSnapshots = false
+        }
+    }
+    LaunchedEffect(Unit) { if (connected) refresh() }
+
+    KapiPageSurface {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            KapiScreenTitle("NAS 管理", onBack = onDone)
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = KapiPageMargin, end = KapiPageMargin, top = 8.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    KapiPanel(Modifier.fillMaxWidth(), prominent = true) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(38.dp).clip(KapiActionShape).background(visual.raised),
+                                    contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.Dns, null, tint = visual.accent, modifier = Modifier.size(20.dp))
+                                }
+                                KapiSectionHeading("完整备份", pairingStatus, Modifier.weight(1f))
+                            }
+                            Text("完整备份包含设备授权信息，请妥善保存。恢复需在 NAS 的空数据目录进行；本页不会覆盖正在运行的账本。",
+                                color = visual.secondary, style = MaterialTheme.typography.bodySmall)
+                            if (!connected) {
+                                KapiVisualAction(onClick = onConnect, modifier = Modifier.fillMaxWidth(),
+                                    tone = KapiActionTone.Primary) { Text("先连接 NAS") }
+                            } else {
+                                KapiVisualAction(
+                                    enabled = !busy && pendingBackup == null,
+                                    onClick = {
+                                        scope.launch {
+                                            downloading = true
+                                            message = ""
+                                            runCatching {
+                                                pendingBackup = PendingDocumentExport.stage(context,
+                                                    client.download(container.tokenStore.baseUrl, container.tokenStore.token))
+                                                save.launch("归账-NAS-完整备份.zip")
+                                            }.onFailure { message = "下载失败：${it.message}" }
+                                            downloading = false
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(), tone = KapiActionTone.Primary,
+                                ) { Text(if (downloading) "正在下载 NAS 备份…" else "下载 NAS 完整备份") }
+                                KapiVisualAction(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW,
+                                                Uri.parse(container.tokenStore.baseUrl.trimEnd('/') + "/panel/")))
+                                        }.onFailure { message = "无法打开浏览器" }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(), tone = KapiActionTone.Secondary,
+                                ) { Text("打开 NAS 电脑面板") }
+                            }
+                            if (message.isNotBlank()) BookNotice(message, isError = message != "NAS 完整备份已保存")
+                        }
+                    }
                 }
-            } }
-            item {Text(if(downloading) "正在下载 NAS 备份…" else if(readingSnapshots) "正在读取 NAS…" else "已保留 ${snapshots.size} 份快照",color=InkSoft)}
-            if(message.isNotBlank()) item {Text(message,color=if(message=="NAS 完整备份已保存") InkSoft else ExpenseRed)}
-            items(snapshots,key={it.name}) {s -> SettingsPanel(spacing=6.dp) {Text(s.name);Text("${s.size/1024} KB · "+java.time.Instant.ofEpochMilli(s.createdAt).atZone(ZoneId.systemDefault()).toLocalDateTime().toString(),color=InkSoft,style=MaterialTheme.typography.bodySmall)} }
+                if (connected) {
+                    item {
+                        val data = snapshots
+                        KapiPanel(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                KapiSectionHeading("NAS 快照")
+                                val label = when {
+                                    readingSnapshots -> "正在读取 NAS 快照…"
+                                    snapshotError != null -> if (data == null) "未能读取快照" else "无法刷新，以下是上次读取的结果"
+                                    data == null -> "尚未读取快照"
+                                    data.isEmpty() -> "NAS 暂无快照"
+                                    else -> "已保留 ${data.size} 份快照"
+                                }
+                                BookNotice(label)
+                                snapshotError?.let { BookNotice(it, isError = true) }
+                                KapiVisualAction(onClick = ::refresh, enabled = !busy,
+                                    tone = KapiActionTone.Utility, modifier = Modifier.fillMaxWidth()) { Text("刷新快照列表") }
+                            }
+                        }
+                    }
+                    items(snapshots.orEmpty(), key = { it.name }) { snapshot ->
+                        KapiPanel(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(snapshot.name, style = MaterialTheme.typography.titleSmall, color = visual.ink)
+                                val time = Instant.ofEpochMilli(snapshot.createdAt).atZone(ZoneId.systemDefault()).toLocalDateTime()
+                                Text("${snapshot.size / 1024} KB · $time", color = visual.secondary,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
