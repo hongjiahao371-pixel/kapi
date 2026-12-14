@@ -4,6 +4,8 @@
 
 公开镜像托管于 [GitHub Container Registry](https://github.com/hongjiahao371-pixel/kapi/pkgs/container/kapi-nas)。当前支持 `linux/amd64`（x86-64 NAS），新部署和升级使用 `0.5.11`，镜像内置归账 Android 0.1.189。
 
+也可从 [Docker Hub](https://hub.docker.com/r/jvsheng/guizhang/tags) 拉取。在随附 Compose 对应的 `.env` 中设置 `KAPI_IMAGE=jvsheng/guizhang:0.5.11`，或在下方最小配置中直接替换 `image`。
+
 新部署可复制 `deploy/docker-compose.yml` 到一个独立部署目录，或保存下面的最小配置为 `docker-compose.yml`：
 
 ```yaml
@@ -29,21 +31,20 @@ docker compose up -d
 
 现有部署升级请保留原部署目录、数据卷路径、容器名、端口、环境配置、家庭空间 URL 及配对信息，仅调整镜像地址后更新。不要另建空数据目录，不要清库或重新配对。先停机备份，再恢复启动并升级。
 
-## 0.5.5 历史离线包
+## 0.5.11 离线部署
 
-[0.5.5 Release](https://github.com/hongjiahao371-pixel/kapi/releases/tag/nas-v0.5.5) 提供历史离线包。校验后执行：
+下载[Compose 部署包](https://github.com/hongjiahao371-pixel/kapi/releases/download/nas-v0.5.11/Guizhang-NAS-0.5.11-Compose.zip)和[NAS 0.5.11 离线镜像与校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/nas-v0.5.11)，在同一目录中执行以下命令。已有实例保留原 Compose 和挂载路径。新安装需先解压部署包并按下文配置。
 
 ```sh
-docker load -i guizhang-nas-0.5.5-linux-amd64.docker.tar.gz
+sha256sum -c SHA256SUMS
+docker load -i Guizhang-NAS-0.5.11-linux-amd64.tar.gz
 ```
 
-离线镜像标签是 `kapi-sync:0.5.5`。将最小配置的 image 改为该标签，或在 Compose 对应的 `.env` 中设置 `KAPI_IMAGE=kapi-sync:0.5.5`，然后 `docker compose up -d --pull never`。离线不执行 `docker compose pull`。
-
-镜像不含账本、手机配对令牌、面板令牌或 TLS 私钥。0.5.5 离线包与 Docker Hub 同版镜像使用同一配置和应用内容，离线包额外带有 `kapi-sync:0.5.5` 标签供原部署使用。压缩包 SHA-256 与注册表 manifest digest 是不同对象的校验值，不应直接比较。
+离线镜像标签为 `ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.11`。使用该标签，在部署目录中保留原来的 Compose 文件组合，启动时用 `up -d --pull never`。镜像不含用户账本、配对信息和 TLS 私钥。
 
 ## HTTPS
 
-完整单文件示例见 [docker-compose.full.yml](deploy/docker-compose.full.yml)，配套变量见 [https.env.example](deploy/https.env.example)。新部署先准备证书再启动，已有部署保留原数据、CA、容器名和配对配置。
+证书脚本需支持 `openssl verify -verify_ip` 和 `openssl req -addext`，建议使用 OpenSSL 3。部署 ZIP 中脚本位于根目录。完整单文件示例见 [docker-compose.full.yml](deploy/docker-compose.full.yml)，配套变量见 [https.env.example](deploy/https.env.example)。新部署先准备证书再启动，已有部署保留原数据、CA、容器名和配对配置。
 
 先准备服务器证书与私钥，可使用受信任域名证书，也可用本项目脚本为自有 NAS 生成 CA：
 

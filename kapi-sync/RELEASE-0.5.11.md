@@ -12,3 +12,20 @@ docker compose up -d
 ```
 
 使用多个 `-f` 文件的部署继续使用原来的文件组合。手机沿用原配对和家庭连接。回退可在原配置里恢复原镜像标签，继续挂载同一数据和证书路径。
+
+也可使用 [Docker Hub](https://hub.docker.com/r/jvsheng/guizhang/tags) 的 `jvsheng/guizhang:0.5.11`。随附的 Compose 可通过 `.env` 中的 `KAPI_IMAGE` 切换镜像源。
+
+## 新安装
+
+解压部署 ZIP，将 `.env.example` 复制为 `.env`，把示例地址改为自己的 NAS 局域网 IPv4。首次使用 HTTPS 时，在解压目录中用 OpenSSL 3 执行以下命令，地址同样需替换。仅在可信局域网开放服务，勿将端口转发至公网。
+
+```sh
+sh tls-init.sh ./tls 192.168.1.10
+docker compose -f docker-compose.full.yml up -d
+```
+
+面板地址为 `https://NAS地址:8789/panel/`，首次面板令牌保存在 `data/panel-token`。仅向自己的设备分发 `tls/ca.crt`，请保管好私钥。
+
+## 离线安装
+
+下载两个附件及 SHA256SUMS，在同一目录运行 `sha256sum -c SHA256SUMS`。通过后执行 `docker load -i Guizhang-NAS-0.5.11-linux-amd64.tar.gz`。保留 Compose 默认 GHCR 标签，启动时使用 `up -d --pull never`。
