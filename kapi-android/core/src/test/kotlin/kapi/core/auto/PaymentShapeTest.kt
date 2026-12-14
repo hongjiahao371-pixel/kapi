@@ -5,31 +5,26 @@ import kapi.core.auto.PaymentShape.Verdict
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * 读屏形状闸的测试。
- *
- * ## 样本全部是 2026-09-30 真机抓的原始节点
- *
- * 不是 `uiautomator dump`，是服务自己 `collectTexts()` 收上来的：
- *
- * 转账成功页（8 个节点）
- * ```
- * 回首页 / 回首页 / 完成 / 中国银行储蓄卡(0416) / 付款方式 /
- * 啦啦啦(朱娜娜) / 收款方 / 转账成功￥1.00
- * ```
- *
- * 这一条特别重要：**「转账成功￥1.00」是状态词和金额合在一个节点里**。
- * 首版按"整段就是一个金额"去数独立节点，真机数出来是 0，闸门一次都没触发。
- * 拿 `uiautomator dump` 抄的坐标设计的算法同样落空——dump 会把
- * 「转账成功」和「1.00」拆成两个节点，和原始树不是一个形状。
- */
+/** 使用合成的姓名、金额与单号复现钱包页面结构。 */
 class PaymentShapeTest {
+    @Test fun productFeeMayEchoOnlyOneProvenDebit() {
+        val raw="示例停车\n-5.00\n当前状态 支付成功\n支付时间 2026年11月04日 13:20:21\n商品 测试商户,支付停车\n费:5元\n商户全称 示例科技有限公司\n支付方式 零钱\n交易单号 4500000000202611040000000001"
+        fun single(text:String)=PaymentShape.inspect(text.lines().map(::Node)) is Verdict.OneTransaction
+        for(valid in listOf(raw,raw.replace("停车\n费:5元","停车费：5.00元"),raw.replace("停车\n费","通行费"))) {
+            assertTrue(single(valid))
+            assertTrue(ReceiptEvidence.evaluate(WechatPaymentResult.PACKAGE,valid).canPrompt)
+        }
+        for(invalid in listOf(raw.replace("5元","6元"),raw.substringBefore("交易单号"),
+            raw.replace("商品 ",""),raw.replace("支付成功","支付失败"),
+            raw.replace("支付停车","支付停车\n其他订单"),raw+"\n其他商户\n-5.00",
+            raw+"\n交易单号 4500000000202611040000000002"))assertTrue(invalid,!single(invalid))
+    }
 
     private fun n(vararg t: String) = t.map { Node(it) }
 
     private val alipayTransferSuccess = n(
-        "回首页", "回首页", "完成", "中国银行储蓄卡(0416)", "付款方式",
-        "啦啦啦(朱娜娜)", "收款方", "转账成功￥1.00",
+        "回首页", "回首页", "完成", "中国银行储蓄卡(0000)", "付款方式",
+        "示例乙(测试君)", "收款方", "转账成功￥1.00",
     )
 
     @Test
@@ -38,7 +33,7 @@ class PaymentShapeTest {
         assertTrue("转账成功页应判成一笔，实际 $v", v is Verdict.OneTransaction)
         val text = (v as Verdict.OneTransaction).text
         assertTrue("金额必须在：$text", text.contains("1.00"))
-        assertTrue("对方昵称必须在（商户靠它）：$text", text.contains("啦啦啦(朱娜娜)"))
+        assertTrue("对方昵称必须在（商户靠它）：$text", text.contains("示例乙(测试君)"))
     }
 
     @Test
@@ -55,8 +50,8 @@ class PaymentShapeTest {
         // 真机原文（17:27 抓到的那条假草稿）。
         val messageList = n(
             "我的", "消息", "12", "视频", "理财", "首页",
-            "[转账]**奇向你转账7000.00元",
-            "9月9日", "陌生人", "盖被吱", "2",
+            "[转账]**甲向你转账700.00元",
+            "9月9日", "陌生人", "示例丙", "2",
             "闲鱼 | 自动扣款成功￥55.00",
             "15:49", "通知消息", "群福利",
             "全部会话", "关注动态", "通讯录", "搜索好友等", "清除", "消息(12)",
@@ -71,9 +66,9 @@ class PaymentShapeTest {
     fun `fund history page with three amounts is many transactions`() {
         val history = n(
             "转账", "红包", "灵感回复", "图片", "更多", "表情", "发送消息...",
-            "出借", "¥3000.00", "啦啦啦", "9月10日 16:00", "转账成功，马上通知TA", "橘生",
-            "转账给朱娜娜", "¥1500.00", "8月21日 13:32", "转账成功，马上通知TA",
-            "资金往来记录", "啦啦啦", "返回",
+            "出借", "¥300.00", "示例乙", "9月10日 16:00", "转账成功，马上通知TA", "示例甲",
+            "转账给测试君", "¥150.00", "8月21日 13:32", "转账成功，马上通知TA",
+            "资金往来记录", "示例乙", "返回",
         )
         assertTrue(PaymentShape.inspect(history) is Verdict.ManyTransactions)
     }

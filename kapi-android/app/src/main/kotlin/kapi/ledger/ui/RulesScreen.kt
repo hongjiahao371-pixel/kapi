@@ -1,435 +1,186 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package kapi.ledger.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kapi.core.auto.MerchantLearning
-import kapi.ledger.data.CategoryEntity
-import kapi.ledger.data.CategoryRuleEntity
 import kapi.ledger.AppContainer
-import kapi.ledger.data.LedgerRepository
-import kapi.ledger.data.MerchantCategoryRow
-import kotlinx.coroutines.flow.first
+import kapi.ledger.auto.PersonalCategoryLearning
+import kapi.ledger.auto.PersonalLearnedCategory
+import kapi.ledger.data.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.withContext
 
-/**
- * 分类规则页（2026-10-03，咔皮对齐 P1 第一阶段：**只读**）。
- *
- * 自动记账的分类能力一直存在——[kapi.core.auto.CategoryRules] 的内置规则表
- * 加 [MerchantLearning] 的自学习——但用户**看不见**：分类错了只能逐笔改，
- * "它到底学会了什么"是个黑盒。咔皮把这个做成显式功能（识别规则：交易方/
- * 消费内容两个维度，带效果预览），这一页先兑现"看得见"：
- *
- * 列出**学到的商户归类**——同一商户（归一化后）有 ≥2 笔落在同一分类时，
- * 自动记账就会按它分类；这里把这些规则全部摊开给用户看。
- *
- * 编辑/新增规则是第二阶段：要一张持久化的规则表 + 分类选择器 +
- * 在 AutoCategory 里接线，体量单独一轮。内置规则表（几百个关键词）刻意
- * 不在这里展示——那是实现细节不是用户配置，全摊出来是噪音。
- */
 @Composable
-fun RulesScreen(
-    container: AppContainer,
-    onDone: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scope = rememberCoroutineScope()
-    var rows by remember { mutableStateOf<List<LearnedRule>>(emptyList()) }
-    val userRules = remember { mutableStateListOf<CategoryRuleEntity>() }
-    var categories by remember { mutableStateOf<List<CategoryEntity>>(emptyList()) }
-    var showAdd by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        categories = container.db.categoryDao()
-            .observeForLedger(LedgerRepository.DEFAULT_LEDGER_ID)
-            .first()
-            .filter { !it.deleted }
-        container.db.categoryRuleDao()
-            .observeForLedger(LedgerRepository.DEFAULT_LEDGER_ID)
-            .collect { userRules.clear(); userRules.addAll(it) }
+fun RulesScreen(container: AppContainer, onDone: () -> Unit, modifier: Modifier = Modifier) {
+    val scope=rememberCoroutineScope()
+    val learner=remember(container) {PersonalCategoryLearning(container.db)}
+    val ledger by container.bookSelection.selected.collectAsState()
+    var rows by remember {mutableStateOf<List<PersonalLearnedCategory>>(emptyList())}
+    var rules by remember {mutableStateOf<List<CategoryRuleEntity>>(emptyList())}
+    var categories by remember {mutableStateOf<List<CategoryEntity>>(emptyList())}
+    var showEdit by remember {mutableStateOf(false)}
+    var editing by remember {mutableStateOf<CategoryRuleEntity?>(null)}
+    var reset by remember {mutableStateOf<PersonalLearnedCategory?>(null)}
+    var error by remember {mutableStateOf<String?>(null)}
+    var busy by remember {mutableStateOf(false)}
+    fun action(block: suspend ()->Unit) {scope.launch {
+        busy=true;error=null
+        runCatching {withContext(Dispatchers.IO) {block()}}.onFailure {error=it.message ?: "操作未完成"}
+        busy=false
+    }}
+    LaunchedEffect(container,ledger) {
+        combine(container.db.txnDao().observeAllActive(),container.db.categoryDao().observeForLedger(ledger),
+            container.db.categoryRuleDao().observeForLedger(ledger),container.db.merchantLearningControlDao().observe(ledger)) {_,c,r,_ -> c to r}
+            .collect {(c,r) ->
+                categories=c.filter {!it.deleted};rules=r
+                rows=withContext(Dispatchers.IO) {learner.list(ledger)}
+            }
     }
-
-    LaunchedEffect(Unit) {
-        val raw: List<MerchantCategoryRow> =
-            container.db.txnDao().merchantCategoryHistogram()
-        // 分类名映射：一次拉全量
-        val allCategories = container.db.categoryDao()
-            .observeForLedger(LedgerRepository.DEFAULT_LEDGER_ID)
-            .first()
-        val nameOf = allCategories.associate { it.id to it.name }
-        val parentOf = allCategories.filter { it.parentId != null }.associate { it.id to it.parentId!! }
-        fun label(id: String): String {
-            val cat = nameOf[id] ?: return "已删除的分类"
-            val pid = parentOf[id]
-            return if (pid != null) "${nameOf[pid] ?: "?"}/$cat" else cat
-        }
-
-        // 原文级 → 归一化商户级 → 聚优（与 AutoCategory 的判定逻辑同一套函数）。
-        // 只展示**定型**的（learned=true）：没到 2 笔同档的不算"规则"，摊出来是噪音。
-        // 占位/状态行（加载中、等待对方确认收钱、转账-标题）不是商户，一并滤掉。
-        val grouped = raw
-            .groupBy { MerchantLearning.normalize(it.merchant) ?: it.merchant }
-            .map { (key, rowsOfMerchant) ->
-                val dominant = MerchantLearning.decide(rowsOfMerchant.map { it.categoryId to it.n })
-                val total = rowsOfMerchant.sumOf { it.n }
-                val displayName = rowsOfMerchant.minByOrNull { it.merchant.length }?.merchant ?: key
-                LearnedRule(
-                    merchant = displayName,
-                    category = dominant?.let { label(it.first) } ?: "未定型",
-                    count = total,
-                    learned = dominant != null,
-                )
-            }
-            .filter { it.learned && !isJunkMerchant(it.merchant) }
-            .sortedWith(compareByDescending<LearnedRule> { it.count }.thenBy { it.merchant })
-        rows = grouped
-    }
-
-    val contentPadding = PaddingValues(top = 48.dp, bottom = 32.dp)
-    Column(modifier = modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onDone) { Text("完成") }
-            Text(
-                "分类规则",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.width(64.dp))
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "自动记账除了内置词表，还会从你确认过的账里学：同一商户归过同一档两次，" +
-                "以后就按那一档分。下面是它当前学到的全部规则。",
-            style = MaterialTheme.typography.bodySmall,
-            color = InkSoft,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
-        Spacer(Modifier.height(10.dp))
-
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // ---- 自定义规则（用户显式立的，压过一切猜测）----
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                    Text(
-                        "自定义规则",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Ink,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        "＋ 添加规则",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Brand,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { showAdd = true }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
+    DetailPage("分类规则",onDone,modifier) {
+        LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            item {SettingsPanel(spacing=6.dp) {
+                Text("让归类更符合你的习惯",style=MaterialTheme.typography.titleMedium,color=Ink)
+                Text("指定商户或消费内容的分类，也可从你的人工归类中学习。新建组合规则需要 Pro；已有规则仍可修改、启停。",style=MaterialTheme.typography.bodySmall,color=InkSoft)
+                ExpandableHelp("分类学习说明") {
+                    Text("自定义规则优先；最近三笔不同支付的人工归类一致时优先采用。近期归类改变但尚未一致时请核对候选；长期习惯仍需至少三笔且占比达到 80%。收入、支出分别学习，自动猜测和 AI 导入结果不参与。",style=MaterialTheme.typography.bodySmall,color=InkSoft)
+                    Text("停用学习后仍可用内置规则匹配；这里管理当前账本的分类习惯。",style=MaterialTheme.typography.bodySmall,color=InkFaint)
                 }
-                Spacer(Modifier.height(6.dp))
-                if (userRules.isEmpty()) {
-                    Text(
-                        "还没有。比如建一条「交易方含 肯德基 → 餐饮/正餐」，以后肯德基的账永远归对。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = InkFaint,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
+            }}
+            error?.let {msg ->item {Text(msg,color=ExpenseRed)}}
+            item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                Text("自定义规则",style=MaterialTheme.typography.titleMedium,color=Ink)
+                AppTextButton(enabled=!busy,onClick={editing=null;showEdit=true}) {Text("添加规则")}
+            }}
+            if(rules.isEmpty()) item {Text("为商户或消费内容指定分类，匹配时优先采用。",color=InkSoft,style=MaterialTheme.typography.bodySmall)}
+            items(rules,key={it.id}) {rule ->SettingsPanel(spacing=6.dp) {
+                Text(when(rule.kind) {"COMPOSITE" -> "组合条件全部匹配";"MERCHANT_EXACT" -> "商户完全匹配";"MERCHANT" -> "商户包含";else -> "消费内容包含"},color=InkFaint,style=MaterialTheme.typography.labelSmall)
+                Text(ruleDescription(rule,container),color=Ink,style=MaterialTheme.typography.titleSmall)
+                Text("→ "+categoryNameOf(categories,rule.categoryId),color=if(rule.enabled) BrandDeep else InkSoft)
+                Text(if(rule.enabled) "已启用" else "已停用",color=InkFaint,style=MaterialTheme.typography.labelSmall)
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    AppTextButton(enabled=!busy,onClick={editing=rule;showEdit=true}) {Text("修改")}
+                    AppTextButton(enabled=!busy,onClick={action {container.repository.setCategoryRuleEnabled(rule.id,!rule.enabled)}}) {Text(if(rule.enabled) "停用规则" else "启用规则")}
+                    AppTextButton(enabled=!busy,onClick={action {container.repository.deleteCategoryRule(rule.id)}}) {Text("删除规则",color=ExpenseRed)}
                 }
-            }
-            items(userRules, key = { it.id }) { r ->
-                val catName = categoryNameOf(categories, r.categoryId)
-                RuleRow(
-                    kind = r.kind,
-                    pattern = r.pattern,
-                    category = catName,
-                    onDelete = {
-                        scope.launch { container.db.categoryRuleDao().delete(r.id) }
-                    },
-                )
-            }
-            item {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "以下是自动记账学到的商户归类（只读）——同一商户归过同一档两次就会采用。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = InkFaint,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Spacer(Modifier.height(6.dp))
-            }
-            if (rows.isEmpty()) {
-                item {
-                    Text(
-                        "还没有学到的规则——多用几天，或在待确认里把分类改对，它就会开始学。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = InkFaint,
-                        modifier = Modifier.padding(12.dp),
-                    )
+            }}
+            item {Text("商户分类学习",style=MaterialTheme.typography.titleMedium,color=Ink)}
+            if(rows.isEmpty()) item {SettingsPanel {Text("还没有学习记录",color=InkSoft);Text("手动修改账单分类后，这里会显示学习进度。",color=InkFaint,style=MaterialTheme.typography.bodySmall)}}
+            items(rows,key={it.direction+":"+it.merchant}) {row ->SettingsPanel(spacing=6.dp) {
+                Text(row.merchant,color=Ink,style=MaterialTheme.typography.titleSmall)
+                Text("${if(row.direction=="INCOME") "收入" else "支出"} · ${row.count} 笔有效人工样本",color=InkSoft,style=MaterialTheme.typography.bodySmall)
+                Text(when { !row.enabled -> "已停用学习";row.categoryId!=null -> "已学会 → "+categoryNameOf(categories,row.categoryId);else -> row.reason.ifBlank {"等待人工归类样本"}},color=if(row.categoryId!=null) BrandDeep else InkSoft,style=MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                    AppTextButton(enabled=!busy,onClick={
+                        editing=rules.firstOrNull {it.kind=="MERCHANT_EXACT" && it.pattern==row.merchant && categories.any {c->c.id==it.categoryId && c.kind==row.direction}}
+                            ?: CategoryRuleEntity("",ledger,"MERCHANT_EXACT",row.merchant,row.categoryId.orEmpty(),0)
+                        showEdit=true
+                    }) {Text("修改归类")}
+                    AppTextButton(enabled=!busy,onClick={action {learner.setEnabled(ledger,row.merchant,row.direction,!row.enabled)}},
+                        modifier=Modifier.semantics {contentDescription="切换学习："+row.merchant+":"+row.direction}) {Text(if(row.enabled) "停用学习" else "启用学习")}
+                    AppTextButton(enabled=!busy,onClick={reset=row}) {Text("重新学习")}
                 }
-            } else {
-                items(rows, key = { it.merchant + it.category }) { r ->
-                    LearnedRuleRow(r)
-                }
-            }
-        }
-
-        if (showAdd) {
-            RuleEditDialog(
-                categories = categories,
-                onDismiss = { showAdd = false },
-                onSave = { kind, pattern, categoryId ->
-                    scope.launch {
-                        container.repository.upsertCategoryRule(kind, pattern, categoryId)
-                        showAdd = false
-                    }
-                },
-            )
+            }}
         }
     }
+    if(showEdit) RuleEditDialog(container,categories,editing,{showEdit=false},busy,error) {kind,pattern,cat ->
+        action {container.repository.upsertCategoryRule(kind,pattern,cat,editing?.id?.takeIf {it.isNotBlank()});showEdit=false}
+    }
+    reset?.let {row ->FormDialog(onDismissRequest={reset=null},title={Text("重新学习这个商户？")},
+        text={Text("保留已有账单和分类，但不再把这些账单作为“${row.merchant}”的学习样本。从今后的新账单重新积累人工确认；自定义规则仍优先采用。",color=InkSoft)},
+        confirmButton={DialogConfirmButton(enabled=!busy,onClick={action {learner.reset(ledger,row.merchant,row.direction);reset=null}}) {Text("重新学习")}},
+        dismissButton={DialogDismissButton(onClick={reset=null}) {Text("取消")}})}
 }
 
-/** 分类 id → "顶级/细类" 展示名；被删的分类给占位。 */
 private fun categoryNameOf(categories: List<CategoryEntity>, id: String): String {
-    val c = categories.firstOrNull { it.id == id } ?: return "已删除的分类"
-    val p = c.parentId?.let { pid -> categories.firstOrNull { it.id == pid } }
-    return if (p != null) p.name + "/" + c.name else c.name
+    val c=categories.firstOrNull {it.id==id} ?: return "选择有效分类"
+    val parent=c.parentId?.let {pid->categories.firstOrNull {it.id==pid}}
+    return (if(c.kind=="INCOME") "收入 · " else "支出 · ")+(parent?.name?.plus("/") ?: "")+c.name
 }
 
-@Composable
-private fun RuleRow(
-    kind: String,
-    pattern: String,
-    category: String,
-    onDelete: () -> Unit,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.62f))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-    ) {
-        Text(
-            if (kind == "MERCHANT") "交易方" else "内容",
-            style = MaterialTheme.typography.labelSmall,
-            color = Brand,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .background(BrandSoft)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "含「" + pattern + "」",
-                style = MaterialTheme.typography.labelLarge,
-                color = Ink,
-                maxLines = 1,
-            )
-            Text("→ " + category, style = MaterialTheme.typography.labelMedium, color = InkSoft)
-        }
-        Text(
-            "删除",
-            style = MaterialTheme.typography.labelMedium,
-            color = ExpenseRed,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onDelete)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-        )
-    }
-}
+private fun ruleDescription(rule:CategoryRuleEntity,container:AppContainer):String =
+    if(rule.kind!="COMPOSITE") rule.pattern else kapi.core.auto.CategoryIntelligence.decode(rule.pattern)?.conditions?.joinToString(" · ") {c->
+        when(c.field) {"MERCHANT" -> "商户${if(c.op=="EXACT") "为" else "包含"}：${c.value}";"PRODUCT" -> "商品包含：${c.value}";"ACCOUNT" -> "指定账户";else -> if(c.value=="INCOME") "收入" else "支出"}
+    } ?: "条件需要修正"
 
 @Composable
-private fun RuleEditDialog(
-    categories: List<CategoryEntity>,
-    onDismiss: () -> Unit,
-    onSave: (kind: String, pattern: String, categoryId: String) -> Unit,
-) {
-    var kind by remember { mutableStateOf("MERCHANT") }
-    var pattern by remember { mutableStateOf("") }
-    var picked by remember { mutableStateOf<String?>(null) }
-    var expanded by remember { mutableStateOf<String?>(null) }
-
-    val tops = categories.filter { it.parentId == null && it.kind == "EXPENSE" }.sortedBy { it.sortOrder }
-    val subsOf = { parentId: String ->
-        categories.filter { it.parentId == parentId }.sortedBy { it.sortOrder }
+private fun RuleEditDialog(container:AppContainer,categories:List<CategoryEntity>,initial:CategoryRuleEntity?,onDismiss:()->Unit,
+    busy:Boolean,error:String?,onSave:(String,String,String)->Unit) {
+    val scope=rememberCoroutineScope()
+    val decoded=remember(initial) {initial?.takeIf {it.kind=="COMPOSITE"}?.let {kapi.core.auto.CategoryIntelligence.decode(it.pattern)?.conditions}.orEmpty()}
+    var kind by remember(initial) {mutableStateOf(initial?.kind ?: "MERCHANT")}
+    var pattern by remember(initial) {mutableStateOf(initial?.takeUnless{it.kind=="COMPOSITE"}?.pattern.orEmpty())}
+    var merchant by remember(initial) {mutableStateOf(decoded.firstOrNull{it.field=="MERCHANT"}?.value.orEmpty())}
+    var exact by remember(initial) {mutableStateOf(decoded.firstOrNull{it.field=="MERCHANT"}?.op=="EXACT")}
+    var product by remember(initial) {mutableStateOf(decoded.firstOrNull{it.field=="PRODUCT"}?.value.orEmpty())}
+    var account by remember(initial) {mutableStateOf(decoded.firstOrNull{it.field=="ACCOUNT"}?.value.orEmpty())}
+    var accounts by remember {mutableStateOf<List<AccountEntity>>(emptyList())}
+    var picked by remember(initial) {mutableStateOf(initial?.categoryId?.takeIf{id->categories.any{it.id==id}})}
+    var income by remember(initial) {mutableStateOf(categories.firstOrNull{it.id==picked}?.kind=="INCOME")}
+    var choosing by remember {mutableStateOf(false)}
+    var choosingAccount by remember {mutableStateOf(false)}
+    var preview by remember {mutableStateOf<List<TxnEntity>?>(null)}
+    var previewBusy by remember {mutableStateOf(false)}
+    LaunchedEffect(container,categories) {accounts=withContext(Dispatchers.IO) {container.db.accountDao().allForPush().filter {!it.deleted && !it.hidden && it.availableIn(categories.firstOrNull()?.ledgerId ?: LedgerRepository.DEFAULT_LEDGER_ID)}}}
+    LaunchedEffect(kind,pattern,merchant,product,account,exact,income) {preview=null}
+    val combination=buildList {
+        if(merchant.isNotBlank()) add(kapi.core.auto.CategoryIntelligence.Condition("MERCHANT",if(exact) "EXACT" else "CONTAINS",merchant.trim()))
+        if(product.isNotBlank()) add(kapi.core.auto.CategoryIntelligence.Condition("PRODUCT","CONTAINS",product.trim()))
+        if(account.isNotBlank()) add(kapi.core.auto.CategoryIntelligence.Condition("ACCOUNT","EXACT",account))
+        add(kapi.core.auto.CategoryIntelligence.Condition("DIRECTION","EXACT",if(income) "INCOME" else "EXPENSE"))
     }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
-        title = { Text("添加分类规则", color = Ink) },
-        text = {
-            Column(Modifier.fillMaxWidth()) {
-                // 类型
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("MERCHANT" to "交易方", "KEYWORD" to "消费内容").forEach { (v, label) ->
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (kind == v) BrandDeep else InkSoft,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (kind == v) BrandSoft else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                                .clickable { kind = v }
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    if (kind == "MERCHANT") "商户名包含以下字样时命中" else "账单原文包含以下字样时命中",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSoft,
-                )
-                OutlinedTextField(
-                    value = pattern,
-                    onValueChange = { pattern = it.take(30) },
-                    placeholder = { Text(if (kind == "MERCHANT") "比如 肯德基" else "比如 奶茶", style = MaterialTheme.typography.bodySmall) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(10.dp))
-                Text("归入哪个分类", style = MaterialTheme.typography.labelMedium, color = InkSoft)
-                Spacer(Modifier.height(6.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(tops, key = { it.id }) { c ->
-                        val sel = picked == c.id || (picked != null && subsOf(c.id).any { it.id == picked })
-                        Text(
-                            c.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (sel) Brand else InkSoft,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (sel) Brand.copy(alpha = 0.18f) else Brand.copy(alpha = 0.07f))
-                                .clickable {
-                                    picked = c.id
-                                    expanded = if (subsOf(c.id).isEmpty()) null else c.id
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-                expanded?.let { pid ->
-                    Spacer(Modifier.height(6.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(subsOf(pid), key = { it.id }) { c ->
-                            Text(
-                                c.name,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (picked == c.id) Brand else InkSoft,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (picked == c.id) Brand.copy(alpha = 0.2f) else Brand.copy(alpha = 0.06f))
-                                    .clickable { picked = c.id }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
+    val wire=if(kind=="COMPOSITE") runCatching {kapi.core.auto.CategoryIntelligence.encode(combination)}.getOrNull() else pattern.takeIf{it.isNotBlank()}
+    FormDialog(onDismissRequest={if(!busy) onDismiss()},title={Text(if(initial?.id?.isNotBlank()==true) "修改分类规则" else "添加分类规则",color=Ink)},
+        text={Column(Modifier.heightIn(max=520.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            error?.let{Text(it,color=ExpenseRed,style=MaterialTheme.typography.bodySmall)}
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                listOf("MERCHANT" to "商户包含","MERCHANT_EXACT" to "精确商户","KEYWORD" to "消费内容","COMPOSITE" to "组合条件").forEach{(value,label)->
+                    ChoiceChip(selected=kind==value,onClick={if(!busy)kind=value},label={Text(label,style=MaterialTheme.typography.labelMedium,maxLines=1)})
                 }
             }
-        },
-        confirmButton = {
-            val catId = picked
-            TextButton(
-                onClick = { if (catId != null && pattern.isNotBlank()) onSave(kind, pattern, catId) },
-                enabled = picked != null && pattern.isNotBlank(),
-            ) { Text("保存", color = Brand) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = InkSoft) } },
-    )
-}
-
-@Composable
-private fun LearnedRuleRow(r: LearnedRule) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.62f))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                r.merchant,
-                style = MaterialTheme.typography.labelLarge,
-                color = Ink,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "${r.count} 笔",
-                style = MaterialTheme.typography.labelSmall,
-                color = InkFaint,
-            )
-        }
-        Spacer(Modifier.height(3.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("→ ", style = MaterialTheme.typography.labelMedium, color = InkFaint)
-            Text(
-                r.category,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (r.learned) BrandDeep else InkSoft,
-            )
-        }
+            if(kind=="COMPOSITE") {
+                Text("填写的条件必须全部满足，空项不参与匹配。",style=MaterialTheme.typography.bodySmall,color=InkSoft)
+                FormField(value=merchant,onValueChange={merchant=it.take(120)},singleLine=true,enabled=!busy,placeholder={Text("商户名称（可选）")},modifier=Modifier.fillMaxWidth())
+                ChoiceChip(selected=exact,onClick={exact=!exact},label={Text(if(exact) "商户完全匹配" else "商户包含以上文字")})
+                FormField(value=product,onValueChange={product=it.take(120)},singleLine=true,enabled=!busy,placeholder={Text("商品或消费内容（可选）")},modifier=Modifier.fillMaxWidth())
+                SettingsChoiceRow(accounts.firstOrNull{it.id==account}?.name ?: "不限账户","付款或收款账户",account.isNotEmpty(),onClick={choosingAccount=true},trailing={Text("›",color=InkSoft)})
+                if(account.isNotEmpty()) AppTextButton(onClick={account=""}) {Text("取消账户条件")}
+            } else {
+                Text(if(kind=="MERCHANT_EXACT") "商户名称完全相同时匹配。" else "匹配内容忽略大小写；收入与支出分别处理。",style=MaterialTheme.typography.bodySmall,color=InkSoft)
+                FormField(value=pattern,onValueChange={pattern=it.take(120)},singleLine=true,enabled=!busy,placeholder={Text("填写商户或消费内容")},modifier=Modifier.fillMaxWidth())
+            }
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                ChoiceChip(selected=!income,onClick={if(!busy){income=false;picked=null}},label={Text("支出")})
+                ChoiceChip(selected=income,onClick={if(!busy){income=true;picked=null}},label={Text("收入")})
+            }
+            SettingsChoiceRow(picked?.let{categoryNameOf(categories,it)} ?: "选择分类",if(income) "收入分类" else "支出分类",picked!=null,onClick={if(!busy)choosing=true},trailing={Text("›",color=InkSoft)})
+            AppTextButton(enabled=wire!=null && !previewBusy,onClick={scope.launch {
+                previewBusy=true
+                val requested=wire
+                val r=kapi.core.auto.CategoryIntelligence.Rule("preview",kind,requested!!,picked.orEmpty(),if(income) "INCOME" else "EXPENSE")
+                val found=withContext(Dispatchers.IO){container.db.txnDao().allNotDeleted().filter{it.ledgerId==(categories.firstOrNull()?.ledgerId ?: LedgerRepository.DEFAULT_LEDGER_ID) && it.toAccountId==null &&
+                    kapi.core.auto.CategoryIntelligence.matches(r,kapi.core.auto.CategoryIntelligence.Input(it.merchant,kapi.core.auto.CategoryRules.importText(it.note),it.direction,it.accountId))}}
+                if(wire==requested) preview=found
+                previewBusy=false
+            }}) {Text(if(previewBusy) "预览中…" else "预览匹配账单")}
+            preview?.let {rows->Text("匹配 ${rows.size} 笔已有账单。保存规则只影响之后的新识别，不修改这些账单。",style=MaterialTheme.typography.bodySmall,color=InkSoft)}
+        }},confirmButton={DialogConfirmButton(enabled=!busy && picked!=null && wire!=null,onClick={picked?.let{onSave(kind,wire!!,it)}}){Text("保存")}},dismissButton={DialogDismissButton(onClick=onDismiss){Text("取消")}})
+    if(choosing) CategorySelectionSheet(onDismiss={choosing=false}) {
+        CategoryPickerContent(categories,!income,picked,onSelect={picked=it.id;choosing=false},onCreate={_,_,_->null},onClose={choosing=false},allowCreate=false)
     }
-}
-
-/** 一条展示行：商户 → 分类。 [learned]=false 表示证据还不够，自动记账还没采用。 */
-private data class LearnedRule(
-    val merchant: String,
-    val category: String,
-    val count: Int,
-    val learned: Boolean,
-)
-
-/**
- * 解析器会往 merchant 字段里塞的**非商户**：加载占位、转账页标题、收付款状态行。
- * 它们进了 txn 表就也会进直方图，规则页把它们滤掉（分类那边有占位豁免，无碍）。
- */
-private fun isJunkMerchant(name: String): Boolean {
-    val n = name.trim()
-    if (n.isEmpty()) return true
-    if (n.contains("加载中") || n.contains("加载失败") || n.contains("未知商户")) return true
-    if (n.startsWith("转账") || n.startsWith("等待对方")) return true
-    if (n == "退款" || n == "收款" || n == "付款") return true
-    return false
+    if(choosingAccount) FormDialog(onDismissRequest={choosingAccount=false},title={Text("账户条件")},text={Column(Modifier.heightIn(max=350.dp).verticalScroll(rememberScrollState())){
+        accounts.forEach{a->AppTextButton(onClick={account=a.id;choosingAccount=false}){Text(a.name)}}
+    }},confirmButton={DialogDismissButton(onClick={choosingAccount=false}){Text("关闭")}})
 }

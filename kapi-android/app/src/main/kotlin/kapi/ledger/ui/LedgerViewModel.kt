@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -34,6 +36,7 @@ data class LedgerUiState(
     val lastSyncAt: Long = 0L,
     val lastError: String? = null,
     val loaded: Boolean = false,
+    val ledgerId: String = LedgerRepository.DEFAULT_LEDGER_ID,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -53,10 +56,11 @@ class LedgerViewModel(
      */
     private val refreshTick = MutableStateFlow(0L)
 
-    private val monthFlow = month.flatMapLatest { m ->
-        combine(repo.observeMonth(m), repo.observeSummary(m)) { rows, sum ->
-            LedgerUiState(month = m, rows = rows, summary = sum, loaded = true)
-        }
+    val selectedLedger = repo.selectedLedger
+    private val monthFlow = combine(month, selectedLedger) { m,id -> m to id }.flatMapLatest { (m,id) ->
+        combine(repo.observeMonth(m, ledgerId=id), repo.observeSummary(m, ledgerId=id)) { rows, sum ->
+            LedgerUiState(month = m, rows = rows, summary = sum, loaded = true, ledgerId=id)
+        }.onStart { emit(LedgerUiState(month=m, ledgerId=id)) }
     }
 
     val state: StateFlow<LedgerUiState> = combine(
@@ -73,13 +77,27 @@ class LedgerViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LedgerUiState())
 
-    val categories: StateFlow<List<CategoryEntity>> = repo
-        .observeCategories(LedgerRepository.DEFAULT_LEDGER_ID)
+    val categories: StateFlow<List<CategoryEntity>> = selectedLedger.flatMapLatest { id ->
+        repo.observeCategories(id.takeIf {kapi.core.sync.SyncNamespace.isFamilyId(it)} ?: LedgerRepository.DEFAULT_LEDGER_ID)
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val accounts: StateFlow<List<AccountEntity>> = repo
-        .observeAccounts(LedgerRepository.DEFAULT_LEDGER_ID)
+    val accounts: StateFlow<List<AccountEntity>> = selectedLedger.flatMapLatest { id ->
+        repo.observeAccounts(id.takeIf {kapi.core.sync.SyncNamespace.isFamilyId(it)} ?: LedgerRepository.DEFAULT_LEDGER_ID)
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // Retain the last presentation snapshot across tab disposal. No extra polling or writes.
+    val familyAuthors = repo.observeFamilyAuthors().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    val txnTags = repo.observeTxnTags().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val monthBudgets = combine(month, selectedLedger) { m,id -> m to id }.flatMapLatest { (m,id) ->
+        repo.observeMonthBudgets(m,id).map { rows -> MonthBudgetSnapshot(m, rows, id) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val allRows = repo.observeAllTransactions().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    suspend fun registerRefund(id: String, amount: Long, account: String) = repo.editor.registerRefund(id, amount, System.currentTimeMillis(), account, sync.deviceId)
+    suspend fun linkRefund(refundId: String, originalId: String) = repo.editor.linkRefund(refundId, originalId, sync.deviceId)
+    suspend fun batchCategory(ids: Set<String>, category: String) { if(ids.size>1) kapi.core.pro.ProPolicy.require("bulk_organize",repo.hasPro());repo.editor.batchCategory(ids,category,sync.deviceId) }
 
     // ---- 操作 ----
 
@@ -97,6 +115,10 @@ class LedgerViewModel(
      * 返回 true 表示已经落库。**落库先于同步**：用户按完保存就该看见这行，
      * 同步是后台的事，断网也不该让用户觉得自己没记上。
      */
+    suspend fun categoryDecision(ledger:String,merchant:String?,text:String?,kind:String,account:String?) = repo.categoryDecision(ledger,merchant,text,kind,account)
+    suspend fun suggestScreenshot(draft: kapi.core.llm.TransactionDraft, text: String?, onDevice: Boolean) =
+        repo.suggestScreenshot(draft, text, onDevice)
+
     suspend fun saveTransaction(
         amountMinor: Long,
         isExpense: Boolean,
@@ -106,8 +128,14 @@ class LedgerViewModel(
         merchant: String?,
         occurredAt: Long,
         tags: List<String> = emptyList(),
+        source: String = "MANUAL",
+        confidence: Double = 1.0,
+        timeEvidenceJson: String? = null,
+        currencyConversionJson:String? = null,
+        captureText:String? = null,
     ): String? {
-        val ledgerId = repo.ensureSeeded()
+        repo.ensureSeeded()
+        val ledgerId = selectedLedger.value
         val txn = repo.editor.createTransaction(
             amountMinor = amountMinor,
             direction = if (isExpense) "EXPENSE" else "INCOME",
@@ -118,16 +146,25 @@ class LedgerViewModel(
             note = note,
             merchant = merchant,
             categoryId = categoryId,
+            source = source, confidence = confidence, timeEvidenceJson = timeEvidenceJson, tags = tags,currencyConversionJson=currencyConversionJson,captureText=captureText,externalKey=captureText?.let(kapi.core.auto.PaymentId::importIdentity),
         )
-        if (tags.isNotEmpty()) repo.setTxnTags(txn.id, tags)
         return txn.id
     }
+
+    suspend fun familyPermissions(id:String):Pair<Boolean,String?> = repo.editor.canEdit(id) to repo.editor.recorderName(id)
+    suspend fun requireEditable(ids:Collection<String>) {
+        for(id in ids) require(repo.editor.canEdit(id)) {"包含其他成员的家庭账单，请只选择自己的记录"}
+    }
+
+    suspend fun correctTransaction(id:String,amount:Long,direction:String,account:String,category:String?,at:Long,merchant:String,note:String,currencyConversionJson:String?=null)=
+        repo.editor.correctTransaction(id,amount,direction,account,category,at,merchant,note,sync.deviceId,currencyConversionJson)
 
     /** 清空全部账单（软删+同步），并清自动记账草稿与去重戳。返回删掉的笔数。 */
     suspend fun clearAllBills(): Int {
         var n = 0
         // softDelete 逐笔走，保证 pending 标记与 NAS 同步一致
         val ids = repo.aliveTxnIds()
+        for (id in ids) require(repo.editor.canEdit(id)) {"部分家庭账单属于其他成员，无法清空；请只选择自己的账单"}
         for (id in ids) {
             repo.editor.softDelete(id, sync.deviceId)
             autoBookStore?.forgetTxn(id)
@@ -178,7 +215,9 @@ class LedgerViewModel(
     ): String? = repo.createCategory(name, kind, parentId, icon)
 
     /** 用户分类规则（设置 → 分类规则 编辑用）。 */
-    fun observeCategoryRules() = repo.observeCategoryRules(LedgerRepository.DEFAULT_LEDGER_ID)
+    fun observeCategoryRules() = selectedLedger.flatMapLatest { id ->
+        repo.observeCategoryRules(id.takeIf {kapi.core.sync.SyncNamespace.isFamilyId(it)} ?: LedgerRepository.DEFAULT_LEDGER_ID)
+    }
 
     suspend fun addCategoryRule(kind: String, pattern: String, categoryId: String): String? =
         repo.upsertCategoryRule(kind, pattern, categoryId)
@@ -239,3 +278,5 @@ class LedgerViewModelFactory(
         return LedgerViewModel(repo, sync, autoBookStore) as T
     }
 }
+
+data class MonthBudgetSnapshot(val month: YearMonth, val rows: List<kapi.ledger.data.BudgetEntity>, val ledgerId: String = "L1")

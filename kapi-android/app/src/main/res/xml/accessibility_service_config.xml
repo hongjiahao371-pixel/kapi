@@ -13,6 +13,12 @@
 
   notificationTimeout 是系统的兜底节流，我们自己的 1.5 秒去抖在代码里。
 
+  2026-10-27 修正：下述能力位不是微信建树的充分条件。
+  OPPO PMA110 / ColorOS 17 / 微信 8.0.79 同一窗口，开关控制关/开/关时，
+  节点数为 1/119/1，文字节点为 0/34/0；归账服务始终启用并绑定。
+  某些环境仍需受信任辅助服务才能直接读微信文字。自动截图 OCR 是另一通路，
+  其成功不能当成文字直读可用的证明。详见 docs/VERIFY-OPPO-SWITCH-ACCESS-20261027.md。
+
   ## 为什么声明了手势能力（2026-10-01 realme RMX3852 实测）
 
   微信**只对带手势能力位的无障碍服务建节点树**。同一台机器、同一时刻，
@@ -43,9 +49,10 @@
   这个类存在的意义（隐私 + Google Play 政策，见该类的类注释）。
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewScrolled|typeWindowsChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewScrolled|typeWindowsChanged|typeViewClicked"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canTakeScreenshot="true"
     android:canRetrieveWindowContent="true"
     android:canRequestFilterKeyEvents="true"
     android:canPerformGestures="true"

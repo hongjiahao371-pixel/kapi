@@ -173,19 +173,25 @@ class GroupByDayTest {
      */
     @Test
     fun shareBelowOnePercentIsNotShownAsZero() {
-        assertEquals("<1%", formatShare(0.0048f))
-        assertEquals("<1%", formatShare(0.0099f))
-        // 正好 1% 应该显示 1%，不能被 <1% 吃掉
-        assertEquals("1%", formatShare(0.01f))
+        assertEquals("0.5%", formatShare(0.0048f))
+        assertEquals("1.0%", formatShare(0.0099f))
+        assertEquals("1.0%", formatShare(0.01f))
+        assertEquals("<0.1%", formatShare(0.0004f))
     }
 
     @Test
     fun shareRoundsDownWithinOnePercentAndNeverShowsHundred() {
-        assertEquals("93%", formatShare(0.9349f))
-        assertEquals("99%", formatShare(0.994f))
-        // 99.5% 以上统一收敛到 100%，不显示 99%
-        assertEquals("100%", formatShare(0.996f))
+        assertEquals("93.5%", formatShare(0.9349f))
+        assertEquals("99.4%", formatShare(0.994f))
+        assertEquals("99.6%", formatShare(0.996f))
+        assertEquals("99.9%", formatShare(0.9996f))
         assertEquals("100%", formatShare(1f))
+    }
+
+    @Test
+    fun realTwoCategorySplitDoesNotClaimOneCategoryIsEverything() {
+        assertEquals("99.5%", formatShare(73479f / 73878f))
+        assertEquals("0.5%", formatShare(399f / 73878f))
     }
 
     @Test
@@ -256,4 +262,10 @@ class GroupByDayTest {
         assertEquals(1, calculateInSampleSize(100, 100, 0, 0))
         assertEquals(1, calculateInSampleSize(100, 100, 1280, -1))
     }
+    @org.junit.Test fun refundFromEarlierMonthReducesTheDayExpense() {
+        val old=kapi.ledger.data.TxnEntity("old","L1",1000,"EXPENSE","A1",occurredAt=0)
+        val refund=kapi.ledger.data.TxnEntity("refund","L1",400,"INCOME","A1",occurredAt=100000,refundOfId="old")
+        assertEquals(-400L,groupByDay(listOf(refund),originals=listOf(old,refund)).single().expenseMinor)
+    }
+
 }

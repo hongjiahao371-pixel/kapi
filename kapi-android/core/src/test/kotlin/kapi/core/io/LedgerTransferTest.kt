@@ -108,8 +108,8 @@ class LedgerTransferTest {
     fun `逗号备注不会让列错位`() {
         val csv = LedgerCsv.toCsv(listOf(row(note = "午饭, 和同事")), shanghai)
         val body = csv.removePrefix("﻿").trim().split("\r\n")[1]
-        // 8 列，末尾备注里的逗号被引号包住
-        assertEquals(8, splitCsvLine(body).size)
+        // 时间依据新增一列；备注中的逗号不能改变列数
+        assertEquals(LedgerCsv.HEADER.size, splitCsvLine(body).size)
         assertEquals("午饭, 和同事", splitCsvLine(body)[7])
     }
 

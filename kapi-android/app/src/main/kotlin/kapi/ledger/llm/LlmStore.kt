@@ -2,7 +2,7 @@ package kapi.ledger.llm
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.util.Log
+import kapi.ledger.diagnostics.DiagnosticLog as Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kapi.core.llm.LlmConfig
@@ -35,15 +35,19 @@ class LlmStore(context: Context) {
         model = prefs.getString(KEY_MODEL, "") ?: "",
         supportsVision = prefs.getBoolean(KEY_VISION, true),
         timeoutMs = prefs.getInt(KEY_TIMEOUT, 20_000),
-    )
+        cloudOnlyScreenshots = prefs.getBoolean(KEY_CLOUD_ONLY, false),
+    ).also { kapi.ledger.diagnostics.DiagnosticRedactor.rememberSecret(it.apiKey) }
 
     fun save(config: LlmConfig) {
+        kapi.ledger.diagnostics.DiagnosticRedactor.rememberSecret(prefs.getString(KEY_API_KEY, ""))
+        kapi.ledger.diagnostics.DiagnosticRedactor.rememberSecret(config.apiKey)
         prefs.edit()
             .putString(KEY_BASE_URL, config.baseUrl.trim())
             .putString(KEY_API_KEY, config.apiKey.trim())
             .putString(KEY_MODEL, config.model.trim())
             .putBoolean(KEY_VISION, config.supportsVision)
             .putInt(KEY_TIMEOUT, config.timeoutMs)
+            .putBoolean(KEY_CLOUD_ONLY, config.cloudOnlyScreenshots)
             .apply()
     }
 
@@ -84,5 +88,6 @@ class LlmStore(context: Context) {
         const val KEY_MODEL = "llm_model"
         const val KEY_VISION = "llm_supports_vision"
         const val KEY_TIMEOUT = "llm_timeout_ms"
+        const val KEY_CLOUD_ONLY = "llm_cloud_only_screenshots"
     }
 }

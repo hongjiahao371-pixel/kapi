@@ -16,8 +16,8 @@ package kapi.core.auto
  *
  * 2026-09-30 真机原始节点（uiautomator dump 那个不能信，见下面的坑）：
  * ```
- * 转账成功页：回首页 / 回首页 / 完成 / 中国银行储蓄卡(0416) / 付款方式 /
- *            啦啦啦(朱娜娜) / 收款方 / 转账成功￥1.00          → 1 个
+ * 转账成功页：回首页 / 回首页 / 完成 / 中国银行储蓄卡(1234) / 付款方式 /
+ *            用户乙(测试乙) / 收款方 / 转账成功￥1.00          → 1 个
  * 消息列表页：…闲鱼 | 自动扣款成功￥55.00 / [转账]**奇向你转账7000.00元…  → 2 个
  * 资金往来页：¥3000.00 / ¥1500.00 / ¥1000.00                     → 3 个
  * 订单详情页：商品金额 ¥100.00 / 优惠 ¥20.00 / 运费 ¥8.00 / 实付 ¥88.00 → 0 个
@@ -53,28 +53,26 @@ object PaymentShape {
         data class ManyTransactions(val why: String) : Verdict
     }
 
-    /**
-     * 这个金额是不是某个**构成项标签**的值。
-     *
-     * 2026-10-01 realme 支付宝订阅订单详情页（`TokenPlanMax-年度会员`，
-     * 上海稀宇科技有限公司）被整屏挡掉：
-     * ```
-     * 整屏有 3 个带金额的独立条目（508.61 / 508.61 / 支出507.79元）
-     * ```
-     * `交通银行立减金 -0.82` 已经被调整项那条规则正确排除了，剩下这三个才是问题：
-     * `订单金额` 自己命中 [COMPONENT_LABELS] 进了 component，可它的**值**
-     * `508.61` 被拆到了另一个节点上、自身不带任何标签，[noLabelIn] 判它"无标签"，
-     * 于是被当成**独立的一笔**。结构上这是 [isAdjustmentAmount] 的翻版：
-     * 标签和值落在了两个节点。
-     *
-     * 方向不一样：调整项是**值在前、标签在后**（[isAdjustmentAmount]），
-     * 构成项是**标签在前、值在后**。两边都得判，缺一个就漏一种写法。
+    /** 裸金额紧邻构成项标签时属于同一笔；正反节点顺序均支持。
+     * 主交易自带「支出/收入」等语义，不能被相邻字段吞掉。
      */
     private fun isComponentValue(idx: Int, texts: List<String>): Boolean {
-        val prev = texts.getOrNull(idx - 1) ?: return false
-        if (COMPONENT_LABELS.any { texts[idx].contains(it) }) return false
-        return COMPONENT_LABELS.any { prev.contains(it) }
+        // 仅裸金额可归属邻接标签，不能吞掉「支出151.88元」这样的主交易。
+        // OPPO 支付宝会给出「152.00 / 订单金额」，正序树则相反。
+        if (!BARE_AMOUNT.matches(texts[idx]) && !CURRENCY_COMPONENT.matches(texts[idx])) return false
+        return listOfNotNull(texts.getOrNull(idx - 1), texts.getOrNull(idx + 1))
+            .any { label -> COMPONENT_LABELS.any { label.contains(it) } && !AMOUNT.containsMatchIn(label) }
     }
+
+    private val BARE_AMOUNT = Regex("""[+\-−]?[¥￥$]?\s*\d+(?:,\d{3})*(?:\.\d{1,2})?\s*元?""")
+
+    // A labelled original price may contain its foreign-currency equivalent.
+    // Require a complete, unsigned numeric value: never consume another signed
+    // debit or a sentence merely because it is next to an original-price label.
+    private val CURRENCY_COMPONENT = Regex(
+        """\d+(?:,\d{3})*(?:\.\d{1,2})?\s*(?:人民币|美元|港币|欧元|英镑|日元|CNY|USD|HKD|EUR|GBP|JPY)(?:\s*[（(]\s*\d+(?:,\d{3})*(?:\.\d{1,2})?\s*(?:人民币|美元|港币|欧元|英镑|日元|CNY|USD|HKD|EUR|GBP|JPY)\s*[）)])?""",
+        RegexOption.IGNORE_CASE,
+    )
 
     /** 含金额形态。宽松即可，这里只用来数个数。 */
     private val AMOUNT = Regex(
@@ -84,7 +82,7 @@ object PaymentShape {
             // 裸金额：微信账单详情页写的是 `-80.00`，没有 ¥ 也没有元（2026-09-30 真机录屏）。
             // 少了这一段，那一屏会被判成"整屏没有任何金额"直接丢掉——而它恰恰是
             // 现在最稳的入口。环视防的是把 `8.0.55` 这类版本号啃一段当金额。
-            """|(?<![\d.])\d{1,8}\.\d{2}(?![\d.])""",
+            """|(?<![\d.])\d{1,8}\.\d{2}(?![\d.年月日])""",
     )
 
     /**
@@ -188,36 +186,13 @@ object PaymentShape {
         "立减金", "立减", "优惠", "红包", "优惠券", "折扣", "津贴", "返现", "抵扣",
     )
 
-    /**
-     * 这个金额是不是某个调整项的值。
-     *
-     * **只看后一行**（值在前、标签在后），这是本树的真实形状。
-     * 2026-10-01 realme 支付宝支付详情页，服务自己打出来的原始行序：
-     * ```
-     * -1.98 │ 交通银行立减金 │ 极速付款 │ 管理极速付款 │ 等待确认收货 │
-     * 支出244.93元 │ 微雪**店
-     * ```
-     * 和 [PaymentId] 类注释里记的一致：**值在标签前面**。
-     *
-     * ## 这里的坑：不能用 `uiautomator dump` 的顺序
-     *
-     * 同一屏，`uiautomator dump` 给的顺序是**反的**（它按布局从上到下排，
-     * 原始树按 DOM）。照着 dump 的顺序写单测，测试会绿，真机不生效——
-     * 2026-10-01 第一次修就是这么白跑一轮。判邻接关系只能用服务自己打的
-     * `原始行序` 那行日志。
-     *
-     * 前一行那个方向**不能**判，否则会连坐：
-     * ```
-     * 支出55元 │ 交通银行立减金 │ -1.98
-     * ```
-     * `支出55元` 的下一行是调整项标签，它会被一起摘出去，整屏就只剩一个
-     * 「立减金」，落到"没有任何一笔消费"那一档。
-     * `RealScreenFalsePositiveTest` 里 `a discount label does not swallow the
-     * neighbouring real spend` 钉的就是这一屏。
+    /** 调整项只认紧邻标签的裸金额，兼容标签在前或在后。
+     * 「支出55元 / 立减金 / -1.98」仍保留主交易，不把方向金额视为折扣。
      */
     private fun isAdjustmentAmount(idx: Int, texts: List<String>): Boolean {
-        val next = texts.getOrNull(idx + 1) ?: return false
-        return ADJUSTMENT_LABELS.any { next.contains(it) }
+        if (!BARE_AMOUNT.matches(texts[idx].trim())) return false
+        return listOfNotNull(texts.getOrNull(idx - 1), texts.getOrNull(idx + 1))
+            .any { label -> ADJUSTMENT_LABELS.any { label.contains(it) } && !AMOUNT.containsMatchIn(label) }
     }
 
     /**
@@ -248,7 +223,20 @@ object PaymentShape {
 
     /** 这一屏是不是红包的详情/结果页（两个消费方：[inspect] 与 [withoutAdjustmentRows]）。 */
     fun isRedPacketPage(text: String): Boolean =
-        RED_PACKET_PAGE_WORDS.any { text.contains(it) }
+        RED_PACKET_PAGE_WORDS.any { text.contains(it) } ||
+            PeerPaymentReceipt.read(text)?.kind==PeerPaymentReceipt.Kind.RED_PACKET ||
+            isNativePacketResult(text)
+
+    /** A paid packet amount is the transaction, not a checkout coupon. This
+     * structural probe must not call a result parser that re-enters PaymentGate. */
+    private fun isNativePacketResult(text:String):Boolean {
+        if(text.length>200)return false
+        val fields=ScreenFields.collapse(text.lines()).distinct()
+        return fields.size==4 && "完成" in fields &&
+            fields.any {it in setOf("支付成功","付款成功","交易成功","支付完成")} &&
+            fields.any(WalletPaymentCompletion::isWechatPacketHeading) &&
+            fields.count {Regex("^[￥¥]\\s*\\d+(?:,\\d{3})*\\.\\d{2}$").matches(it)}==1
+    }
 
     /**
      * 剔掉调整项行（标签 + 它那个金额），剩下的才是"页面本身在讲什么"。
@@ -275,6 +263,7 @@ object PaymentShape {
         val lines = text.lines()
         if (lines.size < 2) return text
         val drop = HashSet<Int>()
+        drop.addAll(ReceiptAmountBreakdown.read(text)?.adjustmentRows.orEmpty())
         for (i in lines.indices) {
             if (isAdjustmentLabel(i, lines)) drop.add(i)
             if (isAdjustmentAmount(i, lines)) drop.add(i)
@@ -302,8 +291,8 @@ object PaymentShape {
      * 无障碍的原始树会把一部分节点报**两遍**（父容器和它自己的 TextView 各报一次），
      * 2026-10-01 realme 上抓到的支付宝转账详情页原样长这样：
      * ```
-     * 盖被吱 181\*\*\*\*\*\*39
-     * 盖被吱 181\*\*\*\*\*\*39     ← 同一个节点
+     * 测试甲 130\*\*\*\*\*\*00
+     * 测试甲 130\*\*\*\*\*\*00     ← 同一个节点
      * 对方账户
      * 转账
      * 转账                     ← 同一个节点
@@ -350,7 +339,7 @@ object PaymentShape {
      * 支出10.1元          支付宝账单详情
      * -18.00              微信商家账单详情
      * -0.10               微信转账详情
-     * 待橘生收款¥0.10      微信转账摘要
+     * 待示例收款¥0.10      微信转账摘要
      * ```
      * 「标签 值」是标签在前，值在分隔符后面，不会有第二个逗号。
      * 所以：**节点里同时出现金额和全角逗号/句号 ⇒ 它是一句话，不是一行账。**
@@ -360,38 +349,84 @@ object PaymentShape {
 
     private val PROSE_PUNCT = listOf('，', '。', '！', '？', '；', '、')
 
+    private val debitHeader=Regex("""^[-−]\s*[¥￥]?\s*(\d{1,8}\.\d{2})$""")
+    private val productFee=Regex("""^商品(?:说明)?[:：]?.{0,64}支付(?:停车|通行|泊车|充电|过路|高速通行|服务)费[:：]?[¥￥]?(\d{1,8}(?:\.\d{1,2})?)元$""")
+
+    // Wallet product descriptions may wrap mid-word. Only one proven WeChat
+    // debit and one matching fee inside the product cell can share an amount.
+    // Never remove text from the evidence that settlement/identity checks see.
+    private fun productEcho(texts:List<String>, amounts:List<Pair<Int,String>>):Int? {
+        if(amounts.size!=2)return null
+        val (header,debit)=amounts.first()
+        val paid=debitHeader.matchEntire(debit)?.groupValues?.get(1)?.let {kapi.core.llm.Money.parse(it)?.minor} ?: return null
+        val end=amounts.last().first
+        val start=texts.indexOfLast {it.startsWith("商品")}
+        if(paid<=0 || start<=header || end-start !in 0..2 || texts.count {it.startsWith("商品")}!=1)return null
+        val body=texts.subList(start,end+1).joinToString("").filterNot(Char::isWhitespace)
+        val fee=productFee.matchEntire(body)?.groupValues?.get(1) ?: return null
+        if(listOf("其他订单","另付","退款","另收","合计","余额","汇率","转账","收款","支付成功").any(body::contains))return null
+        if(kapi.core.llm.Money.parse(fee)?.minor!=paid || AMOUNT.findAll(body).count()!=1)return null
+        val raw=texts.joinToString("\n")
+        if(listOf("当前状态","支付时间","支付方式","交易单号").any {label->texts.count {it.startsWith(label)}!=1} ||
+            !raw.replace(Regex("""\s+"""),"").contains("当前状态支付成功") ||
+            PaymentId.ofKind(raw,PaymentId.Kind.WECHAT_TXN)==null)return null
+        return end
+    }
+
     fun inspect(nodes: List<Node>): Verdict {
         val texts = collapseConsecutiveDuplicates(
             nodes.map { it.text.trim() }.filter { it.isNotEmpty() },
         )
         if (texts.isEmpty()) return Verdict.ManyTransactions("屏幕上没有可读文字")
+        if(texts.any { "部分退款" in it }) {
+            val raw=texts.joinToString("\n")
+            WalletReceiptRecognition.originalPayment(raw)?.let {
+                return Verdict.OneTransaction(raw,"单笔付款及附属退款金额，保留原始证据")
+            }
+        }
+        WalletRefundReceipt.read(texts.joinToString("\n"))?.let {
+            return Verdict.OneTransaction(it.text,"独立退款凭证：退款状态、时间、方式及退款单号完整")
+        }
+        PeerPaymentReceipt.read(texts.joinToString("\n"))?.let {
+            return Verdict.OneTransaction(it.text,"已完成的转账或红包单笔凭证")
+        }
 
         // 只看短节点里的金额。长的多半是整条消息/整段描述。
         // **带下标**：调整项要靠相邻行判定（见 isAdjustmentAmount）。
+        val referenceRows = ReceiptCurrency.referenceRows(texts)
         val amountIdx = texts.withIndex()
             .filter { (_, t) ->
                 t.length <= MAX_SHORT_CHARS && t.any { it.isDigit() } && AMOUNT.containsMatchIn(t)
             }
+            .filterNot { it.index in referenceRows }
             .map { it.index to it.value }
         // 散文里的金额（消息预览、推送文案）不是"一行账"，先摘出去。
         val amountNodes = amountIdx.filterNot { (_, t) -> isProseAmount(t) }.map { it.second }
 
         // 调整项（立减金/优惠/红包…）的金额先摘出去——它是这一笔的加减法，
         // 留在里面会被数成第二笔记录，把真实的支付整屏挡掉。
-        // 构成项（订单金额/合计…）的值同理：标签在上一行、值在下一行，
+        // 构成项（订单金额/合计…）的值同理：标签与裸金额紧邻（顺序可反），
         // 那个值自己不带任何词，不摘就会被当独立一笔（见 isComponentValue）。
         // **红包页豁免**：红包页上「红包」是交易类型，金额就是这一笔——
         // 见 [isRedPacketPage] 的 KDoc（2026-10-02 真机，用户现场翻到）。
         val redPacketPage = isRedPacketPage(texts.joinToString("\n"))
+        val reconciled=if(redPacketPage)null else ReceiptAmountBreakdown.read(texts.joinToString("\n"))
         val explained = if (redPacketPage) {
             emptySet()
         } else {
             amountIdx
                 .filter { (i, _) -> isAdjustmentAmount(i, texts) || isComponentValue(i, texts) }
-                .map { it.second }.toSet()
+                .map { it.first }.toSet()
         }
-        val plain = amountNodes.filterNot { it in explained }.noLabelIn()
-        val component = amountNodes.filter { node -> COMPONENT_LABELS.any { node.contains(it) } }
+        // Explain rows, not equal-valued strings: another payment of the same
+        // amount elsewhere must not disappear with this receipt's discount.
+        val echo=productEcho(texts,amountIdx)
+        val plain = amountIdx.filterNot { (i,t) ->
+            i==echo || i in reconciled?.adjustmentRows.orEmpty() || i in explained || isProseAmount(t)
+        }.map {it.second}.noLabelIn()
+        val componentValues = amountIdx.filter { (i, _) -> isComponentValue(i, texts) }.map { it.first }.toSet()
+        val component = amountIdx.filter { (i,node) -> !isProseAmount(node) &&
+            (i in componentValues || COMPONENT_LABELS.any { node.contains(it) }) }.map {it.second}
 
         if (plain.size >= MANY_THRESHOLD) {
             return Verdict.ManyTransactions(

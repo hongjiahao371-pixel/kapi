@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
 /**
  * 一笔账单。
@@ -30,12 +31,14 @@ import androidx.room.PrimaryKey
         Index(value = ["occurredAt"]),
         // 待推送扫描：只查有未推送变更的行。
         Index(value = ["hasPending"]),
+        Index(value = ["externalKey", "direction"]),
         Index(value = ["ledgerId", "occurredAt"]),
         // 内容判重（2026-10-04）：sameMerchantAmountDay 是读屏热路径——
         // 详情页每 1.5s 一次的重复判定都跑它，没有索引就是每次全表扫描。
         Index(value = ["merchant", "occurredAt"]),
     ],
 )
+@Serializable
 data class TxnEntity(
     @PrimaryKey
     val id: String,
@@ -52,6 +55,9 @@ data class TxnEntity(
     val accountId: String,
     /** 转账的转入账户，普通消费为 null。 */
     val toAccountId: String? = null,
+    /** 明确关联的退款原单；退款仍是实际到账的 INCOME。 */
+    val refundOfId: String? = null,
+    val externalKey: String? = null,
     val categoryId: String? = null,
 
     // ---- 业务字段 ----
@@ -83,9 +89,14 @@ data class TxnEntity(
     val source: String = "MANUAL",
     /** 识别置信度 0..1。低置信度的行应当始终要求用户确认。 */
     val confidence: Double = 0.0,
+    /** Original business time fields, retained independently of the editable ledger date. */
+    val timeEvidenceJson: String? = null,
+    @ColumnInfo(defaultValue = "0") val excludeFromBudget: Boolean = false,
+    val currencyConversionJson:String? = null,
 )
 
 @Entity(tableName = "category", indices = [Index(value = ["ledgerId", "parentId"])])
+@Serializable
 data class CategoryEntity(
     @PrimaryKey val id: String,
     val ledgerId: String,
@@ -103,6 +114,7 @@ data class CategoryEntity(
 )
 
 @Entity(tableName = "account", indices = [Index(value = ["ledgerId"])])
+@Serializable
 data class AccountEntity(
     @PrimaryKey val id: String,
     val ledgerId: String,
@@ -111,7 +123,12 @@ data class AccountEntity(
     val kind: String,
     /** 余额，同样是「分」。 */
     val balanceMinor: Long = 0,
+    /** 余额校准时点；为空表示尚未提供真实余额。 */
+    val balanceAsOf: Long? = null,
     val currency: String = "CNY",
+    @ColumnInfo(defaultValue = "1") val includeNetAssets: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val hidden: Boolean = false,
+    @ColumnInfo(defaultValue = "'[]'") val ledgerScopeJson: String = "[]",
     val icon: String? = null,
     val sortOrder: Int = 0,
     val serverFvJson: String = "{}",
@@ -123,6 +140,7 @@ data class AccountEntity(
 )
 
 @Entity(tableName = "ledger")
+@Serializable
 data class LedgerEntity(
     @PrimaryKey val id: String,
     val name: String,
@@ -234,6 +252,9 @@ data class AutoDraftEntity(
      * 把它标成"账本里已经有一笔很像的"，把决定权交给用户。
      */
     val likelyDuplicateOf: String? = null,
+    /** Exact deleted receipt identity; only an explicit confirmation may restore it. */
+    val restoreTxnId: String? = null,
+    val currencyConversionJson:String? = null,
 )
 
 /**
@@ -255,6 +276,7 @@ data class AutoDraftEntity(
     tableName = "budget",
     indices = [Index(value = ["ledgerId", "month"])],
 )
+@Serializable
 data class BudgetEntity(
     @PrimaryKey val id: String,
     val ledgerId: String,
@@ -280,6 +302,7 @@ data class BudgetEntity(
     tableName = "category_rule",
     indices = [Index(value = ["ledgerId"])],
 )
+@Serializable
 data class CategoryRuleEntity(
     @PrimaryKey val id: String,
     val ledgerId: String,
@@ -289,6 +312,32 @@ data class CategoryRuleEntity(
     val pattern: String,
     val categoryId: String,
     val createdAt: Long,
+    @ColumnInfo(defaultValue = "1") val enabled: Boolean = true,
+)
+
+/** Device-local import provenance. Transaction changes themselves use the normal sync outbox. */
+@Entity(tableName = "import_batch", indices = [Index(value = ["ledgerId", "createdAt"])])
+@Serializable
+data class ImportBatchEntity(
+    @PrimaryKey val id: String,
+    val ledgerId: String,
+    val fileName: String,
+    val source: String,
+    val createdAt: Long,
+    val summaryJson: String,
+    val entriesJson: String,
+    val undoneAt: Long? = null,
+    val undoSummaryJson: String? = null,
+)
+
+@Entity(tableName = "merchant_learning_control", primaryKeys = ["ledgerId", "direction", "merchant"])
+@Serializable
+data class MerchantLearningControlEntity(
+    val ledgerId: String,
+    val direction: String,
+    val merchant: String,
+    val enabled: Boolean = true,
+    val ignoredTxnIdsJson: String = "[]",
 )
 
 /**
@@ -304,7 +353,37 @@ data class CategoryRuleEntity(
     primaryKeys = ["txnId", "tag"],
     indices = [Index(value = ["tag"]), Index(value = ["txnId"])],
 )
+@Serializable
 data class TxnTagEntity(
     val txnId: String,
     val tag: String,
+)
+
+/** 对预算、规则、账本及周期提醒逐行同步，payload 是原子业务文档。 */
+@Entity(tableName = "sync_document", primaryKeys = ["entity", "entityId"])
+@Serializable
+data class SyncDocumentEntity(
+    val entity: String,
+    val entityId: String,
+    val payload: String = "",
+    val serverFvJson: String = "{}",
+    val pendingJson: String = "{}",
+    val delFvJson: String = "{\"l\":0,\"d\":\"\"}",
+    val deleted: Boolean = false,
+    val lamport: Long = 0,
+)
+
+@Serializable
+@Entity(tableName = "recurring")
+data class RecurringEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val amountMinor: Long,
+    /** ISO 本地日期，不受系统时区变化影响。 */
+    val nextDate: String,
+    /** MONTHLY / YEARLY / ONCE；提醒不会自动入账。 */
+    val frequency: String = "MONTHLY",
+    val enabled: Boolean = true,
+    val lastNotifiedDate: String? = null,
+    val anchorDay: Int = java.time.LocalDate.parse(nextDate).dayOfMonth,
 )

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -39,6 +40,9 @@ import androidx.compose.ui.unit.dp
 import kapi.core.llm.Money
 import kapi.ledger.AppContainer
 import kapi.ledger.data.BudgetEntity
+import kapi.ledger.data.budgetEntries
+import kapi.ledger.data.netTotals
+import kapi.ledger.data.netByCategory
 import kapi.ledger.data.CategoryEntity
 import kapi.ledger.data.LedgerRepository
 import kotlinx.coroutines.flow.first
@@ -69,7 +73,7 @@ fun BudgetScreen(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val ledgerId = LedgerRepository.DEFAULT_LEDGER_ID
+    val ledgerId by container.bookSelection.selected.collectAsState()
     val month = remember { YearMonth.now() }
 
     var budgets by remember { mutableStateOf<List<BudgetEntity>>(emptyList()) }
@@ -81,29 +85,31 @@ fun BudgetScreen(
     var loaded by remember { mutableStateOf(false) }
 
     // 当月区间 → 拉账目行聚合 + 订阅预算行。预算行变化（设置/清除）时 Flow 自动重推。
-    LaunchedEffect(Unit) {
+    LaunchedEffect(ledgerId) {
         val zone = ZoneId.systemDefault()
         val from = month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val to = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        categories = container.db.categoryDao().observeForLedger(ledgerId).first()
-            .filter { !it.deleted && it.kind == "EXPENSE" && it.parentId == null }
-        container.db.budgetDao().observeForMonth(ledgerId, month.toString()).collect { rows ->
+        kotlinx.coroutines.flow.combine(
+            container.db.budgetDao().observeForMonth(ledgerId, month.toString()),
+            container.db.txnDao().observeAllActive(),
+            container.db.categoryDao().observeForLedger(kapi.ledger.data.managementLedger(ledgerId)),
+        ) { rows, all, allCategories -> Triple(rows, all, allCategories) }.collect { (rows, all, allCategories) ->
             budgets = rows
-            val txns = container.db.txnDao().inRange(from, to)
-                .filter { !it.deleted && it.direction == "EXPENSE" && it.toAccountId == null }
+            categories = allCategories.filter { !it.deleted && it.kind == "EXPENSE" && it.parentId == null }
+            val txns = all.filter { it.ledgerId==ledgerId && it.occurredAt>=from && it.occurredAt<to }
+
             val byTop = HashMap<String, Long>()
             var total = 0L
-            val parentOf = categories.associate { it.id to it.id } +
-                categories.associate { it.id to it.id } // 顶级自映射
-            val childToParent = container.db.categoryDao().observeForLedger(ledgerId).first()
+            val parentOf = categories.associate { it.id to it.id }
+            val childToParent = allCategories
                 .filter { !it.deleted && it.kind == "EXPENSE" && it.parentId != null }
                 .associate { it.id to it.parentId!! }
-            for (t in txns) {
-                val catId = t.categoryId ?: continue
+            for ((catId, amount) in txns.budgetEntries(all).netByCategory(all)) {
+                if(catId==null) continue
                 val top = childToParent[catId] ?: if (parentOf.containsKey(catId)) catId else continue
-                byTop[top] = (byTop[top] ?: 0L) + t.amountMinor
-                total += t.amountMinor
+                byTop[top] = (byTop[top] ?: 0L) + amount
             }
+            total = txns.budgetEntries(all).netTotals(all).expense.coerceAtLeast(0)
             spentByCategory = byTop
             spentTotal = total
             loaded = true
@@ -111,19 +117,7 @@ fun BudgetScreen(
     }
 
     val totalBudget = budgets.firstOrNull { it.categoryId == null }?.amountMinor
-    val contentPadding = PaddingValues(top = 48.dp, bottom = 32.dp)
-    Column(modifier = modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onDone) { Text("完成") }
-            Text(
-                "预算管理",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.width(64.dp))
-        }
-        Spacer(Modifier.height(8.dp))
+    DetailPage("预算管理", onDone, modifier) {
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
@@ -166,8 +160,8 @@ fun BudgetScreen(
                         style = MaterialTheme.typography.labelLarge,
                         color = Brand,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { editingTotal = true }
+                            .heightIn(min = 48.dp).clip(MaterialTheme.shapes.medium)
+                            .glassClickable { editingTotal = true }
                             .padding(horizontal = 4.dp, vertical = 4.dp),
                     )
                 }
@@ -199,7 +193,7 @@ fun BudgetScreen(
 
             item {
                 Text(
-                    "预算只存在这台设备上，不参与 NAS 同步。转账与自转账不计入已用。",
+                    "预算会同步到 NAS。内部划转不计支出，关联退款冲减原分类已用额度。",
                     style = MaterialTheme.typography.bodySmall,
                     color = InkFaint,
                     modifier = Modifier.padding(top = 4.dp),
@@ -223,7 +217,7 @@ fun BudgetScreen(
             onClear = if (totalBudget != null) {
                 {
                     scope.launch {
-                        container.db.budgetDao().delete("b-$month-total")
+                        kapi.ledger.sync.ConfigSync(container.db).mutate(container.syncCoordinator.deviceId) { container.db.budgetDao().delete(budgetId(ledgerId,month,null)) }
                         editingTotal = false
                     }
                 }
@@ -245,7 +239,7 @@ fun BudgetScreen(
             onClear = if (current != null) {
                 {
                     scope.launch {
-                        container.db.budgetDao().delete("b-$month-${cat.id}")
+                        kapi.ledger.sync.ConfigSync(container.db).mutate(container.syncCoordinator.deviceId) { container.db.budgetDao().delete(budgetId(ledgerId,month,cat.id)) }
                         editing = null
                     }
                 }
@@ -262,40 +256,26 @@ private suspend fun upsertBudget(
 ) {
     val minor = Money.parse(yuanText)?.minor ?: return
     if (minor <= 0L) return
-    container.db.budgetDao().upsert(
+    kapi.ledger.sync.ConfigSync(container.db).mutate(container.syncCoordinator.deviceId) { container.db.budgetDao().upsert(
         BudgetEntity(
-            id = if (categoryId == null) "b-$month-total" else "b-$month-$categoryId",
-            ledgerId = LedgerRepository.DEFAULT_LEDGER_ID,
+            id = budgetId(container.bookSelection.selected.value,month,categoryId),
+            ledgerId = container.bookSelection.selected.value,
             month = month.toString(),
             categoryId = categoryId,
             amountMinor = minor,
         ),
     )
-}
-
-@Composable
-private fun BudgetCard(content: @Composable () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
-            .padding(16.dp),
-    ) {
-        content()
     }
 }
 
 @Composable
+private fun BudgetCard(content: @Composable () -> Unit) {
+    SettingsPanel { content() }
+}
+
+@Composable
 private fun BudgetCategoryRow(name: String, spentMinor: Long, budgetMinor: Long?, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
+    SettingsPanel(Modifier.glassClickable(onClick = onClick)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(name, style = MaterialTheme.typography.labelLarge, color = Ink, modifier = Modifier.weight(1f))
             val color = if (budgetMinor != null && spentMinor > budgetMinor) ExpenseRed else InkSoft
@@ -345,11 +325,12 @@ private fun BudgetEditDialog(
     onClear: (() -> Unit)?,
 ) {
     var text by remember { mutableStateOf(initial) }
-    AlertDialog(
+    FormDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
+            FormField(
+                shape = MaterialTheme.shapes.medium,
                 value = text,
                 onValueChange = { text = it },
                 singleLine = true,
@@ -358,15 +339,17 @@ private fun BudgetEditDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = { onSave(text) }) { Text("保存") }
+            DialogConfirmButton(enabled = (Money.parse(text)?.minor ?: 0) > 0, onClick = { onSave(text) }) { Text("保存") }
         },
         dismissButton = {
             Row {
                 onClear?.let { clear ->
-                    TextButton(onClick = clear) { Text("清除", color = ExpenseRed) }
+                    DialogDismissButton(onClick = clear) { Text("清除", color = ExpenseRed) }
                 }
-                TextButton(onClick = onDismiss) { Text("取消") }
+                DialogDismissButton(onClick = onDismiss) { Text("取消") }
             }
         },
     )
 }
+
+internal fun budgetId(ledgerId: String, month: YearMonth, categoryId: String?): String = if(ledgerId=="L1") "b-$month-${categoryId ?: "total"}" else "b-$ledgerId-$month-${categoryId ?: "total"}"

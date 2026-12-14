@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Kapi category illustration; source: tools/redraw-category-icons.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+<path android:pathData="M10,40a14,2.2 0 1,0 28,0a14,2.2 0 1,0 -28,0" android:fillColor="#10526078"/>
+<path android:pathData="M12,36L15,27L33,9L40,16L22,34Z" android:fillColor="#F5CB74" android:strokeColor="#526078" android:strokeWidth="1.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<path android:pathData="M12,36L15,27L22,34Z" android:fillColor="#F1B68C" android:strokeColor="#526078" android:strokeWidth="1.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<path android:pathData="M33,9L37,5L44,12L40,16Z" android:fillColor="#F59595" android:strokeColor="#526078" android:strokeWidth="1.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<path android:pathData="M18,28L35,11" android:fillColor="#00000000" android:strokeColor="#FFFDF8" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<path android:pathData="M8,41H30" android:fillColor="#00000000" android:strokeColor="#526078" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</vector>

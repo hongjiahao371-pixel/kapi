@@ -21,14 +21,15 @@ class SyncWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        if (!kapi.ledger.privacy.PrivacyAccess.allowed) return Result.success()
         val c = applicationContext.container
         val store = c.tokenStore
 
         // 没配 NAS 是**正常状态**，不是错误。首次启动的用户全都这样，
         // 每次都报 reday 会让 WorkManager 面板一直显示失败。
-        if (!store.isPaired) return Result.success()
+        if (!c.syncCoordinator.isPaired) return Result.success()
 
-        return when (val r = c.syncEngine.sync(store.baseUrl, store.token, store.deviceId)) {
+        return when (val r = c.syncCoordinator.syncNow()) {
             is SyncEngine.SyncResult.Success -> Result.success()
             is SyncEngine.SyncResult.Rejected -> Result.success()
             is SyncEngine.SyncResult.NotPaired -> Result.success()

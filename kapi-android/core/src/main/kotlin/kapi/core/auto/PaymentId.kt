@@ -37,10 +37,18 @@ package kapi.core.auto
  * 「疑似同一笔」的提示，但**不参与自动丢弃**。
  */
 object PaymentId {
+    /** Preserve the wallet payment identity when commerce and payment order IDs coexist. */
+    fun importIdentity(text:String):String? = ofKind(text,Kind.WECHAT_TXN)?.key ?: ofKind(text,Kind.ALIPAY_TXN)?.key ?: ofKind(text,Kind.PDD_TXN)?.key ?: authoritative(text)?.key
+
 
     enum class Kind(val label: String) {
         WECHAT_TXN("微信支付交易单号"),
         ALIPAY_TXN("支付宝交易号"),
+        MEITUAN_ORDER("美团订单号"),
+        JD_ORDER("京东订单号"),
+        TAOBAO_ORDER("淘宝订单号"),
+        PDD_ORDER("拼多多订单号"),
+        PDD_TXN("多多支付交易单号"),
         MERCHANT_ORDER("商户单号");
 
         /** 只有平台交易号能自动丢弃。商户单号不参与，见类注释。 */
@@ -64,6 +72,13 @@ object PaymentId {
      * 排错了就会拿交易号去当商户单号，然后因为"非权威"而放弃去重。
      */
     private val LABELS: List<Pair<String, Kind>> = listOf(
+        "美团订单号" to Kind.MEITUAN_ORDER,
+        "京东订单号" to Kind.JD_ORDER,
+        "淘宝订单号" to Kind.TAOBAO_ORDER,
+        "拼多多订单号" to Kind.PDD_ORDER,
+        "多多支付交易单号" to Kind.PDD_TXN,
+        "支付宝交易号" to Kind.ALIPAY_TXN,
+        "微信支付交易单号" to Kind.WECHAT_TXN,
         "交易单号" to Kind.WECHAT_TXN,
         "转账单号" to Kind.WECHAT_TXN,
         "交易号" to Kind.ALIPAY_TXN,
@@ -71,6 +86,14 @@ object PaymentId {
         "商家订单号" to Kind.MERCHANT_ORDER,
         "订单号" to Kind.MERCHANT_ORDER,
     )
+
+    private fun labelsFor(text:String):List<Pair<String,Kind>> {
+        val lines=ScreenFields.collapse(text.lines())
+        val payout=lines.any {it.matches(Regex("^商家转账[-－—]来自.{1,45}$"))} &&
+            listOf("付款商家","收款方式","转账时间").all {key->
+                lines.any {it==key || it.startsWith("$key ") || it.startsWith("$key：") || it.startsWith("$key:")} }
+        return if(payout) listOf("付款单号" to Kind.WECHAT_TXN)+LABELS else LABELS
+    }
 
     /** 值的最短长度。短于此的多半是日期、金额或验证码。 */
     private const val MIN_VALUE = 12
@@ -93,14 +116,14 @@ object PaymentId {
             head.startsWith(label) -> head.removePrefix(label)
             else -> return null
         }
-        return clean(rest)
+        return clean(rest, if (label in setOf("美团订单号","京东订单号","淘宝订单号")) 10 else MIN_VALUE)
     }
 
     /** 值本身：去掉分隔符后，必须是一整串字母数字。 */
-    private fun clean(raw: String): String? {
+    private fun clean(raw: String, minValue: Int = MIN_VALUE): String? {
         val v = raw.trim().trimStart('：', ':', '=', ' ', '　').trim()
-        if (v.length < MIN_VALUE) return null
-        if (!v.all { it.isLetterOrDigit() }) return null
+        if (v.length < minValue) return null
+        if (!v.all { it.isLetterOrDigit() } && !Regex("\\d{6}-\\d{9,18}").matches(v)) return null
         return v
     }
 
@@ -111,7 +134,7 @@ object PaymentId {
      *
      * 2026-09-30 23:34 真机读到的微信账单详情页，节点顺序是**值在标签前面**：
      * ```
-     * T1312174297162407936 | 商户单号 | 4500000488202609303522863079 | 交易单号 | 支付方式
+     * T示例单号 | 商户单号 | 示例单号 | 交易单号 | 支付方式
      * ```
      * 旧写法只认「标签后面紧跟数字」，于是：
      *  - `交易单号` 后面是「支付方式」→ 匹配不上，**权威号没抽到**；
@@ -124,8 +147,9 @@ object PaymentId {
      */
     private fun valueNear(lines: List<String>, index: Int, label: String): String? {
         valueOnSameLine(lines[index], label)?.let { return it }
-        if (index > 0) clean(lines[index - 1])?.let { return it }
-        if (index + 1 < lines.size) clean(lines[index + 1])?.let { return it }
+        val minValue = if (label in setOf("美团订单号","京东订单号","淘宝订单号")) 10 else MIN_VALUE
+        if (index > 0) clean(lines[index - 1], minValue)?.let { return it }
+        if (index + 1 < lines.size) clean(lines[index + 1], minValue)?.let { return it }
         return null
     }
 
@@ -137,7 +161,7 @@ object PaymentId {
     fun extract(text: String?): Id? {
         if (text.isNullOrBlank()) return null
         val lines = text.split('\n')
-        for ((label, kind) in LABELS) {
+        for ((label, kind) in labelsFor(text)) {
             for (i in lines.indices) {
                 // 先确认这一行确实是标签行，再去邻域取值。
                 // 反过来做会在一屏里到处抓到不相干的数字。
@@ -149,6 +173,20 @@ object PaymentId {
                 val v = valueNear(lines, i, label) ?: continue
                 return Id(kind, v)
             }
+        }
+        return null
+    }
+
+    /** 指定类型的有标签编号；跨平台关联不能把微信交易号当成商户订单号。 */
+    fun ofKind(text: String?, kind: Kind): Id? {
+        if (text.isNullOrBlank()) return null
+        val lines = ScreenFields.collapse(text.lines())
+        for ((label, candidate) in labelsFor(text).filter { it.second == kind }) {
+            val min = if (label in setOf("美团订单号","京东订单号","淘宝订单号") || kind == Kind.MERCHANT_ORDER) 10 else MIN_VALUE
+            val value = ScreenFields.valueNear(lines, label, ScreenFields.orientation(lines)) {
+                clean(it, min) != null
+            }?.let { clean(it, min) } ?: continue
+            return Id(candidate, value)
         }
         return null
     }

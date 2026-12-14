@@ -141,5 +141,49 @@ object Migrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(M1_2, M2_3, M3_4, M4_5)
+    val M5_6 = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE txn ADD COLUMN refundOfId TEXT")
+            db.execSQL("ALTER TABLE account ADD COLUMN balanceAsOf INTEGER")
+            db.execSQL("CREATE TABLE IF NOT EXISTS sync_document (entity TEXT NOT NULL, entityId TEXT NOT NULL, payload TEXT NOT NULL, serverFvJson TEXT NOT NULL, pendingJson TEXT NOT NULL, delFvJson TEXT NOT NULL, deleted INTEGER NOT NULL, lamport INTEGER NOT NULL, PRIMARY KEY(entity, entityId))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS recurring (id TEXT NOT NULL, title TEXT NOT NULL, amountMinor INTEGER NOT NULL, nextDate TEXT NOT NULL, frequency TEXT NOT NULL, enabled INTEGER NOT NULL, lastNotifiedDate TEXT, anchorDay INTEGER NOT NULL, PRIMARY KEY(id))")
+        }
+    }
+
+    val M6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE txn ADD COLUMN externalKey TEXT")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_txn_externalKey_direction ON txn (externalKey,direction)")
+            db.execSQL("ALTER TABLE account ADD COLUMN includeNetAssets INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("ALTER TABLE account ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE account ADD COLUMN ledgerScopeJson TEXT NOT NULL DEFAULT '[]'")
+        }
+    }
+
+    val M7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) { db.execSQL("ALTER TABLE txn ADD COLUMN timeEvidenceJson TEXT") }
+    }
+    val M8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) { db.execSQL("ALTER TABLE txn ADD COLUMN excludeFromBudget INTEGER NOT NULL DEFAULT 0") }
+    }
+    val M9_10 = object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE category_rule ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("CREATE TABLE IF NOT EXISTS import_batch (id TEXT NOT NULL PRIMARY KEY, ledgerId TEXT NOT NULL, fileName TEXT NOT NULL, source TEXT NOT NULL, createdAt INTEGER NOT NULL, summaryJson TEXT NOT NULL, entriesJson TEXT NOT NULL, undoneAt INTEGER, undoSummaryJson TEXT)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_import_batch_ledgerId_createdAt ON import_batch (ledgerId,createdAt)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS merchant_learning_control (ledgerId TEXT NOT NULL, direction TEXT NOT NULL, merchant TEXT NOT NULL, enabled INTEGER NOT NULL, ignoredTxnIdsJson TEXT NOT NULL, PRIMARY KEY(ledgerId,direction,merchant))")
+        }
+    }
+    val M10_11 = object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE auto_draft ADD COLUMN restoreTxnId TEXT")
+        }
+    }
+    val M11_12 = object : Migration(11,12) {
+        override fun migrate(db:SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE txn ADD COLUMN currencyConversionJson TEXT")
+            db.execSQL("ALTER TABLE auto_draft ADD COLUMN currencyConversionJson TEXT")
+        }
+    }
+    val ALL: Array<Migration> = arrayOf(M1_2, M2_3, M3_4, M4_5, M5_6, M6_7, M7_8, M8_9, M9_10, M10_11,M11_12)
 }

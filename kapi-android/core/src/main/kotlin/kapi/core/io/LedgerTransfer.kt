@@ -67,6 +67,10 @@ data class TransferRow(
     val account: String? = null,
     val toAccount: String? = null,
     val source: String = "MANUAL",
+    val externalKey: String? = null,
+    val timeEvidence: kapi.core.auto.TransactionTime.Evidence? = null,
+    val excludeFromBudget: Boolean = false,
+    val currencyConversionJson:String? = null,
 ) {
     /** CSV / 展示用的带符号金额。支出为负。 */
     fun signedYuan(): String {
@@ -98,7 +102,7 @@ object LedgerCsv {
      * 表头用中文：这份文件的主要消费者是人（Excel / Numbers），不是程序。
      * 真要喂程序用 JSON。
      */
-    val HEADER = listOf("时间", "收支", "金额", "商户", "分类", "账户", "转出账户", "备注")
+    val HEADER = listOf("时间", "收支", "金额", "商户", "分类", "账户", "转入账户", "备注", "交易号", "时间依据", "计入预算","原币换算信息")
 
     const val BOM = "﻿"
 
@@ -142,6 +146,10 @@ object LedgerCsv {
                 r.account.orEmpty().asText(),
                 r.toAccount.orEmpty().asText(),
                 r.note.orEmpty().asText(),
+                r.externalKey.orEmpty().asText(),
+                r.timeEvidence?.let(kapi.core.auto.TransactionTime::encode).orEmpty().asText(),
+                if(r.excludeFromBudget) "否" else "是",
+                r.currencyConversionJson.orEmpty().asText(),
             )
             sb.append(cells.joinToString(","))
             sb.append("\r\n")
@@ -230,6 +238,8 @@ object LedgerJson {
 // ---------------------------------------------------------------------------
 
 object TransferFingerprint {
+    fun stableImportId(key:String,direction:String):String = "txn-import-"+java.security.MessageDigest.getInstance("SHA-256").digest((key+":"+direction).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
 
     /** 宽松/完整指纹共用的字段分隔符（SOH，避免字段内容串接歧义）。 */
     private const val SEQ = "\u0001"
@@ -262,15 +272,8 @@ object TransferFingerprint {
         ).joinToString(SEQ)
     }
 
-    /**
-     * 宽松指纹：金额+方向+分钟桶，**不含任何文本字段**。
-     *
-     * 2026-10-04 用户真机反馈：自动记账写的商户/备注（读屏抓的详情页字段）
-     * 和账单导入行（导出文件里的类型/商品拼接）几乎永远一字不差地不同，
-     * 完整指纹挡不住"同一笔被两个渠道各记一次"。
-     *
-     * 只用于**账单导入 vs 已有账目**这一处比对；文件内部去重仍用完整指纹
-     * （同一文件里两行文本必然同构）。
+    /** Cross-source matching ignores notes and category, but requires the same known merchant.
+     * Same amount and minute alone can represent two distinct purchases.
      */
     fun looseOf(row: TransferRow): String {
         val minuteBucket = Math.floorDiv(row.occurredAt, 60_000L)
@@ -278,6 +281,7 @@ object TransferFingerprint {
             row.amountMinor.toString(),
             row.direction,
             minuteBucket.toString(),
+            row.merchant.orEmpty().trim().lowercase().replace(Regex("\\s+"), ""),
         ).joinToString(SEQ)
     }
 }

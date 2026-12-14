@@ -1,8 +1,8 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package kapi.ledger.ui
 
-import android.content.Context
 import android.net.Uri
-import android.util.Log
+import kapi.ledger.diagnostics.DiagnosticLog as Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,6 +13,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,10 +32,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,11 +49,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -62,10 +59,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -80,13 +79,11 @@ import kapi.core.auto.SubWallet
 import kapi.core.llm.Direction
 import kapi.ledger.data.CategoryEntity
 import kapi.ledger.data.LedgerRepository
+import kapi.ledger.data.availableIn
 import kapi.core.llm.Money
-import kapi.core.llm.LocalTextParser
-import kapi.core.llm.TransactionExtractor
 import kapi.ledger.llm.LlmClient
 import kapi.ledger.llm.LlmFailure
 import kapi.ledger.llm.LlmStore
-import kapi.ledger.llm.OcrRecognizer
 import kapi.ledger.llm.ScreenshotLoader
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
@@ -103,7 +100,7 @@ private val KEYPAD = listOf(
     listOf(".", "0", "del"),
 )
 
-private val TIME_FMT = DateTimeFormatter.ofPattern("M月d日 HH:mm")
+private val TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
 /** 截图识别的界面状态。没开始 / 进行中 / 出结果或出错误。 */
 private sealed interface RecognizeState {
@@ -113,6 +110,7 @@ private sealed interface RecognizeState {
         val draft: kapi.core.llm.TransactionDraft,
         /** 端侧（离线 OCR）还是云端大模型，横幅要说清楚。 */
         val onDevice: Boolean,
+        val suggestion: kapi.ledger.data.BillScreenshotSuggestion,
     ) : RecognizeState
     data class Fail(val detail: String) : RecognizeState
 }
@@ -138,132 +136,100 @@ fun AddTransactionScreen(
 ) {
     val categories by vm.categories.collectAsStateWithLifecycle()
     val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val ledgerId by vm.selectedLedger.collectAsStateWithLifecycle()
+    val manualAccounts = remember(accounts, ledgerId) {
+        accounts.filter { !it.deleted && !it.hidden && it.currency == "CNY" && it.availableIn(ledgerId) }
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    var amount by remember { mutableStateOf("") }
-    var isExpense by remember { mutableStateOf(true) }
-    var categoryId by remember { mutableStateOf<String?>(null) }
-    var accountId by remember { mutableStateOf(LedgerViewModel.DEFAULT_ACCOUNT_ID) }
-    var note by remember { mutableStateOf("") }
-    var merchant by remember { mutableStateOf("") }
-    var occurredAt by remember { mutableStateOf(LocalDateTime.now()) }
+    var amount by rememberSaveable { mutableStateOf("") }
+    var isExpense by rememberSaveable { mutableStateOf(true) }
+    var categoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var accountId by rememberSaveable { mutableStateOf(LedgerViewModel.DEFAULT_ACCOUNT_ID) }
+    var note by rememberSaveable { mutableStateOf("") }
+    var merchant by rememberSaveable { mutableStateOf("") }
+    var occurredAt by rememberSaveable { mutableStateOf(LocalDateTime.now()) }
     var recognize by remember { mutableStateOf<RecognizeState>(RecognizeState.Idle) }
-    var tags by remember { mutableStateOf("") }
+    var recognizedSource by rememberSaveable { mutableStateOf("MANUAL") }
+    var recognizedConfidence by rememberSaveable { mutableStateOf(1.0) }
+    var recognizedTimeEvidence by rememberSaveable { mutableStateOf<String?>(null) }
+    var currencyJson by rememberSaveable {mutableStateOf<String?>(null)}
+    var calculator by remember {mutableStateOf(false)}
+    var currencyChooser by remember {mutableStateOf(false)}
+    var currencyCaptureText by rememberSaveable {mutableStateOf<String?>(null)}
+    var foreignCode by remember {mutableStateOf<String?>(null)}
+    var foreignAmount by remember {mutableStateOf("")}
+    var categoryDecision by remember { mutableStateOf<kapi.core.auto.CategoryIntelligence.Decision?>(null) }
+    var categoryManuallyPicked by rememberSaveable { mutableStateOf(false) }
+    var tags by rememberSaveable { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    var duplicateSave by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
+    androidx.activity.compose.BackHandler(enabled = saving) {}
+    LaunchedEffect(accountId,isExpense,merchant,note,ledgerId,recognize) {
+        val done=recognize as? RecognizeState.Done ?: return@LaunchedEffect
+        if(categoryManuallyPicked) return@LaunchedEffect
+        val raw=done.suggestion.evidenceText.takeIf {merchant==done.draft.merchant && note==done.draft.note} ?: kapi.core.auto.CategoryRules.importText(note)
+        val next=vm.categoryDecision(ledgerId,merchant,raw,if(isExpense) "EXPENSE" else "INCOME",accountId)
+        categoryDecision=next
+        if(next.categoryId!=null || next.needsReview) categoryId=next.categoryId
+    }
+    LaunchedEffect(manualAccounts, accounts) {
+        if (accounts.isNotEmpty() && manualAccounts.none { it.id == accountId }) accountId = ""
+    }
     LaunchedEffect(Unit) { /* 建议标签在输入时由 repo 提供（见下） */ }
     // 分类选择器（咔皮式下钻宫格）与系统键盘可见性
     var showCategoryPicker by remember { mutableStateOf(false) }
-    var pickerMajor by remember { mutableStateOf<CategoryEntity?>(null) }
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     // ---- 截图识别 ----
-    val llmConfig = remember(llmStore) { llmStore?.load() }
-    val llmReady = llmConfig?.isConfigured == true && llmClient != null
     /** 把识别出的草稿回填表单。两条识别路径共用：金额用「元」字符串回填，
      * 精度到分——不能拿 Long 除 100 再拼，那样 23.50 会变成 23.5 看着像小数点错了。 */
-    fun applyDraftToForm(best: kapi.core.llm.TransactionDraft) {
+    fun applySuggestion(suggestion: kapi.ledger.data.BillScreenshotSuggestion, onDevice: Boolean) {
+        val best = suggestion.draft
         amount = Money.toYuanDisplay(best.amountMinor)
         isExpense = best.direction != Direction.INCOME
-        merchant = best.merchant ?: merchant
-        note = best.note ?: note
-        best.category?.let { name ->
-            // 按名字匹配本地分类。匹配不上就留空让用户自己选——
-            // 硬塞一个错的分类比空着更糟，它会悄悄进统计页。
-            categories.firstOrNull { it.name == name && it.kind == if (isExpense) "EXPENSE" else "INCOME" }
-                ?.let { categoryId = it.id }
-        }
-        if (best.occurredAt > 0) {
-            occurredAt = Instant.ofEpochMilli(best.occurredAt)
-                .atZone(ZoneId.systemDefault()).toLocalDateTime()
-        }
+        merchant = best.merchant.orEmpty()
+        note = best.note.orEmpty()
+        categoryId = suggestion.categoryId
+        categoryDecision = suggestion.classification
+        categoryManuallyPicked = false
+        recognizedSource = if (onDevice) "LOCAL_FALLBACK" else "LLM"
+        recognizedConfidence = best.confidence
+        recognizedTimeEvidence = kapi.core.auto.TransactionTime.encode(suggestion.time)
+        suggestion.accountId?.let { accountId = it }
+        occurredAt = Instant.ofEpochMilli(best.occurredAt).atZone(ZoneId.systemDefault()).toLocalDateTime()
     }
 
-    /**
-     * 识别链（2026-10-04 端侧优先）：
-     *  1. **端侧 OCR**（ML Kit 中文模型，离线、零流量）→ 全文交给
-     *     [LocalTextParser]——它本来就是在账单全文上长大的，字段同源；
-     *  2. 端侧读不出可用金额，**且**配了云端大模型 → 自动转云端兜底；
-     *  3. 都不行 → 明说，让用户手输。
-     * 用户"识别不一定要云端"的直觉是对的：账单截图大字号高对比，
-     * 端侧 OCR+本地解析的命中率足够高，云端只留给难啃的截图。
-     */
-    /** 端侧识别失败现场落盘（getExternalFilesDir，adb run-as 可拉）。
-     * 这台测试机的 logd 缓冲被系统刷得只剩几十秒，靠日志抓不到现场。 */
-    fun ocrDebug(context: Context, content: String) {
-        runCatching {
-            val dir = context.getExternalFilesDir(null) ?: return
-            java.io.File(dir, "ocr_debug.txt").appendText(
-                "== " + java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
-                    .format(java.util.Date()) + "\n" + content + "\n\n"
-            )
-        }
-    }
-
-    suspend fun recognizeImage(uri: Uri): RecognizeState {
-        // ---- 端侧 ----
-        try {
-            val ocr = OcrRecognizer.recognize(context, uri)
-            val parsed = LocalTextParser.parse(ocr.text)
-            val best = parsed?.best
-            if (best != null && best.isUsable) {
-                applyDraftToForm(best)
-                return RecognizeState.Done(best, onDevice = true)
-            }
-            Log.i("AddTxn", "端侧 OCR 读到 ${ocr.text.length} 字但没解析出可用金额，转云端")
-            ocrDebug(context, "parse-null：OCR ${ocr.text.length} 字，blocks=${ocr.blockCount}\n${ocr.text.take(500)}")
-        } catch (e: Exception) {
-            Log.w("AddTxn", "端侧识别失败：${e.javaClass.name}: ${e.message}")
-            ocrDebug(context, "exception：${e.javaClass.name}: ${e.message}")
-        }
-
-        // ---- 云端兜底 ----
-        val config = llmConfig
-        val client = llmClient
-        if (config?.isConfigured != true || client == null) {
-            return RecognizeState.Fail(
-                "端侧没能读出金额。配置云端大模型（设置 → 大模型识别）可以处理更复杂的截图"
-            )
-        }
-        recognize = RecognizeState.Busy("端侧没读出来，云端大模型看图中…")
-        return try {
-            val prepared = ScreenshotLoader.load(context, uri)
-            val raw = client.recognizeScreenshot(
-                config = config,
-                imageBase64 = prepared.base64,
-                mimeType = prepared.mimeType,
-                categoryHints = categories.map { it.name },
-            )
-            val result = TransactionExtractor.extract(raw)
-            val best = result.best
-            if (best == null || !best.isUsable) {
-                RecognizeState.Fail(
-                    "云端也没能从这张图里读出金额。" +
-                        (result.anomalies.firstOrNull()?.let { "（$it）" } ?: "") +
-                        "可以直接手输。"
-                )
-            } else {
-                applyDraftToForm(best)
-                RecognizeState.Done(best, onDevice = false)
-            }
-        } catch (e: ScreenshotLoader.LoadFailed) {
-            // 必须单列。LoadFailed 带着写好的中文提示，掉进下面的通用分支
-            // 就只剩一个类名——用户看到"识别失败:LoadFailed"，等于什么都没说。
-            // 这和 SyncFailure 当初"界面上永远只有连接失败"是同一个坑。
-            Log.e("AddTxn", "图片读取失败: ${e.message}", e)
-            RecognizeState.Fail(e.message ?: "这张图读不出来，换一张试试")
-        } catch (e: LlmFailure) {
-            Log.e("AddTxn", "截图识别失败: ${e.javaClass.name}", e)
-            RecognizeState.Fail(e.detail)
-        }
+    suspend fun recognizeImage(uri: Uri): RecognizeState = try {
+        val result = kapi.ledger.llm.ScreenshotRecognition.bill(
+            context, uri, llmStore?.load() ?: kapi.core.llm.LlmConfig(), llmClient,
+            categories.map { it.name }, onCloud = { cloudOnly ->
+                recognize = RecognizeState.Busy(if (cloudOnly) "云端大模型看图中…" else "端侧没读出来，云端大模型看图中…")
+            },
+        )
+        val suggestion = vm.suggestScreenshot(result.draft, result.text, onDevice = result.onDevice)
+        applySuggestion(suggestion, onDevice = result.onDevice)
+        currencyJson=result.text?.let {kapi.core.auto.ForeignReceipt.fromSettlement(it,result.draft.amountMinor,result.draft.occurredAt)?.encode()}
+        currencyCaptureText=result.foreign?.raw
+        result.foreign?.let {fx->amount="";currencyJson=null;foreignCode=fx.currency;foreignAmount=fx.amount;currencyChooser=true}
+        RecognizeState.Done(suggestion.draft, onDevice = result.onDevice, suggestion = suggestion)
+    } catch (e: ScreenshotLoader.LoadFailed) {
+        RecognizeState.Fail(e.message ?: "这张图读不出来，换一张试试")
+    } catch (e: LlmFailure) {
+        Log.e("AddTxn", "截图识别失败: ${e.javaClass.name}", e)
+        RecognizeState.Fail(e.detail)
     }
 
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        recognize = RecognizeState.Busy("端侧识别中…")
+        recognize = RecognizeState.Busy(if (llmStore?.load()?.cloudOnlyScreenshots == true) "云端大模型看图中…" else "端侧识别中…")
         scope.launch {
             recognize = runCatching { recognizeImage(uri) }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.e("AddTxn", "截图识别失败: ${e.javaClass.name}", e)
                 RecognizeState.Fail(e.message ?: "识别失败，可以直接手输")
             }
@@ -283,7 +249,7 @@ fun AddTransactionScreen(
     }
 
     val amountMinor = remember(amount) { parseAmountToMinor(amount) }
-    val canSave = (amountMinor ?: 0L) > 0
+    val canSave = (amountMinor ?: 0L) > 0 && manualAccounts.any { it.id == accountId } && !saving && recognize !is RecognizeState.Busy
 
     Column(
         // 同样不铺不透明底色，否则液态背景被盖死、玻璃退化成灰块。
@@ -296,28 +262,13 @@ fun AddTransactionScreen(
             .fillMaxSize()
             .imePadding(),
     ) {
-        // ---- 顶栏 ----
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onDone) {
-                Icon(Icons.Filled.Close, contentDescription = "关闭", tint = InkSoft)
-            }
-            Text(
-                "记一笔",
-                style = MaterialTheme.typography.titleLarge,
-                // 和设置页标题同一个坑：不写 color 就继承 LocalContentColor，
-                // 而这一层没有 Surface 兜底，默认值是纯黑——深色模式下标题直接消失。
-                color = Ink,
-                modifier = Modifier.weight(1f),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-            Spacer(Modifier.width(48.dp))
-        }
+        PageHeader("记一笔", { if (!saving) onDone() }, close = true, backDescription = "关闭",
+            modifier = Modifier.statusBarsPadding(), trailing = {
+                AppIconButton(enabled = !saving && recognize !is RecognizeState.Busy, onClick = {
+                    recognize = RecognizeState.Idle
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }) { Icon(Icons.Filled.ImageSearch, "从截图识别", tint = BrandDeep) }
+            })
 
         // ---- 表单中段：可滚动 ----
         // 数字键盘必须**完整**可见（它是最常按的东西），所以它和保存键钉在
@@ -330,22 +281,14 @@ fun AddTransactionScreen(
                 .padding(horizontal = 20.dp),
         ) {
 
-            // ---- 截图识别 ----
-            //
-            // 放在金额**上面**而不是下面：它是"我不想手打"的那条路径，
-            // 一进来就该看得见。放下面会被键盘挡掉，而且用户已经准备手打了。
-            RecognizeBar(
-                state = recognize,
-                enabled = llmReady && llmConfig?.supportsVision == true,
-                onPick = {
+            // The photo action stays available in the header; recognition feedback appears only after picking.
+            if (recognize != RecognizeState.Idle) {
+                RecognizeBar(state = recognize, cloudOnly = llmStore?.load()?.cloudOnlyScreenshots == true, onPick = {
                     recognize = RecognizeState.Idle
-                    picker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
-                onConfigure = onOpenLlmSettings,
-            )
-            Spacer(Modifier.height(12.dp))
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }, onConfigure = onOpenLlmSettings)
+                Spacer(Modifier.height(12.dp))
+            }
 
             // ---- 金额 ----
             Box(
@@ -356,12 +299,16 @@ fun AddTransactionScreen(
                     text = if (amount.isEmpty()) "0.00" else amount,
                     style = AmountBig,
                     maxLines = 1,
+                    modifier=Modifier.glassClickable {calculator=true}.testTag("add.calculator"),
                     color = when {
-                        amount.isEmpty() -> InkFaint.copy(alpha = 0.45f)
+                        amount.isEmpty() -> InkSoft.copy(alpha = 0.75f)
                         isExpense -> ExpenseRed
                         else -> IncomeGreen
                     },
                 )
+            }
+            AppTextButton(onClick={currencyChooser=true},modifier=Modifier.align(Alignment.CenterHorizontally).testTag("add.currency")) {
+                Text(kapi.core.llm.CurrencyConversion.decode(currencyJson)?.let {it.currency+" "+it.originalAmount+" · "+(if(it.kind=="IDENTIFIED")"币种已确认" else if(it.kind=="SETTLED")"人民币实付" else "参考换算")} ?: "外币换算")
             }
 
             // ---- 支出 / 收入 ----
@@ -374,11 +321,19 @@ fun AddTransactionScreen(
                 SegmentedTab("收入", !isExpense, Modifier.weight(1f)) { isExpense = false }
             }
 
+            categoryDecision?.let {decision->
+                Text(if(categoryManuallyPicked) "分类依据：你的本次选择" else "分类依据：${decision.reason}",style=MaterialTheme.typography.bodySmall,color=InkSoft)
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    decision.candidates.mapNotNull {option->visibleCategories.firstOrNull{it.id==option.categoryId}}.forEach {candidate->
+                        ChoiceChip(selected=categoryId==candidate.id,onClick={categoryId=candidate.id;categoryManuallyPicked=true},label={Text(candidate.name)},modifier=Modifier.semantics {contentDescription="分类候选：${candidate.name}"})
+                    }
+                }
+            }
             // ---- 分类（咔皮式一行 + 下钻宫格）----
             // 原来是横滑小 chips 墙：50 多个分类一屏只露 4 颗，滑动找类目
             // 要划好几屏。咔皮的构造是一行式——「分类  支出：餐饮-快餐 ›」，
             // 点击下钻进宫格选择器。这里照搬：行显示已选路径，宫格两级
-            // （大类 emoji 瓦片 → 细类），选中即回填。
+            // （大类图标 → 细类），选中即回填。
             if (visibleCategories.isNotEmpty()) {
                 val selectedCat = visibleCategories.firstOrNull { it.id == categoryId }
                 val selectedPath = selectedCat?.let { c ->
@@ -389,17 +344,18 @@ fun AddTransactionScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .clickable {
-                            pickerMajor = null
-                            showCategoryPicker = true
-                        }
+                        .heightIn(min = 56.dp).clip(MaterialTheme.shapes.medium)
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .35f))
+                        .glassClickable { showCategoryPicker = true }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("分类", style = MaterialTheme.typography.bodyMedium, color = InkSoft)
                     Spacer(Modifier.width(12.dp))
+                    if (selectedCat != null) {
+                        CategoryArtwork(selectedCat.name, selectedCat.icon, size = 25.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Text(
                         selectedPath ?: "未选择",
                         style = MaterialTheme.typography.bodyLarge,
@@ -421,15 +377,21 @@ fun AddTransactionScreen(
             // 默认**不显示**——十颗芯片的噪音（2026-10-03 用户反馈）。
             // 默认只列主账户（现金/银行卡/支付宝/微信）+ 用户自建；当前选中
             // 的恰好是子钱包时（识别回填）它单独保留；「子钱包」钮展开全部。
-            if (accounts.isNotEmpty()) {
+            if (manualAccounts.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 SectionLabel("账户")
-                val subAccounts = accounts.filter { it.id in SubWallet.ACCOUNT_IDS }
-                val primary = accounts.filter { it.id !in SubWallet.ACCOUNT_IDS }
+                val subAccounts = manualAccounts.filter { it.id in SubWallet.ACCOUNT_IDS }
+                val primary = manualAccounts.filter { it.id !in SubWallet.ACCOUNT_IDS }
                 val selectedIsSub = subAccounts.any { it.id == accountId }
                 var showSubWallets by remember { mutableStateOf(selectedIsSub) }
-                val visibleAccounts = if (showSubWallets) accounts else primary
+                val visibleAccounts = if (showSubWallets) manualAccounts else (subAccounts.filter { it.id == accountId } + primary).distinctBy { it.id }
+                val accountRowState = rememberLazyListState()
+                LaunchedEffect(accountId, visibleAccounts.map { it.id }) {
+                    val selected = visibleAccounts.indexOfFirst { it.id == accountId }
+                    if (selected >= 0) accountRowState.animateScrollToItem(selected)
+                }
                 LazyRow(
+                    state = accountRowState,
                     contentPadding = PaddingValues(horizontal = 0.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -452,6 +414,9 @@ fun AddTransactionScreen(
                         }
                     }
                 }
+            } else {
+                Text("当前账本没有可用的人民币账户，请到设置的账户管理中调整。", color = InkSoft,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 14.dp))
             }
 
             Spacer(Modifier.height(16.dp))
@@ -502,49 +467,71 @@ fun AddTransactionScreen(
         }
 
         // ---- 保存（钉底，永远可见）----
-        fun doSave(minor: Long) {
-            scope.launch {
+        fun snapshotSave(minor: Long): suspend () -> Unit {
+            val expense = isExpense; val account = accountId; val category = categoryId
+            val memo = note; val counterparty = merchant; val at = localDateTimeToMillis(occurredAt)
+            val labels = tags.split("，", ",").map { it.trim() }.filter { it.isNotEmpty() }
+            val source = if (categoryManuallyPicked) "MANUAL" else recognizedSource
+            val confidence = recognizedConfidence; val evidence = recognizedTimeEvidence
+            val originalCurrencyText=currencyCaptureText
+            val fx=currencyJson?.takeIf {kapi.core.llm.CurrencyConversion.decode(it)?.baseAmountMinor==minor}
+            return {
+                check(originalCurrencyText==null || fx!=null) {"请先核对币种与人民币金额"}
+                check(categoryManuallyPicked || categoryDecision?.needsReview!=true) {"请先核对并选择分类"}
                 vm.saveTransaction(
                     amountMinor = minor,
-                    isExpense = isExpense,
-                    accountId = accountId,
-                    categoryId = categoryId,
-                    note = note,
-                    merchant = merchant,
-                    occurredAt = localDateTimeToMillis(occurredAt),
-                    tags = tags.split("，", ",").map { it.trim() }.filter { it.isNotEmpty() },
+                    isExpense = expense, accountId = account, categoryId = category,
+                    note = memo, merchant = counterparty, occurredAt = at, tags = labels,
+                    source = source, confidence = confidence, timeEvidenceJson = evidence,currencyConversionJson=fx,captureText=originalCurrencyText,
                 )
                 onDone()
             }
         }
+        fun showSaveError(error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            saveError = "保存失败：" + (error.message ?: "请重试，当前填写内容已保留")
+        }
+        fun doSave(operation: suspend () -> Unit) {
+            if (saving) return
+            saving = true; saveError = null
+            scope.launch { try { operation() } catch (e: Throwable) { showSaveError(e) } finally { saving = false } }
+        }
 
         var showDupConfirm by remember { mutableStateOf(false) }
         var dupTxn by remember { mutableStateOf<kapi.ledger.data.TxnEntity?>(null) }
-        Button(
+        saveError?.let { Text(it, color = ExpenseRed, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
+        AppPrimaryButton(
             onClick = {
-                val minor = amountMinor ?: return@Button
+                if (!canSave || saving) return@AppPrimaryButton
+                val minor = amountMinor ?: return@AppPrimaryButton
+                val operation = snapshotSave(minor)
+                val counterparty = merchant.trim(); val direction = if (isExpense) "EXPENSE" else "INCOME"
+                val at = localDateTimeToMillis(occurredAt)
+                saving = true; saveError = null
                 scope.launch {
+                  try {
                     // 保存前查重。读屏路径早就拦自动重复了，这里补上手动/
                     // 截图识别路径：识别出的账单和已有记录同商户+同金额+
                     // 同发生日时，弹确认而不是默默记两笔（2026-10-03 用户报）。
                     val dup = findDuplicateTxn(
-                        merchant.trim(), minor,
-                        if (isExpense) "EXPENSE" else "INCOME",
-                        localDateTimeToMillis(occurredAt),
+                        counterparty, minor, direction, at,
                     )
                     if (dup != null) {
                         dupTxn = dup
+                        duplicateSave = operation
                         showDupConfirm = true
                     } else {
-                        doSave(minor)
+                        operation()
                     }
+                  } catch (e: Throwable) { showSaveError(e) } finally { saving = false }
                 }
             },
             enabled = canSave,
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.medium,
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (isExpense) ExpenseRed else IncomeGreen,
-                contentColor = Color.White,
+                containerColor = Brand,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
                 disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                 disabledContentColor = InkFaint,
             ),
@@ -553,16 +540,16 @@ fun AddTransactionScreen(
                 .padding(horizontal = 20.dp)
                 .heightIn(min = 50.dp),
         ) {
-            Text("保存", style = MaterialTheme.typography.titleMedium)
+            Text(if (saving) "保存中…" else "保存", style = MaterialTheme.typography.titleMedium)
         }
 
         if (showDupConfirm && dupTxn != null) {
             val dupTime = dupTxn!!.let {
                 java.time.Instant.ofEpochMilli(it.occurredAt)
                     .atZone(java.time.ZoneId.systemDefault())
-                    .format(java.time.format.DateTimeFormatter.ofPattern("M月d日 HH:mm"))
+                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
             }
-            AlertDialog(
+            FormDialog(
                 onDismissRequest = { showDupConfirm = false },
                 title = { Text("账本里已有这笔", color = Ink) },
                 text = {
@@ -574,13 +561,14 @@ fun AddTransactionScreen(
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = {
+                    DialogConfirmButton(onClick = {
                         showDupConfirm = false
-                        amountMinor?.let(::doSave)
-                    }) { Text("确实又一笔，保存", color = Brand) }
+                        duplicateSave?.let(::doSave)
+                        duplicateSave = null
+                    }) { Text("确实又一笔，保存") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showDupConfirm = false }) { Text("不记了", color = InkSoft) }
+                    DialogDismissButton(onClick = { showDupConfirm = false }) { Text("不记了", color = InkSoft) }
                 },
             )
         }
@@ -605,12 +593,16 @@ fun AddTransactionScreen(
         }
     }
 
+    if(calculator)AmountCalculatorSheet(amount,{calculator=false}){amount=it;currencyJson=null;calculator=false}
+    if(currencyChooser)CurrencyConversionSheet(currencyJson,localDateTimeToMillis(occurredAt),foreignCode,foreignAmount,{currencyChooser=false}) {
+        currencyJson=it?.encode();it?.let {fx->amount=Money.toYuanDisplay(fx.baseAmountMinor)};currencyChooser=false
+    }
     if (showCategoryPicker) {
         CategoryPickerSheet(
             categories = visibleCategories,
             isExpense = isExpense,
             selectedId = categoryId,
-            onPick = { categoryId = it?.id },
+            onPick = { categoryId = it?.id; categoryManuallyPicked = true },
             onDismiss = { showCategoryPicker = false },
             // 自建分类落库后拿不回完整行（Flow 还没重发），按已知字段
             // 拼一个展示行——onPick 只用 id/名字/父级，够。
@@ -619,7 +611,7 @@ fun AddTransactionScreen(
                 vm.createCategory(name, kind, parentId, icon)?.let { id ->
                     CategoryEntity(
                         id = id,
-                        ledgerId = LedgerRepository.DEFAULT_LEDGER_ID,
+                        ledgerId = kapi.ledger.data.managementLedger(ledgerId),
                         parentId = parentId,
                         name = name,
                         icon = icon,
@@ -628,241 +620,6 @@ fun AddTransactionScreen(
                     )
                 }
             },
-        )
-    }
-}
-
-/**
- * 分类选择器（咔皮式两级宫格，ModalBottomSheet 承载）：
- * 第一级 = 支出/收入的全部大类（emoji 瓦片，4 列）；
- * 点开有细类的大类 → 第二级细类宫格（顶部带返回条），也可点「全部 ××」
- * 只记到大类。选中即回填并收起。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CategoryPickerSheet(
-    categories: List<CategoryEntity>,
-    isExpense: Boolean,
-    selectedId: String?,
-    onPick: (CategoryEntity?) -> Unit,
-    onDismiss: () -> Unit,
-    onCreate: suspend (String, String?, String?) -> CategoryEntity?,
-) {
-    val sheetState = rememberModalBottomSheetState()
-    val scope = rememberCoroutineScope()
-    val majors = categories.filter { it.parentId == null }
-    var currentMajor by remember { mutableStateOf<CategoryEntity?>(null) }
-    val minors = currentMajor?.let { m -> categories.filter { it.parentId == m.id } } ?: emptyList()
-    var showCustom by remember { mutableStateOf(false) }
-    var customName by remember { mutableStateOf("") }
-    var customEmoji by remember { mutableStateOf<String?>(null) }
-
-    fun submitCustom() {
-        val name = customName.trim()
-        if (name.isEmpty()) return
-        scope.launch {
-            val created = onCreate(name, currentMajor?.id, customEmoji)
-            if (created != null) {
-                onPick(created)
-                onDismiss()
-            }
-        }
-    }
-
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            // 标题 / 返回条
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                if (currentMajor != null) {
-                    IconButton(onClick = { currentMajor = null }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回大类", tint = InkSoft)
-                    }
-                }
-                Text(
-                    text = when {
-                        currentMajor != null -> currentMajor!!.name + " · 细分类"
-                        else -> if (isExpense) "支出分类" else "收入分类"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Ink,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            // 自定义输入区：点了「＋ 自定义」才出现。先挑一个图标
-            //（可选，不挑且名字撞不上内置表时才落到问号），再起名字。
-            if (showCustom) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "挑个图标（可跳过）",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = InkSoft,
-                )
-                Spacer(Modifier.height(6.dp))
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(8),
-                    modifier = Modifier.heightIn(max = 132.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(CategoryEmoji.CUSTOM_CHOICES.size) { i ->
-                        val e = CategoryEmoji.CUSTOM_CHOICES[i]
-                        val emojiSelected = customEmoji == e
-                        Text(
-                            text = e,
-                            fontSize = 20.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (emojiSelected) BrandSoft
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                )
-                                .clickable { customEmoji = if (emojiSelected) null else e }
-                                .padding(vertical = 6.dp),
-                        )
-                    }
-                }
-                // 48 个候选总有不贴切的：留一个任意输入——系统键盘的
-                // emoji 面板里随便挑，存进 icon 的都是一个字符串，展示
-                // 链路不区分来源。字数截到 8：emoji 有多码点序列（ZWIJ
-                // 肤色/家庭组合），按字符数截才不会把一个表情截成残块。
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = customEmoji ?: "",
-                    onValueChange = { customEmoji = it.take(8).ifEmpty { null } },
-                    placeholder = { Text("没有合适的？输入任意表情", style = MaterialTheme.typography.bodySmall) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = customName,
-                        onValueChange = { customName = it.take(20) },
-                        placeholder = { Text("分类名字，比如 猫主子", style = MaterialTheme.typography.bodySmall) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(
-                        onClick = { submitCustom() },
-                        enabled = customName.isNotBlank(),
-                    ) { Text("建并选中", color = Brand) }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 28.dp),
-            ) {
-                if (currentMajor == null) {
-                    items(majors, key = { it.id }) { m ->
-                        CategoryTile(
-                            emoji = CategoryEmoji.emojiOf(m.name, m.icon),
-                            name = m.name,
-                            selected = selectedId == m.id,
-                            onClick = {
-                                val hasKids = categories.any { it.parentId == m.id }
-                                if (hasKids) currentMajor = m
-                                else {
-                                    onPick(m)
-                                    onDismiss()
-                                }
-                            },
-                        )
-                    }
-                    // 「＋ 自定义」：新建后自动选中并回填。顶级自建分类挂根。
-                    item(key = "custom") {
-                        CategoryTile(
-                            emoji = null,
-                            name = "自定义",
-                            selected = false,
-                            onClick = { showCustom = true },
-                        )
-                    }
-                } else {
-                    // 「全部 大类」瓦片：只记到大类
-                    item(key = currentMajor!!.id + "-all") {
-                        CategoryTile(
-                            emoji = CategoryEmoji.emojiOf(currentMajor!!.name, currentMajor!!.icon),
-                            name = "全部" + currentMajor!!.name,
-                            selected = selectedId == currentMajor!!.id,
-                            onClick = {
-                                onPick(currentMajor)
-                                onDismiss()
-                            },
-                        )
-                    }
-                    items(minors, key = { it.id }) { kid ->
-                        CategoryTile(
-                            emoji = CategoryEmoji.emojiOf(kid.name, kid.icon)
-                                ?: CategoryEmoji.emojiOf(currentMajor!!.name, currentMajor!!.icon),
-                            name = kid.name,
-                            selected = selectedId == kid.id,
-                            onClick = {
-                                onPick(kid)
-                                onDismiss()
-                            },
-                        )
-                    }
-                    item(key = "custom-minor") {
-                        CategoryTile(
-                            emoji = null,
-                            name = "自定义",
-                            selected = false,
-                            onClick = { showCustom = true },
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** 宫格瓦片：emoji 圆底 + 名称。选中 = 品牌描边 + 浅蓝底。 */
-@Composable
-private fun CategoryTile(
-    emoji: String?,
-    name: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (selected) BrandSoft
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-            )
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp),
-    ) {
-        Box(
-            Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(Color.White),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = emoji ?: "❓",
-                fontSize = 20.sp,
-            )
-        }
-        Spacer(Modifier.height(5.dp))
-        Text(
-            text = name,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) BrandDeep else Ink,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -899,108 +656,62 @@ private fun SegmentedTab(
 @Composable
 private fun RecognizeBar(
     state: RecognizeState,
-    enabled: Boolean,
+    cloudOnly: Boolean,
     onPick: () -> Unit,
     onConfigure: () -> Unit,
 ) {
     when (state) {
         is RecognizeState.Busy -> Banner(Brand, state.message)
-
-        is RecognizeState.Fail -> Banner(ExpenseRed, state.detail)
-
-        is RecognizeState.Done -> {
-            val d = state.draft
-            val low = d.confidence < 0.5
-            Banner(
-                if (low) ExpenseRed else Brand,
-                buildString {
-                    append(if (state.onDevice) "端侧识别出来了" else "云端识别出来了")
-                    if (d.merchant != null) append(" · ${d.merchant}")
-                    // 置信度低必须说出来。悄悄把一笔没把握的账填进表单，
-                    // 用户不看就直接保存，错的账就进账本了。
-                    if (low) {
-                        append("。把握不大，麻烦核一下金额和分类")
-                    } else {
-                        append("，核一下再保存")
-                    }
-                },
-            )
+        is RecognizeState.Fail -> {
+            Banner(ExpenseRed, state.detail)
+            AppTextButton(onClick = onConfigure) { Text("云端识别设置") }
         }
-
-        RecognizeState.Idle -> {
-            if (enabled) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .glassClickable { onPick() }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Filled.ImageSearch,
-                        contentDescription = null,
-                        tint = Brand,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "从截图识别",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Ink,
-                        )
-                        Text(
-                            "选一张账单截图，金额和分类自动填",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = InkFaint,
-                        )
-                    }
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = InkFaint,
-                    )
-                }
-            } else {
-                // 没配大模型时给的是**下一步**而不是一句"不可用"——
-                // 大多数用户到这里根本不知道有这回事。
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .glassClickable { onConfigure() }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Filled.Psychology,
-                        contentDescription = null,
-                        tint = InkFaint,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "用大模型识别截图",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Ink,
-                        )
-                        Text(
-                            "填上你自己的 API Key，点这里去设置",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = InkFaint,
-                        )
-                    }
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = InkFaint,
-                    )
-                }
+        is RecognizeState.Done -> {
+            val low = state.draft.confidence < 0.5
+            Banner(if (low) ExpenseRed else Brand, buildString {
+                append(if (state.onDevice) "端侧识别出来了" else "云端识别出来了")
+                state.draft.merchant?.let { append(" · $it") }
+                append(if (low) "。把握不大，麻烦核一下金额和分类" else "，核一下再保存")
+            })
+            val suggestion = state.suggestion
+            val time = suggestion.time
+            val dt = Instant.ofEpochMilli(time.selectedAt).atZone(ZoneId.systemDefault()).toLocalDateTime()
+            val timeText = when (time.precision) {
+                "READ_TIME" -> "未识别，暂用当前时间，请核对"
+                "DATE" -> "${dt.toLocalDate()}（只读到日期，请核对时分）"
+                "CLOCK" -> "${dt.toLocalTime()}（请核对交易日期）"
+                "MINUTE" -> dt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                "MODEL" -> "${TIME_FMT.format(dt)}（云端建议，请核对）"
+                else -> TIME_FMT.format(dt)
             }
+            Spacer(Modifier.height(8.dp))
+            Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surface).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                suggestion.classification?.let {Text("分类依据：${it.reason}",style=MaterialTheme.typography.bodySmall,color=InkSoft)}
+                Text("分类：${suggestion.categoryPath ?: "未识别，请选择"}", style = MaterialTheme.typography.bodyMedium, color = Ink)
+                Text("账户：${suggestion.accountName ?: "未匹配，保留当前账户，请核对"}", style = MaterialTheme.typography.bodyMedium, color = Ink)
+                Text("时间：$timeText", style = MaterialTheme.typography.bodyMedium, color = InkSoft)
+            }
+        }
+        RecognizeState.Idle -> Unit
+    }
+    if (state !is RecognizeState.Busy) {
+        if (state != RecognizeState.Idle) Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surface).glassClickable { onPick() }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.ImageSearch, contentDescription = null, tint = Brand, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (state == RecognizeState.Idle) "从截图识别" else "重新选图",
+                    style = MaterialTheme.typography.bodyLarge, color = Ink)
+                Text(if (cloudOnly) "直接使用已配置的云端模型；核对后保存" else "先在手机上识别，无需配置云端；核对后保存",
+                    style = MaterialTheme.typography.bodySmall, color = InkFaint)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = InkFaint)
         }
     }
 }
@@ -1052,10 +763,10 @@ private fun Chip(
     val content = if (selected) tone.base else tone.base.copy(alpha = 0.82f)
     Row(
         modifier = Modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(17.dp))
+            .heightIn(min = 44.dp)
+            .clip(MaterialTheme.shapes.small)
             .background(container)
-            .border(border, borderColor, RoundedCornerShape(17.dp))
+            .border(border, borderColor, MaterialTheme.shapes.small)
             .glassClickable { onClick() }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1096,21 +807,15 @@ private fun Chip(
 
 @Composable
 private fun CompactField(value: String, label: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
+    FormField(
         value = value,
         onValueChange = onChange,
         placeholder = {
             Text(label, style = MaterialTheme.typography.bodyMedium, color = InkFaint)
         },
         singleLine = true,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         textStyle = MaterialTheme.typography.bodyLarge,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surface,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-            focusedBorderColor = Brand,
-            unfocusedBorderColor = Hairline,
-        ),
         modifier = Modifier.fillMaxWidth(),
     )
 }

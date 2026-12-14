@@ -1,0 +1,2956 @@
+[
+  {
+    "name": "three new choices override fifty old choices",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "4",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 4,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "5",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 5,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "6",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 6,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "7",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 7,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "8",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 8,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "9",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 9,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "10",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 10,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "11",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 11,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "12",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 12,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "13",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 13,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "14",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 14,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "15",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 15,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "16",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 16,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "17",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 17,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "18",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 18,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "19",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 19,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "20",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 20,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "21",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 21,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "22",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 22,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "23",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 23,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "24",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 24,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "25",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 25,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "26",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 26,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "27",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 27,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "28",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 28,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "29",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 29,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "30",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 30,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "31",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 31,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "32",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 32,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "33",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 33,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "34",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 34,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "35",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 35,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "36",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 36,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "37",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 37,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "38",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 38,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "39",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 39,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "40",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 40,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "41",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 41,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "42",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 42,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "43",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 43,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "44",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 44,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "45",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 45,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "46",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 46,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "47",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 47,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "48",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 48,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "49",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 49,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "50",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 50,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "51",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 51,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "52",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 52,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "53",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 53,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": "new",
+    "source": "RECENT_LEARNING",
+    "review": false
+  },
+  {
+    "name": "recent disagreement 1",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "4",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 4,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "5",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 5,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "6",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 6,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "7",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 7,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "8",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 8,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "9",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 9,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "10",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 10,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "11",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 11,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "12",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 12,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "13",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 13,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "14",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 14,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "15",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 15,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "16",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 16,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "17",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 17,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "18",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 18,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "19",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 19,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "20",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 20,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "21",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 21,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "22",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 22,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "23",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 23,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "24",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 24,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "25",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 25,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "26",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 26,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "27",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 27,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "28",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 28,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "29",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 29,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "30",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 30,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "31",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 31,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "32",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 32,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "33",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 33,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "34",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 34,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "35",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 35,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "36",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 36,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "37",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 37,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "38",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 38,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "39",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 39,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "40",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 40,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "41",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 41,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "42",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 42,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "43",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 43,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "44",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 44,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "45",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 45,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "46",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 46,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "47",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 47,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "48",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 48,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "49",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 49,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "50",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 50,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "51",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 51,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": "LEARNING_REVIEW",
+    "review": true
+  },
+  {
+    "name": "recent disagreement 2",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "4",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 4,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "5",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 5,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "6",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 6,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "7",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 7,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "8",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 8,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "9",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 9,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "10",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 10,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "11",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 11,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "12",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 12,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "13",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 13,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "14",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 14,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "15",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 15,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "16",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 16,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "17",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 17,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "18",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 18,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "19",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 19,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "20",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 20,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "21",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 21,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "22",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 22,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "23",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 23,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "24",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 24,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "25",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 25,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "26",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 26,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "27",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 27,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "28",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 28,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "29",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 29,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "30",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 30,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "31",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 31,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "32",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 32,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "33",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 33,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "34",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 34,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "35",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 35,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "36",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 36,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "37",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 37,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "38",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 38,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "39",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 39,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "40",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 40,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "41",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 41,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "42",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 42,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "43",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 43,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "44",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 44,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "45",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 45,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "46",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 46,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "47",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 47,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "48",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 48,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "49",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 49,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "50",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 50,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "51",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 51,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "52",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 52,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": "LEARNING_REVIEW",
+    "review": true
+  },
+  {
+    "name": "old bill edited later is still old",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "4",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 4,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "5",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 5,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "6",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 6,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "999",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": "old",
+    "source": "RECENT_LEARNING",
+    "review": false
+  },
+  {
+    "name": "three copies of one payment are one vote",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": "payment-1"
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": "payment-1"
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": "payment-1"
+      }
+    ],
+    "expected": null,
+    "source": "HISTORY_LEARNING",
+    "review": false
+  },
+  {
+    "name": "duplicate without identity cannot vote repeatedly",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 100,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 100,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 100,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": "HISTORY_LEARNING",
+    "review": false
+  },
+  {
+    "name": "conflicting duplicates are excluded",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": "p1"
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": "p1"
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": "p2"
+      },
+      {
+        "id": "4",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 4,
+        "amountMinor": 100,
+        "identity": "p3"
+      }
+    ],
+    "expected": null,
+    "source": "HISTORY_LEARNING",
+    "review": false
+  },
+  {
+    "name": "separate payment ids at same second",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 100,
+        "amountMinor": 100,
+        "identity": "p1"
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 100,
+        "amountMinor": 100,
+        "identity": "p2"
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 100,
+        "amountMinor": 100,
+        "identity": "p3"
+      }
+    ],
+    "expected": "old",
+    "source": "RECENT_LEARNING",
+    "review": false
+  },
+  {
+    "name": "income cannot teach expense",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "INCOME",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "INCOME",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "INCOME",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "excluded merchant 支付宝",
+    "merchant": "支付宝",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "支付宝",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "支付宝",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "支付宝",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "excluded merchant 微信支付",
+    "merchant": "微信支付",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "微信支付",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "微信支付",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "微信支付",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "excluded merchant 美团",
+    "merchant": "美团",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "美团",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "美团",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "美团",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "excluded merchant 淘宝",
+    "merchant": "淘宝",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "淘宝",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "淘宝",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "淘宝",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "excluded merchant 拼多多",
+    "merchant": "拼多多",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "拼多多",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "拼多多",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "拼多多",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "excluded merchant 沃尔玛",
+    "merchant": "沃尔玛",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "沃尔玛",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "沃尔玛",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "沃尔玛",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "excluded merchant 转账给张三",
+    "merchant": "转账给张三",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "转账给张三",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "转账给张三",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "转账给张三",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "excluded merchant 支付成功",
+    "merchant": "支付成功",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "支付成功",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "支付成功",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "支付成功",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "two samples insufficient",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": "HISTORY_LEARNING",
+    "review": false
+  },
+  {
+    "name": "three agreeing independent payments",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": "old",
+    "source": "RECENT_LEARNING",
+    "review": false
+  },
+  {
+    "name": "inconsistent recent and no majority",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "a",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "b",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "a",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "4",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "b",
+        "occurredAt": 4,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "5",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "a",
+        "occurredAt": 5,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": "HISTORY_LEARNING",
+    "review": false
+  },
+  {
+    "name": "historical consensus with mixed recent",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "4",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 4,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "5",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 5,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "6",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 6,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "7",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 7,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "8",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 8,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "9",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 9,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "10",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 10,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "11",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 11,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "12",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 12,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": "old",
+    "source": "HISTORY_LEARNING",
+    "review": false
+  },
+  {
+    "name": "history shuffled still newest dominates",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "53",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 53,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "52",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 52,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "51",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "new",
+        "occurredAt": 51,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "50",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 50,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "49",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 49,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "48",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 48,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "47",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 47,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "46",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 46,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "45",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 45,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "44",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 44,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "43",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 43,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "42",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 42,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "41",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 41,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "40",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 40,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "39",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 39,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "38",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 38,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "37",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 37,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "36",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 36,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "35",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 35,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "34",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 34,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "33",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 33,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "32",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 32,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "31",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 31,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "30",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 30,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "29",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 29,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "28",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 28,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "27",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 27,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "26",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 26,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "25",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 25,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "24",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 24,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "23",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 23,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "22",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 22,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "21",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 21,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "20",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 20,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "19",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 19,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "18",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 18,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "17",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 17,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "16",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 16,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "15",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 15,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "14",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 14,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "13",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 13,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "12",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 12,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "11",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 11,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "10",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 10,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "9",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 9,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "8",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 8,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "7",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 7,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "6",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 6,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "5",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 5,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "4",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 4,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": "new",
+    "source": "RECENT_LEARNING",
+    "review": false
+  },
+  {
+    "name": "invalid timestamp excluded",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": -1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": -2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "old",
+        "occurredAt": -3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "empty category excluded",
+    "merchant": "分类验证商户",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "分类验证商户",
+        "direction": "EXPENSE",
+        "categoryId": "",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "navigation identity cannot learn 主页",
+    "merchant": "主页",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "主页",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "主页",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "主页",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "navigation identity cannot learn 服务",
+    "merchant": "服务",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "服务",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "服务",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "服务",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "navigation identity cannot learn 会员",
+    "merchant": "会员",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "会员",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "会员",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "会员",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "navigation identity cannot learn 主页 交易详倩",
+    "merchant": "主页 交易详倩",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "主页 交易详倩",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "主页 交易详倩",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "主页 交易详倩",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  },
+  {
+    "name": "navigation identity cannot learn 账单详情",
+    "merchant": "账单详情",
+    "direction": "EXPENSE",
+    "samples": [
+      {
+        "id": "1",
+        "merchant": "账单详情",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 1,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "2",
+        "merchant": "账单详情",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 2,
+        "amountMinor": 100,
+        "identity": null
+      },
+      {
+        "id": "3",
+        "merchant": "账单详情",
+        "categoryId": "food",
+        "direction": "EXPENSE",
+        "occurredAt": 3,
+        "amountMinor": 100,
+        "identity": null
+      }
+    ],
+    "expected": null,
+    "source": null,
+    "review": false
+  }
+]

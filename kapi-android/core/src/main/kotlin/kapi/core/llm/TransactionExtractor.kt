@@ -137,6 +137,9 @@ object TransactionExtractor {
             // 模型不给置信度时按 0 处理，**不是**按 1.0。
             // 缺省成"很确定"会让这一笔跳过用户确认，而它恰恰是最不该跳过的。
             confidence = readDouble(o, CONFIDENCE) ?: 0.0,
+            currency = readString(o,listOf("currency","currency_code","币种"))?.trim()?.uppercase()?.let {
+                when(it) {"人民币","RMB","元"->"CNY";"美元","US$"->"USD";"港币","HK$"->"HKD";"$","¥","￥"->"UNKNOWN";"日元","円"->"JPY";"韩元","₩","￦"->"KRW";"泰铢","฿"->"THB";else->it}
+            } ?: "CNY",
         )
     }
 

@@ -92,19 +92,23 @@ object LocalMerge {
         val newServerFv = current.serverFv.toMutableMap()
 
         for ((field, value) in remote.values) {
-            newServerFv[field] = remote.fv[field] ?: FieldVersion()
+            val incoming = remote.fv[field] ?: FieldVersion()
+            if (incoming < (newServerFv[field] ?: FieldVersion())) continue
+            newServerFv[field] = incoming
             // 关键：pending 里的字段保持本地值不动。
             if (field in current.pending) continue
             newValues[field] = value
         }
 
-        val serverDeleted = remote.isDeleted()
+        val deletion = maxOf(current.delFv, remote.delFv)
+        val newestContent = (newServerFv.values + current.pending.filterKeys { it != DELETED_FIELD }.values.map { it.stamp }).maxOrNull() ?: FieldVersion()
+        val serverDeleted = deletion > newestContent
         val localDeletePending = DELETED_FIELD in current.pending
 
         return current.copy(
             values = newValues,
             serverFv = newServerFv,
-            delFv = remote.delFv,
+            delFv = deletion,
             // 本地还挂着未推送的删除时，不接受服务端的「行还活着」。
             deleted = if (localDeletePending) true else serverDeleted,
             lamport = maxOf(current.lamport, remote.lamport),
@@ -131,13 +135,15 @@ object LocalMerge {
 
         val newPending = current.pending.toMutableMap()
         newPending[field] = PendingField(value, stamp)
+        if (field != DELETED_FIELD && (newPending[DELETED_FIELD]?.stamp ?: FieldVersion()) < stamp) newPending.remove(DELETED_FIELD)
+        val newestContent = (current.serverFv.values + newPending.filterKeys { it != DELETED_FIELD }.values.map { it.stamp }).maxOrNull() ?: FieldVersion()
 
         return current.copy(
             values = newValues,
             pending = newPending,
             // 删除也是一个「字段」，走同一条路径：立刻对用户隐藏，
             // 但在推送成功之前，服务端仍然认为这行活着。
-            deleted = if (field == DELETED_FIELD) true else current.deleted,
+            deleted = DELETED_FIELD in newPending || current.delFv > newestContent,
             lamport = maxOf(current.lamport, stamp.lamport),
         )
     }
@@ -171,6 +177,7 @@ object LocalMerge {
             fv = fv,
             lamport = topLamport,
             origin = deviceId,
+            localDeleteStamp = current.pending[DELETED_FIELD]?.stamp,
         )
     }
 
@@ -183,19 +190,19 @@ object LocalMerge {
     fun applyPushSuccess(current: SyncedRow, sent: OutboxChange): SyncedRow {
         val newServerFv = current.serverFv.toMutableMap()
         for ((field, stamp) in sent.fv) {
-            newServerFv[field] = stamp
+            newServerFv[field] = maxOf(stamp, newServerFv[field] ?: FieldVersion())
         }
 
         val newPending = current.pending.toMutableMap()
-        for (field in sent.fv.keys) {
-            newPending.remove(field)
+        for ((field,stamp) in sent.fv) {
+            if (newPending[field]?.stamp == stamp) newPending.remove(field)
         }
         // 纯删除的推送没有数据字段，需要单独把墓碑从 pending 里摘掉。
-        if (sent.op == OP_DELETE) {
-            newPending.remove(DELETED_FIELD)
-        }
-
-        return current.copy(serverFv = newServerFv, pending = newPending)
+        val sentDelete = FieldVersion(sent.lamport, sent.origin)
+        val deletion = if (sent.op == OP_DELETE) maxOf(current.delFv,sentDelete) else current.delFv
+        if (sent.op == OP_DELETE && newPending[DELETED_FIELD]?.stamp == (sent.localDeleteStamp ?: sentDelete)) newPending.remove(DELETED_FIELD)
+        val newest = (newServerFv.values + newPending.filterKeys { it != DELETED_FIELD }.values.map { it.stamp }).maxOrNull() ?: FieldVersion()
+        return current.copy(serverFv = newServerFv, pending = newPending, delFv=deletion, deleted=DELETED_FIELD in newPending || deletion>newest)
     }
 
     /**
@@ -212,11 +219,9 @@ object LocalMerge {
     ): SyncedRow {
         val newPending = current.pending.toMutableMap()
         for (field in rejectedFields) {
-            newPending.remove(field)
+            if (newPending[field]?.stamp == sent.fv[field]) newPending.remove(field)
         }
-        if (sent.op == OP_DELETE) {
-            newPending.remove(DELETED_FIELD)
-        }
+        if (sent.op == OP_DELETE && newPending[DELETED_FIELD]?.stamp == (sent.localDeleteStamp ?: FieldVersion(sent.lamport,sent.origin))) newPending.remove(DELETED_FIELD)
         return current.copy(pending = newPending)
     }
 

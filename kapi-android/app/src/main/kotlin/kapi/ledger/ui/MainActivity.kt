@@ -1,19 +1,30 @@
 package kapi.ledger.ui
 
 import android.os.Bundle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,7 +32,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,7 +40,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -47,431 +56,389 @@ import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kapi.ledger.auto.AutoBookStore
 import kapi.ledger.container
-import kotlinx.coroutines.launch
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.SizeTransform
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
 
 private sealed interface Screen {
     data object Ledger : Screen
     data object Drafts : Screen
+    data class CategoryTransactions(val categoryId:String?,val name:String,val from:Long,val until:Long) : Screen
     data object Stats : Screen
+    data object AutoSettings : Screen
+    data object FamilySettings : Screen
+    data object NasSettings : Screen
+    data object TransferSettings : Screen
+    data object Diagnostics : Screen
     data object Settings : Screen
+    data object Privacy : Screen
     data object Add : Screen
     data object LlmSettings : Screen
     data object Accounts : Screen
     data object Budget : Screen
     data object Rules : Screen
+    data object Backup : Screen
+    data object Investments : Screen
+    data object Assets : Screen
+    data object Review : Screen
+    data object Pro : Screen
+    data object Books : Screen
+    data object Insights : Screen
+    data object NasManagement : Screen
+    data object Recurring : Screen
 }
 
+private val restorableScreens = listOf(
+    Screen.Ledger, Screen.Drafts, Screen.Stats, Screen.AutoSettings, Screen.NasSettings, Screen.FamilySettings,
+    Screen.TransferSettings, Screen.Settings, Screen.Add, Screen.LlmSettings, Screen.Accounts,
+    Screen.Budget, Screen.Rules, Screen.Backup, Screen.Assets, Screen.Investments, Screen.Review, Screen.Pro,
+    Screen.Books, Screen.Insights, Screen.NasManagement, Screen.Recurring, Screen.Diagnostics, Screen.Privacy,
+)
+private val screenStackSaver = listSaver<List<Screen>, String>(
+    save = { stack -> stack.map { if(it is Screen.CategoryTransactions) "CategoryTransactions|${it.from}|${it.until}|${android.net.Uri.encode(it.categoryId.orEmpty())}|${android.net.Uri.encode(it.name)}" else it.javaClass.simpleName } },
+    restore = { names -> names.mapNotNull { name -> if(name.startsWith("CategoryTransactions|")) runCatching {
+        val p=name.split('|',limit=5); Screen.CategoryTransactions(android.net.Uri.decode(p[3]).ifBlank {null},android.net.Uri.decode(p[4]),p[1].toLong(),p[2].toLong())
+    }.getOrNull() else restorableScreens.firstOrNull { it.javaClass.simpleName == name } }.ifEmpty { listOf(Screen.Ledger) } },
+)
+
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        kapi.ledger.auto.KapiAccessibilityService.instance?.pauseForLedgerUi()
+        // Track activity visibility even before consent; the coordinator gates all network work.
+        applicationContext.container.purchases.onForeground()
+    }
+
+    override fun onPause() {
+        applicationContext.container.purchases.onBackground()
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
             KapiTheme {
-                // 接上窗口级真背景模糊（API 31+）。**必须**在 setContent 里、且要在
-                // 任何一个 Surface 铺满全屏之前调：窗口背景一旦被画死，模糊就再也
-                // 透不出来——`setBackgroundDrawable(null)` 那一行不是可选的洁癖。
-                LiquidGlassEffect()
                 KapiRoot()
             }
         }
     }
 }
 
-/**
- * 把源列表的滚动位置镜像到目标列表。
- *
- * 为什么需要它、以及为什么**不能**改成共用一个 state，见 KapiRoot 里的注释。
- *
- * 同步的是 `(首项 index, 首项内像素偏移)` 而不是 `scrollOffset`：
- * 后者在两个列表的 item 高度不一致时会漂，前者只要布局参数一样就是精确等价的。
- * 写入前先比对一次——fling 期间 snapshotFlow 每帧都发，scrollToItem 本身会触发
- * 目标列表重组，无条件写等于自己给自己制造一条重组风暴。
- */
-@Composable
-private fun SyncLazyScroll(src: LazyListState, dst: LazyListState) {
-    LaunchedEffect(src, dst) {
-        snapshotFlow { src.firstVisibleItemIndex to src.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                if (dst.firstVisibleItemIndex != index ||
-                    dst.firstVisibleItemScrollOffset != offset
-                ) {
-                    dst.scrollToItem(index, offset)
-                }
-            }
-    }
+/** 页面自己铺不透明背景；底栏和模糊源在路由动画之外保持稳定。 */
+private data class Page(val screen: Screen, val depth: Int)
+private sealed interface NavigationIntent {
+    data class Open(val screen: Screen) : NavigationIntent
+    data class Tab(val screen: Screen) : NavigationIntent
+    data object Back : NavigationIntent
 }
 
-/**
- * 根 Composable 与导航。
- *
- * 三个一级页 + 一个模态的「记一笔」，用 sealed interface + 列表就够。引入
- * navigation-compose 只会多一层依赖和一层间接，**真的开始出现多级路径时**
- * （比如「设置 → 大模型 → 模型管理」）才值得换。
- *
- * 名字**不叫** KapiApp —— `kapi.ledger.KapiApp` 是 Application 类，
- * 同名会让读代码的人分不清「App 容器」和「界面根节点」到底是哪个。
- */
 @Composable
 fun KapiRoot() {
+    val app = LocalContext.current.applicationContext as kapi.ledger.KapiApp
+    val privacyMode by app.privacy.mode.collectAsState()
+    if (privacyMode == kapi.ledger.privacy.PrivacyMode.REVIEW) {
+        PrivacyWelcomeScreen(onAccept = app::acceptPrivacy, onLocalOnly = app::useLocalOnly)
+        return
+    }
     val container = LocalContext.current.container
     val factory = remember(container) {
         LedgerViewModelFactory(container.repository, container.syncCoordinator, container.autoBookStore)
     }
     val vm: LedgerViewModel = viewModel(factory = factory)
-    val scope = rememberCoroutineScope()
-
-    var backStack by remember { mutableStateOf(listOf<Screen>(Screen.Ledger)) }
+    val savedPages = rememberSaveableStateHolder()
+    var backStack by rememberSaveable(stateSaver = screenStackSaver) { mutableStateOf(listOf<Screen>(Screen.Ledger)) }
     val current = backStack.last()
-    val pop: () -> Unit = { if (backStack.size > 1) backStack = backStack.dropLast(1) }
+    fun key(screen: Screen) = screen.javaClass.simpleName
+    val tabs = remember { listOf(Screen.Ledger to "账本", Screen.Stats to "统计", Screen.Settings to "设置") }
+    val tabOrder = tabs.map { it.first }
+    val page = Page(current, backStack.lastIndex)
+    val navigation = updateTransition(page, label = "navigationRoute")
+    var moving by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<NavigationIntent?>(null) }
+    fun apply(intent: NavigationIntent) {
+        val next = when (intent) {
+            NavigationIntent.Back -> if (backStack.size > 1) backStack.dropLast(1) else backStack
+            is NavigationIntent.Open -> if (backStack.last() != intent.screen) backStack + intent.screen else backStack
+            is NavigationIntent.Tab -> if (backStack.last() in tabOrder) listOf(intent.screen) else backStack
+        }
+        if (next != backStack) {
+            if (intent == NavigationIntent.Back) savedPages.removeState(key(backStack.last()))
+            moving = true
+            backStack = next
+        }
+    }
+    fun request(intent: NavigationIntent) {
+        // Keep the latest tap, then apply it after the current transition disposes its outgoing page.
+        // A quick back/open can otherwise compose two SaveableStateProviders with the same key.
+        if (moving) pending = intent else apply(intent)
+    }
+    LaunchedEffect(navigation.currentState, navigation.targetState, navigation.isRunning, page) {
+        if (navigation.currentState == page && navigation.targetState == page && !navigation.isRunning) {
+            moving = false
+            val next = pending
+            pending = null
+            if (next != null) apply(next)
+        }
+    }
+    val pop: () -> Unit = { request(NavigationIntent.Back) }
+    fun push(screen: Screen) = request(NavigationIntent.Open(screen))
+    fun goToTab(screen: Screen) = request(NavigationIntent.Tab(screen))
 
-    // 首次启动铺默认账本/账户/分类。放在 Composable 里而不是 Activity.onCreate
-    // 是因为那是 suspend 的数据库操作，不能在主线程上同步做。
-    LaunchedEffect(Unit) { container.repository.ensureSeeded() }
-
+    LaunchedEffect(Unit) { container.repository.ensureSeeded();container.bookManager.reconcile() }
     BackHandler(enabled = backStack.size > 1) { pop() }
-
-    // 待确认数量挂在底栏的角标上。这是自动记账唯一的"有活干"信号——
-    // 没有角标的话，用户会以为通知栏那条路没生效，然后把整个功能关掉。
-    val draftCount by remember(container) {
-        container.db.autoDraftDao().observeCount()
-    }.collectAsState(initial = 0)
-
-    // 「记一笔」是模态页：盖住整个界面，不参与底部导航的高亮。
-    //
-    // 【必须自己铺 LiquidBackground】下面 298 行那个背景在 KapiRoot 的主流程里，
-    // 而这里提前 return 了。AddTransactionScreen 的根 Column 又刻意不铺不透明底色
-    // （为了不盖死液态背景），于是它变成一块**完全透明**的区域，底下那一屏
-    // 原样透上来——标题叠标题、设置页的按钮压在金额上面。不是动画残影，
-    // 是两屏真的同时在画面上。
-    if (current is Screen.Add) {
-        LiquidBackground(Modifier.fillMaxSize(), dark = isSystemInDarkTheme()) {
-            AddTransactionScreen(
-                vm = vm,
-                onDone = { pop() },
-                llmStore = container.llmStore,
-                llmClient = container.llmClient,
-                onOpenLlmSettings = { backStack = backStack + Screen.LlmSettings },
-                findDuplicateTxn = { m, a, d, t -> container.repository.findDuplicateTxn(m, a, d, t) },
-            )
-        }
-        return
-    }
-
-    // 大模型设置是二级页：全屏、有自己的返回、不参与底部导航。
-    if (current is Screen.LlmSettings) {
-        LiquidBackground(Modifier.fillMaxSize(), dark = isSystemInDarkTheme()) {
-            LlmSettingsScreen(store = container.llmStore, client = container.llmClient, onDone = { pop() })
-        }
-        return
-    }
-
-    // 账户管理是二级页，同 LlmSettings 的模式。
-    if (current is Screen.Accounts) {
-        LiquidBackground(Modifier.fillMaxSize(), dark = isSystemInDarkTheme()) {
-            AccountsScreen(container = container, onDone = { pop() })
-        }
-        return
-    }
-
-    // 预算管理是二级页（2026-10-03 咔皮对齐），从设置进。
-    if (current is Screen.Budget) {
-        LiquidBackground(Modifier.fillMaxSize(), dark = isSystemInDarkTheme()) {
-            BudgetScreen(container = container, onDone = { pop() })
-        }
-        return
-    }
-
-    // 分类规则是二级页：只读展示自动记账学到的商户归类。
-    if (current is Screen.Rules) {
-        LiquidBackground(Modifier.fillMaxSize(), dark = isSystemInDarkTheme()) {
-            RulesScreen(container = container, onDone = { pop() })
-        }
-        return
-    }
-
-    // 待确认已从底栏撤下（2026-10-02）：悬浮窗确认成为主路径，草稿的入口
-    // 降级到 设置→自动记账→去看待确认。底栏只留日常三屏。
-    val tabs = listOf(
-        Screen.Ledger to "账本",
-        Screen.Stats to "统计",
-        Screen.Settings to "设置",
-    )
+    val draftCount by remember(container) { container.db.autoDraftDao().observeCount() }.collectAsState(initial = 0)
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // 底部导航条画在内容之上。留出的安全区**故意比导航条矮**：留满的话，列表滚到
-    // 末尾时底栏后面一整条都是空白，玻璃里就什么都没有可磨，出来是一块死白——
-    // 那正是"看着像毛玻璃、其实不是"的样子。压到 30dp 让内容有大约三分之二从栏下
-    // 穿过去，玻璃才有东西可模糊；可读性由 55% 的白色罩层和模糊本身兜住。
-    // 白卡 dock 不透明，内容不能再从卡底穿过（会被吃掉）：
-    // padding = 卡实际高度（把手 12 + 行 ~56 + 余量）+ 与内容的间距。
-    val bottomBarHeight = 84.dp + bottomInset
-    val contentPadding = PaddingValues(top = topInset, bottom = bottomBarHeight)
-
-    val dark = isSystemInDarkTheme()
-
-    val tabOrder = remember { listOf(Screen.Ledger, Screen.Stats, Screen.Settings) }
-
-    // 滚动状态分**两套**：真实内容一套，磨砂副本一套。
-    //
-    // 【为什么不共用】底栏的磨砂是把内容再画一遍得到的（录图层 + RenderEffect 那条
-    // 路在 Compose 1.9.4 上拿不到模糊，理由见 GlassSurface 的注释）。最初这里是
-    // 四个 state 提上来、两边共用的——**两个 LazyColumn 共用一个 LazyListState 是
-    // 不支持的**：state 内部只保存一份测量结果（itemProvider + 每个 item 的摆放），
-    // 后测量的那次会把前一次的覆盖掉。实测现象是真实列表正常、副本整块透明，
-    // 玻璃里只剩背景色，而且**不报任何错**。
-    //
-    // 【为什么不共用也不裁剪副本】副本必须按整屏高度测量才能让"底对齐 + 负偏移"
-    // 的坐标映射成立（副本 y 与屏幕 y 一一对应），所以它必然是一次完整列表组合，
-    // 成本约等于两份列表。这是当前方案唯一的代价，记在这里以免以后被人当 bug 优化掉。
+    val barPadding = PaddingValues(top = topInset, bottom = Glass.BAR_HEIGHT + 22.dp + bottomInset)
+    val detailPadding = PaddingValues(top = topInset, bottom = bottomInset + 16.dp)
+    val dark = LocalKapiDark.current
     val ledgerList = rememberLazyListState()
     val draftsList = rememberLazyListState()
     val statsList = rememberLazyListState()
     val settingsScroll = rememberScrollState()
+    val hazeState = rememberHazeState()
 
-    val frostedLedger = rememberLazyListState()
-    val frostedDrafts = rememberLazyListState()
-    val frostedStats = rememberLazyListState()
-    val frostedSettings = rememberScrollState()
-
-    // 副本的滚动位置跟着真实内容走。同步的是 (首项 index, 首项内偏移 px)：
-    // 副本和原画面用同一份 contentPadding、同样按整屏高度布局，index+offset 一致
-    // 就等于**画的是同一屏内容**，只是被模糊了。差一帧看不出来——本来就该看不太出来。
-    SyncLazyScroll(ledgerList, frostedLedger)
-    SyncLazyScroll(draftsList, frostedDrafts)
-    SyncLazyScroll(statsList, frostedStats)
-    LaunchedEffect(settingsScroll, frostedSettings) {
-        snapshotFlow { settingsScroll.value }.collect { frostedSettings.scrollTo(it) }
-    }
-
-    // 页面推移方向。在**点击的那一刻**就算好：等到 AnimatedContent 重组时再比
-    // 前后索引，两次点击之间的中间态已经丢了，方向会随机翻转。
-    var navDirection by remember { mutableIntStateOf(1) }
-    fun goToTab(target: Screen) {
-        val from = tabOrder.indexOf(current)
-        val to = tabOrder.indexOf(target)
-        navDirection = if (from < 0 || to < 0 || to >= from) 1 else -1
-        backStack = listOf(target)
-    }
-
-    @Composable
-    fun ScreenBody(screen: Screen, frosted: Boolean = false) {
-        // frosted=true 是给玻璃里那份副本用的：只换滚动状态，其余参数必须和原画面
-        // **完全一致**（尤其 contentPadding），否则两边的坐标对不上，磨出来的位置就错了。
-        when (screen) {
-            is Screen.Ledger -> LedgerScreen(
-                vm = vm,
-                container = container,
-                onDelete = { id -> scope.launch { vm.deleteTransaction(id) } },
-                onOpenSettings = { backStack = listOf(Screen.Settings) },
-                contentPadding = contentPadding,
-                listState = if (frosted) frostedLedger else ledgerList,
-            )
-
-            is Screen.Drafts -> DraftsScreen(
-                container = container,
-                contentPadding = contentPadding,
-                onOpenAutoSettings = { backStack = listOf(Screen.Settings) },
-                listState = if (frosted) frostedDrafts else draftsList,
-            )
-
-            is Screen.Stats -> StatsScreen(
-                vm = vm,
-                container = container,
-                contentPadding = contentPadding,
-                listState = if (frosted) frostedStats else statsList,
-            )
-
-            is Screen.Settings -> SyncSettingsScreen(
-                vm = vm,
-                onBack = {},
-                contentPadding = contentPadding,
-                onOpenLlmSettings = { backStack = backStack + Screen.LlmSettings },
-                onOpenAccounts = { backStack = backStack + Screen.Accounts },
-                onOpenBudget = { backStack = backStack + Screen.Budget },
-                onOpenRules = { backStack = backStack + Screen.Rules },
-                llmStore = container.llmStore,
-                onOpenDrafts = { backStack = listOf(Screen.Drafts) },
-                draftCount = draftCount,
-                autoBookStore = container.autoBookStore,
-                transfer = container.transfer,
-                deviceId = container.tokenStore.deviceId,
-                scrollState = if (frosted) frostedSettings else settingsScroll,
-            )
-
-            is Screen.Add, is Screen.LlmSettings, is Screen.Accounts, is Screen.Budget, is Screen.Rules -> Unit // 上面已经 return 了
-        }
-    }
-
-    LiquidBackground(Modifier.fillMaxSize(), dark = dark) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize()) {
-            AnimatedContent(
-                targetState = current,
-                transitionSpec = {
-                    // 方向由外层算好传进来，**不**在 transitionSpec 里反推
-                    // initialState/targetState：那两个是 transition scope 的属性，
-                    // 一旦版本变动取不到，报错会指向完全无关的地方
-                    //（"Unresolved reference 'using'"），排查成本极高。
-                    //
-                    // 推移 + 淡入淡出。偏移只走 1/6 屏——整屏横移在中文长列表上
-                    // 会让人觉得"内容被甩出去了"，1/6 刚好读成"翻了一页"。
-                    val sign = if (navDirection > 0) 1 else -1
-                    // 注意 slideIn/slideOutHorizontally 的偏移量是 **Int 像素**，
-                    // 不是 Float。写成 `it / 6f * sign` 会在编译期报
-                    // "operator modifier is required"——报错完全指不到偏移量上。
-                    (slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { it / 6 * sign } +
-                        fadeIn(tween(240))) togetherWith
-                        (slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it / 6 * sign } +
-                            fadeOut(tween(160))) using SizeTransform(clip = false)
-                },
-                label = "page",
-            ) { screen ->
-                ScreenBody(screen)
+    // Incoming/outgoing pages already paint their light field. The root only fills
+    // uncovered transition pixels, avoiding another full-screen gradient pass.
+    Box(Modifier.fillMaxSize().background(Paper)) {
+        val visitedTabs = remember { linkedSetOf<Screen>(Screen.Ledger) }
+        if(current in tabOrder) visitedTabs.add(current)
+        // Retain visited roots and stack ancestors. Only the transition's two pages
+        // are measured/placed; hidden pages never draw or receive touch/semantics.
+        val retained = (visitedTabs.map { Page(it,0) } + backStack.mapIndexed { depth, screen -> Page(screen,depth) } + navigation.currentState)
+            .distinctBy { it.screen }
+        RetainedNavigation(navigation, retained, tabOrder, Modifier.fillMaxSize().hazeSource(hazeState)) { page ->
+            savedPages.SaveableStateProvider(key(page.screen)) {
+                Box(Modifier.fillMaxSize()) {
+                    LiquidBackground(Modifier.fillMaxSize(), dark = dark) {
+                        when (page.screen) {
+                            Screen.Ledger -> LedgerScreen(vm = vm, container = container,
+                                onDelete = { vm.deleteTransaction(it) }, onOpenSettings = { goToTab(Screen.Settings) },
+                                contentPadding = barPadding, listState = ledgerList, onOpenBooks = { push(Screen.Books) })
+                            Screen.Stats -> StatsScreen(vm = vm, container = container,
+                                contentPadding = barPadding, listState = statsList, onOpenAdvanced = {push(Screen.Insights)},
+                                onOpenCategory={id,name,from,until->push(Screen.CategoryTransactions(id,name,from,until))})
+                            is Screen.CategoryTransactions -> (page.screen as Screen.CategoryTransactions).let { destination ->
+                                CategoryTransactionsScreen(vm,destination.categoryId,destination.name,destination.from,destination.until,pop)
+                            }
+                            Screen.Settings, Screen.AutoSettings, Screen.NasSettings, Screen.FamilySettings, Screen.TransferSettings, Screen.Diagnostics -> SyncSettingsScreen(
+                                vm = vm, onBack = pop,
+                                detail = when (page.screen) {
+                                    Screen.AutoSettings -> "自动记账"
+                                    Screen.NasSettings -> "NAS 同步"
+                                    Screen.FamilySettings -> "家庭账本"
+                                    Screen.TransferSettings -> "导入与导出"
+                                    Screen.Diagnostics -> "诊断与反馈"
+                                    else -> null
+                                },
+                                onOpenDetail = { name -> push(when (name) {
+                                    "自动记账" -> Screen.AutoSettings
+                                    "NAS 同步" -> Screen.NasSettings
+                                    "家庭账本" -> Screen.FamilySettings
+                                    "诊断与反馈" -> Screen.Diagnostics
+                                    else -> Screen.TransferSettings
+                                }) },
+                                contentPadding = if (page.screen == Screen.Settings) barPadding else PaddingValues(bottom = bottomInset),
+                                onOpenLlmSettings = { push(Screen.LlmSettings) }, onOpenAccounts = { push(Screen.Accounts) },
+                                onOpenBudget = { push(Screen.Budget) }, onOpenRules = { push(Screen.Rules) },
+                                onOpenBackup = { push(Screen.Backup) }, onOpenAssets = { push(Screen.Assets) }, onOpenInvestment = { push(Screen.Investments) },
+                                onOpenReview = { push(Screen.Review) }, onOpenRecurring = { push(Screen.Recurring) },
+                                onOpenPrivacy={push(Screen.Privacy)},
+                                onOpenPro={push(Screen.Pro)}, onOpenBooks={push(Screen.Books)}, onOpenAdvanced={push(Screen.Insights)}, onOpenNasManagement={push(Screen.NasManagement)},
+                                llmStore = container.llmStore, onOpenDrafts = { push(Screen.Drafts) }, draftCount = draftCount,
+                                autoBookStore = container.autoBookStore, transfer = container.transfer,
+                                deviceId = container.tokenStore.deviceId, scrollState = if (page.screen == Screen.Settings) settingsScroll else rememberScrollState())
+                            Screen.Drafts -> DraftsScreen(container = container, contentPadding = detailPadding,
+                                onOpenAutoSettings = pop, onBack = pop, listState = draftsList)
+                            Screen.Add -> AddTransactionScreen(vm = vm, onDone = pop,
+                                llmStore = container.llmStore, llmClient = container.llmClient,
+                                onOpenLlmSettings = { push(Screen.LlmSettings) },
+                                findDuplicateTxn = { m, a, d, t -> container.repository.findDuplicateTxn(m, a, d, t) })
+                            Screen.LlmSettings -> LlmSettingsScreen(store = container.llmStore, client = container.llmClient, onDone = pop)
+                            Screen.Accounts -> AccountsScreen(container = container, onDone = pop)
+                            Screen.Budget -> BudgetScreen(container = container, onDone = pop)
+                            Screen.Rules -> RulesScreen(container = container, onDone = pop)
+                            Screen.Backup -> FullBackupScreen(container, pop)
+                            Screen.Assets -> AssetsScreen(container, pop)
+                            Screen.Investments -> InvestmentScreen(container,pop)
+                            Screen.Review -> BillReviewScreen(container, vm, pop)
+                            Screen.Privacy -> PrivacySettingsScreen(pop)
+                            Screen.Pro -> ProScreen(container,pop)
+                            Screen.Books -> BooksScreen(container,pop) {push(Screen.Pro)}
+                            Screen.Insights -> AdvancedStatsScreen(container,pop) {push(Screen.Pro)}
+                            Screen.NasManagement -> NasManagementScreen(container,pop,{push(Screen.Pro)},{push(Screen.NasSettings)})
+                            Screen.Recurring -> RecurringScreen(container, pop)
+                        }
+                    }
+                }
             }
-
         }
-
-        BottomBar(
-            current = current,
-            tabs = tabs,
-            onSelect = ::goToTab,
-            onRecord = { backStack = backStack + Screen.Add },
-            dark = dark,
+        AnimatedVisibility(
+            visible = current in tabOrder,
+            enter = slideInVertically(tween(260)) { it },
+            exit = slideOutVertically(tween(180)) { it },
             modifier = Modifier.align(Alignment.BottomCenter),
-        )
-        }   // Box
-    }   // BoxWithConstraints
-}       // LiquidBackground → KapiRoot
-/**
- * 底部导航 —— **咔皮式输入 dock**（2026-10-03 第三次重做，动的是结构不是皮）。
- *
- * 前两版被用户连续打回：先嫌丑，reskin 成白卡后依然"添加按钮格格不入"。
- * 重新拆咔皮的底栏才看懂它的构造：**+ 不是独立的大按钮，是坐在输入条
- * 右端内侧的一颗小圆钮**（和麦克风并排）——整根栏读作"一条输入 dock"，
- * + 是输入条的部件，视觉上自然融合。tab bar + 中央 FAB 那个结构本身
- * 就注定 + 永远突兀，reskin 救不了。
- *
- * 本版照咔皮的构成重排：
- *
- *   ┌────────────────────────────────────────────┐
- *   │                  ──────                    │ ← 顶边把手
- *   │ ┌──────────────────────┐  ▤    ◔    ⚙   │
- *   │ │ ✏ 记一笔…        (＋)│ 账本 统计 设置  │
- *   │ └──────────────────────┘                │
- *   └────────────────────────────────────────────┘
- *
- *   - 左：浅灰胶囊"假输入条"（点整条 → 记一笔），右端内侧 34dp 扁平
- *     蓝圆 +（咔皮的 + 位置）。它是栏里最大的元素，蓝圆是它的部件。
- *   - 右：三个 tab 收成轻量图标组（图标+10sp 小字），选中 = 品牌蓝，
- *     去掉胶囊底——不再和小蓝圆抢视觉。
- *
- * ## 内容 padding 必须盖过卡高
- *
- * 白卡不透明，内容从卡底穿过就是被吃掉——contentPadding 的 bottom 必须
- * 大于卡的实际高度，否则列表最后一两行永远滚不出来。
- */
+        ) {
+            BottomBar(current = backStack.first(), tabs = tabs,
+                onSelect = { if (current in tabOrder) goToTab(it) },
+                onRecord = { if (current in tabOrder) push(Screen.Add) },
+                hazeState = hazeState, dark = dark)
+        }
+    }
+}
+
+private class NavigationPageLifecycle : androidx.lifecycle.LifecycleOwner {
+    val registry=androidx.lifecycle.LifecycleRegistry(this)
+    override val lifecycle: androidx.lifecycle.Lifecycle get()=registry
+    init {registry.currentState=androidx.lifecycle.Lifecycle.State.CREATED}
+}
+
+/** Keep composed navigation pages; move render layers instead of rebuilding layouts every visit. */
+@Composable
+private fun RetainedNavigation(
+    navigation: androidx.compose.animation.core.Transition<Page>,
+    pages: List<Page>,
+    tabs: List<Screen>,
+    modifier: Modifier,
+    content: @Composable (Page) -> Unit,
+) {
+    val from=navigation.currentState
+    val to=navigation.targetState
+    val forward=to.depth>from.depth
+    val back=to.depth<from.depth
+    val tab=to.depth==from.depth
+    val sign=if(tabs.indexOf(to.screen)>=tabs.indexOf(from.screen)) 1f else -1f
+    val easing=CubicBezierEasing(.2f,0f,0f,1f)
+    val duration=when { back && from.screen==Screen.Add ->320;to.screen==Screen.Add && !back->380;forward->360;back->320;else->250 }
+    androidx.compose.ui.layout.Layout(modifier=modifier,content={
+        pages.forEach { page -> androidx.compose.runtime.key(page.screen) {
+            val incoming=page.screen==to.screen
+            val outgoing=page.screen==from.screen
+            val x by navigation.animateFloat(transitionSpec={tween(duration,easing=easing)},label="pageX") { state ->
+                when {state.screen==page.screen->0f;tab->if(incoming) sign/32f else 0f
+                    (back && from.screen==Screen.Add) || (!back && to.screen==Screen.Add)->0f
+                    incoming->if(back) -.25f else 1f
+                    else->if(back) 1f else -.25f}
+            }
+            val y by navigation.animateFloat(transitionSpec={tween(duration,easing=easing)},label="pageY") { state ->
+                if(state.screen==page.screen) 0f else if((incoming && to.screen==Screen.Add && !back) || (outgoing && from.screen==Screen.Add && back)) 1f else 0f
+            }
+            val scale by navigation.animateFloat(transitionSpec={tween(duration,easing=easing)},label="pageScale") { state ->
+                if(state.screen==page.screen) 1f else if((outgoing && to.screen==Screen.Add && !back) || (incoming && from.screen==Screen.Add && back)) .965f else 1f
+            }
+            val opacity by navigation.animateFloat(transitionSpec={
+                if(tab) tween(if(incoming)180 else 100,delayMillis=if(incoming)70 else 0,easing=easing) else tween(duration,easing=easing)
+            },label="pageOpacity") { state -> if(!tab || state.screen==page.screen) 1f else 0f }
+            val parentOwner=androidx.lifecycle.compose.LocalLifecycleOwner.current
+            val owner=remember { NavigationPageLifecycle() }
+            val desired=if(incoming) androidx.lifecycle.Lifecycle.State.RESUMED else if(outgoing) androidx.lifecycle.Lifecycle.State.STARTED else androidx.lifecycle.Lifecycle.State.CREATED
+            val latestDesired by androidx.compose.runtime.rememberUpdatedState(desired)
+            androidx.compose.runtime.DisposableEffect(owner,parentOwner) {
+                val observer=androidx.lifecycle.LifecycleEventObserver {_,_->
+                    owner.registry.currentState=minOf(latestDesired,parentOwner.lifecycle.currentState)
+                }
+                parentOwner.lifecycle.addObserver(observer)
+                onDispose {parentOwner.lifecycle.removeObserver(observer);owner.registry.currentState=androidx.lifecycle.Lifecycle.State.DESTROYED}
+            }
+            androidx.compose.runtime.SideEffect {owner.registry.currentState=minOf(desired,parentOwner.lifecycle.currentState)}
+            androidx.compose.runtime.CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    translationX=x*size.width;translationY=y*size.height;scaleX=scale;scaleY=scale;alpha=opacity
+                }) {content(page)}
+            }
+        } }
+    }) { measurables,constraints ->
+        val visible=measurables.mapIndexedNotNull { index,m ->
+            val screen=pages[index].screen
+            if(screen==from.screen || screen==to.screen) index to m.measure(constraints) else null
+        }
+        layout(constraints.maxWidth,constraints.maxHeight) {
+            visible.forEach { (index,p) ->
+                val isTarget=pages[index].screen==to.screen
+                p.place(0,0,zIndex=if(isTarget) (if(back) 0f else 1f) else (if(back) 1f else 0f))
+            }
+        }
+    }
+}
+
+/** 浮岛操作层：选中态是连续流动的光学形状，点击时自然伸缩。 */
 @Composable
 private fun BottomBar(
     current: Screen,
     tabs: List<Pair<Screen, String>>,
     onSelect: (Screen) -> Unit,
     onRecord: () -> Unit,
+    hazeState: HazeState,
     dark: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-
-    Box(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = Glass.BAR_H_MARGIN)
-            .padding(bottom = 10.dp + bottomInset),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        Surface(
-            shape = RoundedCornerShape(30.dp),
-            color = if (dark) Color(0xFF1C2333) else Color.White,
-            shadowElevation = 12.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column {
-                // 顶边把手（咔皮面板构造）：纯造型，不接事件。
-                Box(
-                    Modifier
-                        .padding(top = 8.dp)
-                        .size(width = 36.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(InkFaint.copy(alpha = 0.35f))
-                        .align(Alignment.CenterHorizontally),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // ---- 假输入条（占大头）----
-                    RecordDockField(
-                        onClick = onRecord,
-                        dark = dark,
-                        modifier = Modifier.weight(1.55f),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    // ---- 三个 tab：轻量图标组 ----
-                    for (tab in tabs) {
-                        NavIcon(
-                            label = tab.second,
-                            selected = current === tab.first,
-                            icon = iconFor(tab.first, selected = current == tab.first),
-                            onClick = { onSelect(tab.first) },
-                            modifier = Modifier.weight(0.58f),
+    val recordWeight = 1.02f + (LocalDensity.current.fontScale - 1f).coerceIn(0f, .6f) * .6f
+    Box(modifier.fillMaxWidth().padding(horizontal = Glass.BAR_H_MARGIN)
+        .padding(bottom = 10.dp + bottomInset)) {
+        GlassSurface(hazeState = hazeState, dark = dark, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().height(Glass.BAR_HEIGHT).padding(7.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                RecordDockField(onClick = onRecord, dark = dark, modifier = Modifier.weight(recordWeight))
+                Spacer(Modifier.width(6.dp))
+                val target = tabs.indexOfFirst { it.first == current }.coerceAtLeast(0).toFloat()
+                val lightPosition by animateFloatAsState(target,
+                    spring(dampingRatio = 0.78f, stiffness = 380f), label = "floatingSelection")
+                Box(Modifier.weight(3.55f - recordWeight).height(50.dp)) {
+                    Canvas(Modifier.matchParentSize()) {
+                        val cell = size.width / tabs.size
+                        val stretch = kotlin.math.abs(target - lightPosition).coerceAtMost(1f) * cell * 0.20f
+                        val center = (lightPosition.coerceIn(0f, tabs.lastIndex.toFloat()) + 0.5f) * cell
+                        val width = cell * 0.90f + stretch
+                        val top = Offset(center - width / 2f, 1.dp.toPx())
+                        val capsule = Size(width, size.height - 2.dp.toPx())
+                        val radius = CornerRadius(size.height / 2f)
+                        drawRoundRect(
+                            Brush.verticalGradient(if (dark)
+                                listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.05f))
+                                else listOf(Color(0xFFDFEAFE).copy(alpha = 0.82f), Color(0xFFEAF1FC).copy(alpha = 0.60f))),
+                            topLeft = top, size = capsule, cornerRadius = radius,
                         )
+                        drawRoundRect(
+                            Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) 0.30f else 0.92f), Color.Transparent)),
+                            topLeft = top, size = capsule, cornerRadius = radius, style = Stroke(0.7.dp.toPx()),
+                        )
+                    }
+                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                        for (tab in tabs) {
+                            NavIcon(label = tab.second, selected = current == tab.first,
+                                icon = iconFor(tab.first, selected = current == tab.first),
+                                onClick = { onSelect(tab.first) }, modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -479,85 +446,31 @@ private fun BottomBar(
     }
 }
 
-/**
- * 咔皮式"假输入条"：浅灰胶囊 + 占位文字 + 右端内侧的小蓝圆 +。
- * 整条可点 → 记一笔。蓝圆在这里是**输入条的部件**（咔皮把它和麦克风
- * 并排放输入条内），不再是飘在 tab 中间的独立大按钮。
- */
 @Composable
-private fun RecordDockField(
-    onClick: () -> Unit,
-    dark: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(if (dark) Color(0xFF242D42) else Color(0xFFF1F3F8))
-            .clickable(onClick = onClick)
-            .padding(start = 14.dp, end = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            Icons.Filled.Edit,
-            contentDescription = null,
-            tint = InkFaint,
-            modifier = Modifier.size(17.dp),
-        )
-        Spacer(Modifier.width(7.dp))
-        Text(
-            "记一笔",
-            style = MaterialTheme.typography.bodyMedium,
-            color = InkFaint,
-            maxLines = 1,
-            modifier = Modifier.weight(1f),
-        )
-        Box(
-            Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF3B79E0)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                Icons.Filled.Add,
-                contentDescription = "记一笔",
-                tint = Color.White,
-                modifier = Modifier.size(19.dp),
-            )
-        }
+private fun RecordDockField(onClick: () -> Unit, dark: Boolean, modifier: Modifier = Modifier) {
+    Row(modifier.height(50.dp).clip(RoundedCornerShape(25.dp))
+        .background(Brand)
+        .border(0.7.dp, Color.White.copy(alpha = if (dark) 0.12f else 0.22f), RoundedCornerShape(25.dp))
+        .glassClickable(role = Role.Button, onClickLabel = "记一笔", onClick = onClick)
+        .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("记一笔", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
     }
 }
 
-/**
- * 轻量导航图标：图标 + 10sp 小字，选中 = 品牌蓝。
- * 刻意**没有胶囊底**——dock 里已经有输入条这个视觉主体了，
- * tab 再带底色就会重新出现"两套东西打架"。
- */
 @Composable
-private fun NavIcon(
-    label: String,
-    selected: Boolean,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val tint = if (selected) Brand else InkFaint
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .glassClickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(21.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = tint,
-            textAlign = TextAlign.Center,
-        )
+private fun NavIcon(label: String, selected: Boolean, icon: ImageVector,
+    onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val tint = if (selected) Brand else InkSoft
+    Column(modifier.height(50.dp).clip(RoundedCornerShape(23.dp))
+        .semantics { this.selected = selected }
+        .glassClickable(role = Role.Tab, onClick = onClick).padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = if (selected) Ink else InkSoft,
+            textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -567,6 +480,7 @@ private fun iconFor(screen: Screen, selected: Boolean): ImageVector = when (scre
         if (selected) Icons.Filled.ReceiptLong else Icons.Outlined.ReceiptLong
     is Screen.Drafts ->
         if (selected) Icons.Filled.FactCheck else Icons.Outlined.FactCheck
+    is Screen.CategoryTransactions -> Icons.Filled.PieChart
     is Screen.Stats ->
         if (selected) Icons.Filled.PieChart else Icons.Outlined.PieChart
     is Screen.Settings ->
@@ -576,5 +490,14 @@ private fun iconFor(screen: Screen, selected: Boolean): ImageVector = when (scre
     is Screen.Accounts -> Icons.Filled.AccountBalanceWallet
     is Screen.Budget -> Icons.Filled.Savings
     is Screen.Rules -> Icons.Filled.Rule
+    is Screen.Investments -> Icons.Filled.AccountBalanceWallet
+    is Screen.Assets -> Icons.Filled.AccountBalanceWallet
+    is Screen.Backup -> Icons.Filled.Settings
+    is Screen.Review -> Icons.Filled.FactCheck
+    is Screen.Recurring -> Icons.Filled.Savings
+    Screen.AutoSettings -> Icons.Filled.Settings
+    Screen.NasSettings -> Icons.Filled.Settings
+    Screen.Pro, Screen.Books, Screen.NasManagement -> Icons.Filled.Settings
+    Screen.Insights -> Icons.Filled.PieChart
+    Screen.TransferSettings, Screen.Diagnostics, Screen.FamilySettings, Screen.Privacy -> Icons.Filled.Settings
 }
-

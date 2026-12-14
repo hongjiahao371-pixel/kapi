@@ -1,6 +1,5 @@
 package kapi.core.llm
 
-import java.util.Calendar
 import java.util.Locale
 
 /**
@@ -56,7 +55,7 @@ object LocalTextParser {
         // **后视比它们多排一个 `,`，这是刻意的**：门只数个数（尾段匹配照样算
         // 命中），解析器要取值——`10,000.00` 从这里咬出尾段 `000.00` 会变成
         // 一笔 0 元候选。两边后视不一致不是漂移，别「对齐」它。
-        Regex("""((?<![\d.,])\d{1,8}\.\d{2}(?![\d.]))"""),
+        Regex("""((?<![\d.,])\d{1,8}\.\d{2}(?![\d.年月日]))"""),
     )
 
     /**
@@ -69,9 +68,9 @@ object LocalTextParser {
      * ```
      * 回首页
      * 完成
-     * 中国银行储蓄卡(0416)
+     * 中国银行储蓄卡(1234)
      * 付款方式
-     * 啦啦啦(朱娜娜)
+     * 用户乙(测试乙)
      * 收款方          <- 指对方，用户是付款人
      * 转账成功￥1.00
      * ```
@@ -86,7 +85,7 @@ object LocalTextParser {
      * 或者钱退回给我（退款/退回/到账）。
      */
     private val INCOME_HINTS = listOf(
-        "退款", "退回", "入账", "已到账", "到账", "返现", "红包", "收入",
+        "退款", "退回", "入账", "已到账", "到账", "返现", "收到红包", "领取红包", "红包收入", "收入",
         "向你转账", "向你付款", "收款方式", "付款方",
         "refund", "received",
     )
@@ -108,7 +107,7 @@ object LocalTextParser {
     /**
      * **界面外壳**词：菜单项 / 运营入口的名字，**不是**对这笔钱的描述。
      *
-     * 2026-10-01 realme 支付宝，同一笔转账（收到盖被吱 12100）被读到了**两个屏变体**，
+     * 2026-10-01 realme 支付宝，同一笔转账（收到测试甲 12100）被读到了**两个屏变体**，
      * 方向却翻了个个儿：
      * ```
      * 变体甲：账单分类 │ 我的消费图鉴 │ 账单管理 │ …  → 支出（错）
@@ -223,8 +222,8 @@ object LocalTextParser {
      *
      * | 页 | 金额节点 | 对方账户 | 付款方式 | 真实方向 |
      * |---|---|---|---|---|
-     * | 转账-盖被吱 +12100 | `12100元` | ✓ | **✗** | 收入 |
-     * | 转账-啦啦啦 -10000 | `支出10000元` | ✓ | ✓ | 支出（「支出」前缀命中词表） |
+     * | 转账-测试甲 +12100 | `12100元` | ✓ | **✗** | 收入 |
+     * | 转账-用户乙 -10000 | `支出10000元` | ✓ | ✓ | 支出（「支出」前缀命中词表） |
      * | 转账收款到余额宝 12100 | `12100元` | ✗ | ✓ | 自转账（OwnAccount 拦） |
      * | 信用卡还款 1360.11 | `1360.11元` | ✗ | ✓ | 自转账（OwnAccount 拦） |
      * | 商户消费 -20 | `支出20元` | ✗ | ✓ | 支出 |
@@ -331,7 +330,38 @@ object LocalTextParser {
     fun parse(text: String?, now: Long = System.currentTimeMillis()): LocalParseResult? {
         if (text.isNullOrBlank()) return null
         val t = text.trim()
-        if (t.length > 4000) return null // 明显不是付款通知，别浪费正则
+        if (t.length > 4000) return null
+        // Keep all downstream identity and direction lookups on the same original debit.
+        val original = kapi.core.auto.WalletReceiptRecognition.originalPayment(t)
+        if (original != null) {
+            val debit = parse(original,now) ?: return null
+            return debit.copy(direction=Direction.EXPENSE, occurredAt=guessTime(original,now,Direction.EXPENSE))
+        }
+        if (kapi.core.auto.ReceiptCurrency.unsupportedSettlement(t)) return null
+        if (kapi.core.auto.PeerPaymentReceipt.rejectionReason(t) != null) return null
+
+        kapi.core.auto.UnionPayReceipt.read(t)?.let {receipt->
+            return LocalParseResult(listOf(receipt.paidMinor),Direction.EXPENSE,receipt.merchant,receipt.paidAt,0.55)
+        }
+
+        kapi.core.auto.PeerPaymentReceipt.read(t)?.let { receipt ->
+            return LocalParseResult(listOf(receipt.amountMinor),receipt.direction,receipt.merchant,
+                guessTime(receipt.text,now,receipt.direction),0.55)
+        }
+        // A wallet peer receipt must establish its status and signed direction.
+        // Falling through to merchant defaults can turn an unsupported incoming status
+        // into an expense (e.g. a newly introduced credited-to-savings label).
+        if(t.lineSequence().map(String::trim).any {
+            it.matches(Regex("^(?:转账[-－—]来自|微信红包[-－—]?来自).{1,45}$"))
+        }) return null
+        kapi.core.auto.WechatPaymentResult.read(t)?.let { receipt ->
+            return LocalParseResult(listOf(receipt.amountMinor), Direction.EXPENSE,
+                receipt.merchant, now, 0.55)
+        }
+        kapi.core.auto.WechatMerchantPaymentResult.read(t)?.let { receipt ->
+            return LocalParseResult(listOf(receipt.amountMinor), Direction.EXPENSE,
+                receipt.merchant, now, 0.55)
+        }
 
         val amounts = extractAmounts(t)
         if (amounts.isEmpty()) return null
@@ -350,16 +380,36 @@ object LocalTextParser {
         // 会劫持方向判断，2026-10-01 realme 上它把一笔收到的转账判成了支出。
         //
         // 顺序无所谓——两组词互不重叠，且都要在 [decideDirection] 之前剥干净。
+        // Keep character offsets: amountSpan below refers to the original screen text.
         val directionText = CHROME_LABELS
-            .fold(t.lowercase(Locale.ROOT)) { acc, w -> acc.replace(w, "") }
-            .replace("付款方式", "")
-            .replace("收款方式", "")
+            .fold(t.lowercase(Locale.ROOT)) { acc, w -> acc.replace(w, " ".repeat(w.length)) }
+            .replace("付款方式", "    ")
+            .replace("收款方式", "    ")
 
         val span = amountSpan(t)
         // 结构判据必须看**原始**文本：directionText 已经剥掉了「付款方式」，
         // 在它上面判「付款方式缺席」永远为真。
         val receivedShape = isReceivedMoneyShape(t)
-        val dir = if (span.isEmpty()) {
+        // OCR retains the signed header that Alipay accessibility sometimes drops.
+        // An explicit peer receipt sign outranks the missing-method income fallback.
+        val receiptLines=kapi.core.auto.ScreenFields.collapse(t.lines())
+        fun receiptField(key:String)=receiptLines.any {it==key || it.startsWith("$key：") || it.startsWith("$key:") || it.startsWith("$key ")}
+        val peerFields=receiptField("对方账户") || receiptField("红包说明")
+        val signedPeer=if(peerFields) receiptLines.take(8).singleOrNull {
+            Regex("^[+\\-−]\\s*(?:[¥￥]\\s*)?\\d[\\d,]*(?:\\.\\d{1,2})?(?:元)?$").matches(it)
+        }?.firstOrNull() else null
+        // Alipay can omit the visible +/- in accessibility. The account-role field
+        // belongs to the transaction; recommendation captions and nearby words do not.
+        val fieldDirection=if(peerFields && "账单详情" in receiptLines &&
+            receiptLines.any(kapi.core.auto.PaymentGate::isSettledStatusLine)) {
+            val incoming=receiptField("收款方式");val outgoing=receiptField("付款方式") || receiptField("支付方式")
+            if(incoming==outgoing)null else if(incoming)Direction.INCOME else Direction.EXPENSE
+        }else null
+        val dir = if(signedPeer!=null) {
+            if(signedPeer=='+') Direction.INCOME else Direction.EXPENSE
+        } else if(fieldDirection!=null) {
+            fieldDirection
+        } else if (span.isEmpty()) {
             decideDirection(directionText, 0, directionText.length, receivedShape)
         } else {
             decideDirection(directionText, span.first, span.last + 1, receivedShape)
@@ -377,7 +427,7 @@ object LocalTextParser {
             amountsMinor = amounts,
             direction = dir,
             merchant = merchant,
-            occurredAt = guessTime(t, now),
+            occurredAt = guessTime(t, now, dir),
             confidence = confidence,
         )
     }
@@ -407,15 +457,18 @@ object LocalTextParser {
      */
     private fun amountMatches(t: String): List<Pair<IntRange, Long>> {
         val out = LinkedHashMap<Long, IntRange>()
+        val candidateText = kapi.core.auto.ReceiptCurrency.maskReferences(t)
         for (p in AMOUNT_PATTERNS) {
-            for (m in p.findAll(t)) {
+            for (m in p.findAll(candidateText)) {
                 val g = m.groupValues.getOrNull(1) ?: continue
                 val money = Money.parse(g) ?: continue
                 if (!trustworthyLine(lineAt(t, m.range.first))) continue
                 if (!out.containsKey(money.minor)) out[money.minor] = m.range
             }
         }
-        return out.map { it.value to it.key }.sortedBy { (range, _) -> lineRank(t, range) }
+        val reconciled=kapi.core.auto.ReceiptAmountBreakdown.read(t)
+        return out.filter {reconciled==null || it.key==reconciled.paidMinor}
+            .map { it.value to it.key }.sortedBy { (range, _) -> lineRank(t, range) }
     }
 
     /**
@@ -463,8 +516,13 @@ object LocalTextParser {
         return Triple(line, prev, next)
     }
 
-    private fun extractAmounts(t: String): List<Long> =
-        amountMatches(t).map { it.second }.filter { it > 0 }.take(3)
+    private fun extractAmounts(t: String): List<Long> {
+        val candidates = amountMatches(t)
+        // 主金额为零时，不能跳过去拿说明里的未来扣款金额。支付宝先用后付的
+        // 零元关联订单会写「订单完成后再付款10.10元」，实际收支另有一笔账单。
+        if (candidates.firstOrNull()?.second == 0L) return emptyList()
+        return candidates.map { it.second }.filter { it > 0 }.take(3)
+    }
 
     /** [lineRank] 最高优先级（0 分）的行信号：说明这行说的是"这笔实付了多少"。 */
     private val AMOUNT_LINE_SIGNALS = listOf(
@@ -483,7 +541,7 @@ object LocalTextParser {
      * 等待对方确认收钱     ← 「当前状态」这个字段的**值**
      * 当前状态
      * -0.10               ← 金额
-     * 转账-转给橘生         ← 商户，在金额下面
+     * 转账-转给示例         ← 商户，在金额下面
      * ```
      *
      * 支付宝账单详情页：
@@ -527,27 +585,60 @@ object LocalTextParser {
         val target = amounts.firstOrNull() ?: return null
         val lines = t.lines().map { it.trim() }.filter { it.isNotEmpty() }
         if (lines.isEmpty()) return null
+        if(kapi.core.auto.WechatQrCounterparty.hasConflictingRecipients(t))return null
+        kapi.core.auto.WechatQrCounterparty.read(t)?.let { return it }
+        // A verified native cashier receipt names the recipient explicitly. This
+        // field is intentionally skipped by the generic near-amount heuristic.
+        kapi.core.auto.AlipayPaymentResult.canonicalText(t)?.let { receipt ->
+            kapi.core.auto.ScreenFields.valueNear(receipt.lines(), "收款方", null)
+                ?.let { candidate(it, 100) }?.let { return it }
+        }
+        // 明确的商户全称字段比金额邻居可靠；已验证的订单规范化也使用此字段。
+        val orientation = kapi.core.auto.ScreenFields.orientation(lines)
+        for (label in listOf("商户全称", "收款方全称", "商户名称", "商家名称")) {
+            kapi.core.auto.ScreenFields.valueNear(lines, label, orientation)
+                ?.let { candidate(it, 100, allowDigits = true) }?.let { return it }
+        }
 
         // 按**数值**定位金额行，见上面第 1 条。
         val idx = lines.indexOfFirst { line -> amountMatches(line).any { it.second == target } }
         if (idx < 0) return null
 
         // 先下后上，各看两行。顺序与窗口见上面第 2 条。
-        val order = listOf(idx + 1, idx + 2, idx - 1, idx - 2)
+        val order = listOf(idx + 1, idx - 1, idx + 2, idx - 2)
+        val namedBill = kapi.core.auto.PaymentId.authoritative(t) != null &&
+            kapi.core.auto.PaymentPageIdentity.isDetail(t) &&
+            (t.contains("支付方式") || t.contains("付款方式")) && kapi.core.auto.PaymentGate.hasStrongVerb(t)
+        // Collapsed marketplace bills omit transaction IDs and mask the seller
+        // title (e.g. tb**7). Only this restricted name shape may contain digits,
+        // backed by settled status, dated fields, payment method and actual product.
+        val maskedBill = kapi.core.auto.PaymentPageIdentity.isDetail(t) && orientation != null &&
+            (t.contains("支付方式") || t.contains("付款方式")) &&
+            lines.any(kapi.core.auto.PaymentGate::isSettledStatusLine) &&
+            !kapi.core.auto.NoteComposer.productText(t).isNullOrBlank()
+        val maskedName = Regex("""^[\p{L}][\p{L}\p{N}_·-]{0,10}\*{2,6}[\p{L}\p{N}_·-]{1,10}$""")
         for (i in order) {
             if (i !in lines.indices) continue
-            merchantAt(lines, i)?.let { return it }
+            merchantAt(lines, i, namedBill || (maskedBill && maskedName.matches(lines[i])))?.let { return it }
         }
         return null
     }
 
     /** 金额行前面那个前缀（`实付 ¥` 这种）先单独试一次。 */
-    private fun merchantAt(lines: List<String>, i: Int): String? {
-        candidate(lines[i]) ?: return null
+    private fun merchantAt(lines: List<String>, i: Int, allowDigits: Boolean = false): String? {
+        if(kapi.core.auto.MerchantName.belongsToMetadata(lines,i))return null
+        candidate(lines[i], allowDigits = allowDigits) ?: return null
         // 下一行是纯标签 ⇒ 这一行是那个字段的值，不是商户。见上面第 3 条。
-        if (lines.getOrNull(i + 1)?.let(::isPureLabelLine) == true) return null
-        return candidate(lines[i])
+        val next = lines.getOrNull(i + 1)
+        // A name immediately above an original-price/amount field cannot be
+        // that field's numeric value. Do not discard the genuine receipt heading
+        // and then fall through to merchant-profile advertising two rows away.
+        if (next != null && isPureLabelLine(next) && next !in NUMERIC_FIELD_LABELS) return null
+        return candidate(lines[i], allowDigits = allowDigits)
     }
+
+    private val NUMERIC_FIELD_LABELS = setOf("原价", "现价", "金额", "支付金额", "付款金额", "交易金额",
+        "消费金额", "商品金额", "实付", "实收", "订单金额", "合计", "总计", "优惠", "余额")
 
     /**
      * 整行**只有标签、没有值**。
@@ -623,13 +714,16 @@ object LocalTextParser {
 
     private val CURRENCY_CHARS = setOf('¥', '￥', '$', '元', '圆')
 
-    private fun candidate(raw: String): String? {
+    private fun candidate(raw: String, maxLength: Int = 24, allowDigits: Boolean = false): String? {
         var head = raw.trim().trim('-', '·', '|', ':', '：', '*', '=', ' ')
-        if (head.isEmpty()) return null
+        if (head.isEmpty() || head in setOf("计入收支","管理极速付款","主页","首页","查看更多","全部账单")) return null
+        if (kapi.core.auto.MerchantName.isInterfaceLabel(head)) return null
         // 含货币符号说明这只是金额的修饰语，不是商户名
         if (head.any { it in CURRENCY_CHARS }) return null
-        if (head.any { it.isDigit() }) return null
-        if (head.length !in 2..24) return null
+        if (head.any { it.isDigit() } && (!allowDigits || !head.any(Char::isLetter) ||
+                Regex("\\d{8,}|\\d{4}[-/年]|\\d{1,2}:\\d{2}").containsMatchIn(head) ||
+                kapi.core.auto.PaymentGate.hasAmount(head))) return null
+        if (head.length !in 2..maxLength) return null
         // 命中字段标签（含"实付 ¥"这种标签被货币符号切剩的情况）
         if (FIELD_LABELS.any { head.contains(it) }) return null
         // 状态行。"支付成功"这种词不含数字也不含货币符号，靠上面几条筛不掉
@@ -637,102 +731,7 @@ object LocalTextParser {
         return head
     }
 
-    /**
-     * 从「今天/昨天/03-15/2026-09-15」里取时间，取不到就用 [now]。
-     *
-     * ## 为什么不归到"今天中午"
-     *
-     * 早期版本在读不出时间时一律设成当天 12:00，理由是"避开零点边界"。这个理由
-     * 站不住，而后果是**静默丢账**：
-     *
-     *  - 15:30 的通知和 15:35 的另一笔，**时间戳完全相同**（都是当天 12:00）
-     *  - 自动记账的跨来源合并判据是"同额、同向、时间差 120 秒内"
-     *  - 于是**两笔真实的同额消费被合并成一笔**，用户少了一笔钱却毫无察觉
-     *
-     * 这是设备测试 `twoRealSameAmountPaymentsInDifferentAppsDoNotMerge` 逮到的，
-     * 而纯逻辑测试全绿——因为那些用例一次只解析一条。
-     *
-     * 所以这里保留 [now] 的**时分秒**：既然读不出准确时刻，用"事件发生的那一刻"
-     * 一定比"当天中午"更接近真相，而且它保住了先后顺序——而顺序正是去重和
-     * 合并判据赖以工作的东西。
-     */
-    /**
-     * `21:14` 或 `21:14:23`。允许中文冒号——账单页的「支付时间 21：14」两种都有。
-     */
-    private val CLOCK = Regex("""(?<!\d)(\d{1,2})[:：](\d{2})(?::(\d{2}))?(?!\d)""")
-
-    /**
-     * 只在日期**紧邻**的窗口里找时分秒，窗口是 [NEIGHBOR_CHARS] 个字符，先右后左。
-     *
-     * ## 为什么不能全段兜底
-     *
-     * 账单详情页整屏里除了「支付时间 2026年9月30日 21:14:23」，还有商户全称、
-     * 商品订单号、收单机构那一堆串。全段扫第一个 `xx:xx` 形态，取到的可能压根不是
-     * 交易时刻，而时间点正是去重和近重复合并赖以工作的锚——取错了等于凭空造了一笔
-     * 落在别处的消费。
-     *
-     * 窗口取 24 是够宽的：「支付时间 2026年9月30日 21:14:23」里日期和时刻之间
-     * 只隔一个空格；而「9月29日15:30」这种贴着的写法更是紧挨着。
-     */
-    private fun clockNear(t: String, dateStart: Int, dateEnd: Int): Triple<Int, Int, Int>? {
-        val right = t.substring(dateEnd.coerceIn(0, t.length)).take(NEIGHBOR_CHARS)
-        val left = t.substring(0, dateStart.coerceIn(0, t.length)).takeLast(NEIGHBOR_CHARS)
-        for (segment in listOf(right, left)) {
-            val m = CLOCK.find(segment) ?: continue
-            return Triple(
-                m.groupValues[1].toInt(),
-                m.groupValues[2].toInt(),
-                m.groupValues.getOrNull(3)?.toIntOrNull() ?: 0,
-            )
-        }
-        return null
-    }
-
-    /** 时分秒只在日期左右这么多个字符里找。理由见 [clockNear]。 */
-    private const val NEIGHBOR_CHARS = 24
-
-    private fun guessTime(t: String, now: Long): Long {
-        val cal = Calendar.getInstance().apply {
-            timeInMillis = now
-            set(Calendar.MILLISECOND, 0)
-        }
-
-        when {
-            t.contains("昨天") || t.contains("昨日") -> cal.add(Calendar.DAY_OF_YEAR, -1)
-            t.contains("前天") -> cal.add(Calendar.DAY_OF_YEAR, -2)
-            else -> {
-                Regex("""(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})""").find(t)?.let { m ->
-                    val (h, mi, s) = clockNear(t, m.range.first, m.range.last + 1)
-                        ?: Triple(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), 0)
-                    return runCatching {
-                        Calendar.getInstance().apply {
-                            timeInMillis = now
-                            clear()
-                            set(
-                                m.groupValues[1].toInt(),
-                                m.groupValues[2].toInt() - 1,
-                                m.groupValues[3].toInt(),
-                                h, mi, s,
-                            )
-                        }.timeInMillis
-                    }.getOrDefault(now)
-                }
-                Regex("""(?<!\d)(\d{1,2})[-/月](\d{1,2})日?(?!\d)""").find(t)?.let { m ->
-                    val mo = m.groupValues[1].toIntOrNull()
-                    val day = m.groupValues[2].toIntOrNull()
-                    if (mo != null && day != null && mo in 1..12 && day in 1..31) {
-                        cal.set(Calendar.MONTH, mo - 1)
-                        cal.set(Calendar.DAY_OF_MONTH, day)
-                        // 「9月29日15:30」这种贴着的写法，时分不能丢
-                        clockNear(t, m.range.first, m.range.last + 1)?.let { (h, mi, s) ->
-                            cal.set(Calendar.HOUR_OF_DAY, h)
-                            cal.set(Calendar.MINUTE, mi)
-                            cal.set(Calendar.SECOND, s)
-                        }
-                    }
-                }
-            }
-        }
-        return cal.timeInMillis
-    }
+    /** Resolve business time consistently; unknown clocks retain explicit review evidence. */
+    private fun guessTime(t: String, now: Long, direction: Direction): Long =
+        kapi.core.auto.TransactionTime.resolve(t,now,direction.name).selectedAt
 }

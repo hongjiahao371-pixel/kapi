@@ -21,9 +21,11 @@ data class LlmConfig(
     val baseUrl: String = "",
     val apiKey: String = "",
     val model: String = "",
-    /** 该模型是否支持图片输入。不支持时截图功能整体禁用，而不是逐张失败。 */
+    /** 保留旧配置序列化兼容；能力由实际识图测试判断，不再用此字段禁用。 */
     val supportsVision: Boolean = true,
     val timeoutMs: Int = 20_000,
+    /** 用户主动选择的账单及持仓截图跳过端侧 OCR；失败也不本地降级。 */
+    val cloudOnlyScreenshots: Boolean = false,
 ) {
     val isConfigured: Boolean
         get() = baseUrl.isNotBlank() && model.isNotBlank()
@@ -54,11 +56,9 @@ data class LlmConfig(
         }
     }
 
-    /** 聊天补全端点。容忍用户填了带 /v1 或不带、以及末尾多余的斜杠。 */
+    /** 旧方法名保留兼容；按接入地址解析实际协议与完整端点。 */
     fun chatCompletionsUrl(): String {
-        val trimmed = baseUrl.trimEnd('/')
-        return if (trimmed.endsWith("/chat/completions")) trimmed
-        else "$trimmed/chat/completions"
+        return VisionApi.endpoint(this).url
     }
 }
 
@@ -76,8 +76,9 @@ data class TransactionDraft(
     val note: String? = null,
     /** 模型自评置信度 0..1。低于阈值时 UI 应要求用户确认。 */
     val confidence: Double = 0.0,
+    val currency:String = "CNY",
 ) {
-    val isUsable: Boolean get() = amountMinor > 0
+    val isUsable: Boolean get() = amountMinor > 0 && currency=="CNY"
 }
 
 /** 识别来源。UI 要能告诉用户这一笔是模型认的还是本地规则认的。 */

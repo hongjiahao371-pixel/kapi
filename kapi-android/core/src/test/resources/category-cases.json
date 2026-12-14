@@ -1,0 +1,1285 @@
+[
+  {
+    "name": "coffee-machine",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：家用咖啡机\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/家电"
+  },
+  {
+    "name": "coffee-capsules",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：胶囊咖啡\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/咖啡茶饮"
+  },
+  {
+    "name": "milk-tea-shirt",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：奶茶色纯棉T恤\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/服饰"
+  },
+  {
+    "name": "bread-shoes",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：面包鞋运动鞋\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/服饰"
+  },
+  {
+    "name": "chocolate-lipstick",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：巧克力色口红\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/美妆"
+  },
+  {
+    "name": "phone-cover",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：手机壳\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "adult-toy",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：成人玩具\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物"
+  },
+  {
+    "name": "flower-cake",
+    "merchant": "某烘焙店",
+    "raw": "账单详情\n商品：鲜花饼\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/烘焙"
+  },
+  {
+    "name": "beef-noodles",
+    "merchant": "某小店",
+    "raw": "账单详情\n商品：兰州牛肉面\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/正餐"
+  },
+  {
+    "name": "claypot-rice",
+    "merchant": "某小店",
+    "raw": "账单详情\n商品：煲仔饭\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/正餐"
+  },
+  {
+    "name": "flowers",
+    "merchant": "花店",
+    "raw": "账单详情\n商品：鲜花花束\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "人情/礼物"
+  },
+  {
+    "name": "food-basket",
+    "merchant": "某商店",
+    "raw": "账单详情\n商品：咖啡、面包\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮"
+  },
+  {
+    "name": "clothes-digital",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：蓝牙耳机、纯棉短袖\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物"
+  },
+  {
+    "name": "mixed-basket",
+    "merchant": "盒马",
+    "raw": "账单详情\n商品：猫粮、洗衣液\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "mixed-basket-same-meal",
+    "merchant": "美团",
+    "raw": "账单详情\n商品：牛肉面、煲仔饭\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/正餐"
+  },
+  {
+    "name": "model-name",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：ESP32-P4开发板\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "pet-food",
+    "merchant": "某店",
+    "raw": "账单详情\n商品：宠物冻干主粮\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "宠物/口粮"
+  },
+  {
+    "name": "detergent",
+    "merchant": "某店",
+    "raw": "账单详情\n商品：洗衣液\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "日用/清洁"
+  },
+  {
+    "name": "housekeeping",
+    "merchant": "某家政公司",
+    "raw": "账单详情\n商品：家政保洁服务\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "日用/清洁"
+  },
+  {
+    "name": "repair-phone",
+    "merchant": "某维修店",
+    "raw": "账单详情\n商品：手机维修\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "printing-part",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：3D打印机配件\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "textbook",
+    "merchant": "某出版社",
+    "raw": "账单详情\n商品：小学教辅教材\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "教育/书籍文具"
+  },
+  {
+    "name": "broadband",
+    "merchant": "中国移动",
+    "raw": "账单详情\n商品：宽带续费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "居住/宽带"
+  },
+  {
+    "name": "mobile-carrier",
+    "merchant": "中国移动",
+    "raw": "账单详情\n商品：通信缴费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "通讯/话费"
+  },
+  {
+    "name": "unknown-membership",
+    "merchant": "某某有限公司",
+    "raw": "账单详情\n商品：超级会员自动续费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "unknown-recharge",
+    "merchant": "某某有限公司",
+    "raw": "账单详情\n商品：充值100元\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "keeper",
+    "merchant": "某店",
+    "raw": "账单详情\n商品：Keeper工具授权\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "steam",
+    "merchant": "某店",
+    "raw": "账单详情\n商品：Steam钱包充值\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "娱乐/游戏"
+  },
+  {
+    "name": "property",
+    "merchant": "某公司",
+    "raw": "账单详情\n商品：物业费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "居住/物业"
+  },
+  {
+    "name": "baby",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：纸尿裤\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "育儿/奶粉尿布"
+  },
+  {
+    "name": "medical",
+    "merchant": "某医院",
+    "raw": "账单详情\n商品：门诊挂号\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "医疗"
+  },
+  {
+    "name": "refund",
+    "merchant": "某商店",
+    "raw": "账单详情\n商品：退款到账\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": true,
+    "expected": "退款"
+  },
+  {
+    "name": "salary",
+    "merchant": "某公司",
+    "raw": "账单详情\n商品：工资代发\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": true,
+    "expected": "工资"
+  },
+  {
+    "name": "income-unknown",
+    "merchant": "朋友",
+    "raw": "账单详情\n商品：收款\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": true,
+    "expected": null
+  },
+  {
+    "name": "transfer-nickname",
+    "merchant": "加油咖啡朋友",
+    "raw": "转账-转给加油咖啡朋友\n转账说明\n日常往来",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "provider-noise",
+    "merchant": "某某有限公司",
+    "raw": "商品：支付服务\n付款方式：咖啡联名信用卡\n收单机构：火锅支付有限公司\n为您推荐\n餐厅套餐",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "alipay-broad-food",
+    "merchant": "某公司",
+    "raw": "商品：美团收银1234\n账单分类：餐饮美食\n付款方式：零钱",
+    "income": false,
+    "expected": "餐饮"
+  },
+  {
+    "name": "prior-accuracy-0",
+    "merchant": "深圳市腾讯计算机系统有限公司",
+    "raw": "商品：腾讯文档超级会员业务自动续费31天\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "其他/软件服务"
+  },
+  {
+    "name": "prior-accuracy-1",
+    "merchant": "腾讯",
+    "raw": "商品：腾讯视频VIP会员\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "娱乐/会员"
+  },
+  {
+    "name": "prior-accuracy-2",
+    "merchant": "MiniMax",
+    "raw": "商品：MiniMax API充值\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "其他/软件服务"
+  },
+  {
+    "name": "prior-accuracy-3",
+    "merchant": "MiniMax",
+    "raw": "商品：MiniMax月度订阅\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "其他/软件服务"
+  },
+  {
+    "name": "prior-accuracy-4",
+    "merchant": "OpenAI",
+    "raw": "商品：ChatGPT Plus订阅\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "其他/软件服务"
+  },
+  {
+    "name": "prior-accuracy-5",
+    "merchant": "金山办公",
+    "raw": "商品：WPS超级会员\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "其他/软件服务"
+  },
+  {
+    "name": "prior-accuracy-6",
+    "merchant": "Apple",
+    "raw": "商品：Apple Music订阅\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "娱乐/会员"
+  },
+  {
+    "name": "prior-accuracy-7",
+    "merchant": "Apple",
+    "raw": "商品：iCloud云存储订阅\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "其他/软件服务"
+  },
+  {
+    "name": "prior-accuracy-8",
+    "merchant": "山姆会员商店",
+    "raw": "商品：山姆会员年费\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "日用/超市"
+  },
+  {
+    "name": "prior-accuracy-9",
+    "merchant": "健身房",
+    "raw": "商品：健身会员年卡\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "娱乐/运动健身"
+  },
+  {
+    "name": "prior-accuracy-10",
+    "merchant": "小佩",
+    "raw": "商品：宠物会员订阅\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "宠物"
+  },
+  {
+    "name": "prior-accuracy-11",
+    "merchant": "某某有限公司",
+    "raw": "商品：超级会员自动续费\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "prior-accuracy-12",
+    "merchant": "某某有限公司",
+    "raw": "商品：月度订阅\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "prior-accuracy-13",
+    "merchant": "淘宝",
+    "raw": "商品：猫玩具逗猫棒\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "宠物/宠物用品"
+  },
+  {
+    "name": "prior-accuracy-14",
+    "merchant": "京东",
+    "raw": "商品：宠物冻干主粮\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "宠物/口粮"
+  },
+  {
+    "name": "prior-accuracy-15",
+    "merchant": "某某有限公司",
+    "raw": "商品：宠物维生素保健品\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "宠物"
+  },
+  {
+    "name": "prior-accuracy-16",
+    "merchant": "京东",
+    "raw": "商品：沐浴露洗发水套装\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "日用/个护"
+  },
+  {
+    "name": "prior-accuracy-17",
+    "merchant": "优衣库",
+    "raw": "商品：纯棉短袖T恤\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "购物/服饰"
+  },
+  {
+    "name": "prior-accuracy-18",
+    "merchant": "微雪**店",
+    "raw": "商品：ESP32-P4开发板\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "prior-accuracy-19",
+    "merchant": "美团",
+    "raw": "商品：鸡公煲套餐\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "餐饮/正餐"
+  },
+  {
+    "name": "prior-accuracy-20",
+    "merchant": "某店",
+    "raw": "商品：Keep年卡\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "娱乐/运动健身"
+  },
+  {
+    "name": "prior-accuracy-21",
+    "merchant": "某店",
+    "raw": "商品：Keeper工具授权\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "prior-accuracy-22",
+    "merchant": "某店",
+    "raw": "商品：Steam钱包充值\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "娱乐/游戏"
+  },
+  {
+    "name": "prior-accuracy-23",
+    "merchant": "某店",
+    "raw": "商品：Streamer Pro授权\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "bus",
+    "merchant": "公交公司",
+    "raw": "商品：公交乘车码\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "交通/公共交通"
+  },
+  {
+    "name": "toll",
+    "merchant": "道路公司",
+    "raw": "商品：ETC通行费\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "交通/过路费"
+  },
+  {
+    "name": "carwash",
+    "merchant": "汽车服务中心",
+    "raw": "商品：洗车\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "交通/车辆保养"
+  },
+  {
+    "name": "gas",
+    "merchant": "昆仑燃气",
+    "raw": "商品：燃气费\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "居住/水电燃气"
+  },
+  {
+    "name": "hotel",
+    "merchant": "某商户",
+    "raw": "商品：酒店住宿\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "旅行/酒店住宿"
+  },
+  {
+    "name": "kindergarten",
+    "merchant": "某学校",
+    "raw": "商品：幼儿园学费\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "育儿/幼教学费"
+  },
+  {
+    "name": "film",
+    "merchant": "某商城",
+    "raw": "商品：电影票\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "娱乐/电影"
+  },
+  {
+    "name": "flowershop",
+    "merchant": "某公司",
+    "raw": "商品：礼物鲜花\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "人情/礼物"
+  },
+  {
+    "name": "salary-bank",
+    "merchant": "某公司",
+    "raw": "商品：工资代发\n付款方式：交通银行信用卡",
+    "income": true,
+    "expected": "工资"
+  },
+  {
+    "name": "bonus",
+    "merchant": "某公司",
+    "raw": "商品：年终奖\n付款方式：交通银行信用卡",
+    "income": true,
+    "expected": "奖金"
+  },
+  {
+    "name": "side-job",
+    "merchant": "某公司",
+    "raw": "商品：稿费\n付款方式：交通银行信用卡",
+    "income": true,
+    "expected": "兼职"
+  },
+  {
+    "name": "reimbursement",
+    "merchant": "某公司",
+    "raw": "商品：差旅报销\n付款方式：交通银行信用卡",
+    "income": true,
+    "expected": "报销"
+  },
+  {
+    "name": "interest",
+    "merchant": "某机构",
+    "raw": "商品：利息收益\n付款方式：交通银行信用卡",
+    "income": true,
+    "expected": "理财"
+  },
+  {
+    "name": "packet",
+    "merchant": "某朋友",
+    "raw": "商品：生日红包\n付款方式：交通银行信用卡",
+    "income": true,
+    "expected": "红包"
+  },
+  {
+    "name": "unknown-transfer-income",
+    "merchant": "加油朋友",
+    "raw": "对方账户：加油朋友\n商品说明：转账收款",
+    "income": true,
+    "expected": null
+  },
+  {
+    "name": "qr-purpose-unknown",
+    "merchant": "加油咖啡朋友",
+    "raw": "交易详情\n扫二维码付款-给加油咖啡朋友\n当前状态：支付成功\n支付方式：零钱\n转账单号：10001073012026101300000001",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "reverse-goods",
+    "merchant": "京东",
+    "raw": "蓝牙耳机\n商品\n零钱\n付款方式\n2026-10-13 12:00:00\n支付时间",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "merchant-meal-retained-regression",
+    "merchant": "大米先生",
+    "raw": "商品：称重午餐\n付款方式：交通银行信用卡",
+    "income": false,
+    "expected": "餐饮/正餐"
+  },
+  {
+    "name": "broad-food-fallback",
+    "merchant": "美团",
+    "raw": "商品：外卖餐饮",
+    "income": false,
+    "expected": "餐饮"
+  },
+  {
+    "name": "expanded-01",
+    "merchant": "某小店",
+    "raw": "账单详情\n商品：豆浆油条早餐套餐\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/早餐",
+    "group": "早餐",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-02",
+    "merchant": "某小店",
+    "raw": "账单详情\n商品：麻婆豆腐米饭套餐\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/正餐",
+    "group": "正餐",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-03",
+    "merchant": "某小店",
+    "raw": "账单详情\n商品：鱼香肉丝盖饭\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/正餐",
+    "group": "正餐",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-04",
+    "merchant": "某小店",
+    "raw": "账单详情\n商品：番茄鸡蛋面\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/正餐",
+    "group": "正餐",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-05",
+    "merchant": "某小店",
+    "raw": "账单详情\n商品：自助餐单人券\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/正餐",
+    "group": "正餐",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-06",
+    "merchant": "某小店",
+    "raw": "账单详情\n商品：串串香双人套餐\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/火锅",
+    "group": "火锅",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-07",
+    "merchant": "某小店",
+    "raw": "账单详情\n商品：生日蛋糕\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/烘焙",
+    "group": "烘焙",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-08",
+    "merchant": "某小店",
+    "raw": "账单详情\n商品：薯片坚果组合装\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/零食",
+    "group": "零食",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-09",
+    "merchant": "某小店",
+    "raw": "账单详情\n商品：鲜果果切拼盘\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/水果",
+    "group": "水果",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-10",
+    "merchant": "某小店",
+    "raw": "账单详情\n商品：拿铁咖啡\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "餐饮/咖啡茶饮",
+    "group": "茶饮",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-11",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：家庭自来水缴费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "居住/水电燃气",
+    "group": "水电",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-12",
+    "merchant": "中国电信",
+    "raw": "账单详情\n商品：家庭宽带续费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "居住/宽带",
+    "group": "宽带",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-13",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：十月房租\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "居住/房租",
+    "group": "房租",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-14",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：小区物业费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "居住/物业",
+    "group": "物业",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-15",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：中国移动手机话费充值\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "通讯/话费",
+    "group": "话费",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-16",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：顺丰寄件运费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "通讯/快递",
+    "group": "快递",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-17",
+    "merchant": "高德打车",
+    "raw": "账单详情\n商品：网约车订单\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "交通/打车",
+    "group": "打车",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-18",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：公交乘车码扣款\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "交通/公共交通",
+    "group": "公交",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-19",
+    "merchant": "铁路12306",
+    "raw": "账单详情\n商品：高铁火车票\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "交通/火车",
+    "group": "火车",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-20",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：航空机票\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "交通/飞机",
+    "group": "飞机",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-21",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：停车费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "交通/停车",
+    "group": "停车",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-22",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：汽车洗车服务\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "交通/车辆保养",
+    "group": "保养",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-23",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：ETC通行费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "交通/过路费",
+    "group": "高速",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-24",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：共享单车骑行\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "交通/共享单车",
+    "group": "单车",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-25",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：汽油加油\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "交通/加油",
+    "group": "加油",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-26",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：民宿住宿\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "旅行/酒店住宿",
+    "group": "住宿",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-27",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：景区门票\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "旅行/景点门票",
+    "group": "景点",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-28",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：婴儿纸尿裤\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "育儿/奶粉尿布",
+    "group": "儿童",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-29",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：幼儿园学费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "育儿/幼教学费",
+    "group": "儿童",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-30",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：儿童绘本\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "育儿/玩具绘本",
+    "group": "儿童",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-31",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：儿童医院挂号\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "育儿/儿童医疗",
+    "group": "儿童",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-32",
+    "merchant": "拼多多",
+    "raw": "账单详情\n商品：儿童运动鞋\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "育儿",
+    "group": "衣物",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-33",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：奶茶色毛衣\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/服饰",
+    "group": "衣物",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-34",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：蓝牙耳机\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/数码",
+    "group": "数码",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-35",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：电视游戏手柄\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/数码",
+    "group": "数码",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-36",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：电饭煲\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/家电",
+    "group": "家电",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-37",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：豆浆机\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/家电",
+    "group": "家电",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-38",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：面包机\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/家电",
+    "group": "家电",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-39",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：宠物图案沙发套收纳袋\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/家居",
+    "group": "家居",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-40",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：樱桃色唇釉\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "购物/美妆",
+    "group": "美妆",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-41",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：儿童沐浴露\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "日用/个护",
+    "group": "个护",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-42",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：洗衣液\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "日用/清洁",
+    "group": "清洁",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-43",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：洗衣机清洁剂\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "日用/清洁",
+    "group": "清洁",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-44",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：咖啡机除垢清洁剂\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "日用/清洁",
+    "group": "清洁",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-45",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：犬用体内驱虫药\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "宠物/宠物医疗",
+    "group": "宠物",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-46",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：猫粮冻干\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "宠物/口粮",
+    "group": "宠物",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-47",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：猫咪洗护服务\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "宠物/宠物服务",
+    "group": "宠物",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-48",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：Steam游戏充值\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "娱乐/游戏",
+    "group": "游戏",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-49",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：电影票\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "娱乐/电影",
+    "group": "电影",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-50",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：话剧演出票\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "娱乐/演出",
+    "group": "演出",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-51",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：瑜伽健身年卡\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "娱乐/运动健身",
+    "group": "健身",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-52",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：腾讯会议会员\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "其他/软件服务",
+    "group": "软件",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-53",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：腾讯视频VIP\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "娱乐/会员",
+    "group": "影音",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-54",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：阿莫西林胶囊\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "医疗/药品",
+    "group": "医疗",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-55",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：洗牙补牙\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "医疗/口腔",
+    "group": "医疗",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-56",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：成人维生素片\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "医疗/保健",
+    "group": "保健",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-57",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：四六级考试费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "教育/考试",
+    "group": "教育",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-58",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：高数教材\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "教育/书籍文具",
+    "group": "教育",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-59",
+    "merchant": "某服务商",
+    "raw": "账单详情\n红包说明：生日红包\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "人情/红包",
+    "group": "红包",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-60",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：鲜花花束\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "人情/礼物",
+    "group": "礼物",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-61",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：银行转账手续费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "其他/手续费",
+    "group": "手续费",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-62",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：交通违章罚款\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": "其他/罚款",
+    "group": "罚款",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-63",
+    "merchant": "某有限公司",
+    "raw": "账单详情\n商品：会员自动续费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": null,
+    "group": "模糊",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-64",
+    "merchant": "某有限公司",
+    "raw": "账单详情\n商品：商户消费\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": null,
+    "group": "模糊",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-65",
+    "merchant": "某有限公司",
+    "raw": "账单详情\n商品：收款服务\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": null,
+    "group": "模糊",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-66",
+    "merchant": "某有限公司",
+    "raw": "账单详情\n商品：商品支付\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": null,
+    "group": "模糊",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-67",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：Keeper工具许可\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": null,
+    "group": "伪品牌",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-68",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：Streamer视频工具\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00",
+    "income": false,
+    "expected": null,
+    "group": "伪品牌",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-69",
+    "merchant": "某有限公司",
+    "raw": "账单详情\n商品：支付订单\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00\n收单机构：火锅加油科技有限公司\n为您推荐\n咖啡套餐\n买药",
+    "income": false,
+    "expected": null,
+    "group": "噪音",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-70",
+    "merchant": "某有限公司",
+    "raw": "账单详情\n商品：采购结算\n付款方式：交通银行信用卡\n支付时间：2026-10-13 12:00:00\n收单机构：火锅加油科技有限公司\n为您推荐\n咖啡套餐\n买药",
+    "income": false,
+    "expected": null,
+    "group": "噪音",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-income-0",
+    "merchant": "公司",
+    "raw": "商品：工资代发",
+    "income": true,
+    "expected": "工资",
+    "group": "收入及往来",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-income-1",
+    "merchant": "公司",
+    "raw": "商品：年终奖金",
+    "income": true,
+    "expected": "奖金",
+    "group": "收入及往来",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-income-2",
+    "merchant": "公司",
+    "raw": "商品：稿费劳务报酬",
+    "income": true,
+    "expected": "兼职",
+    "group": "收入及往来",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-income-3",
+    "merchant": "公司",
+    "raw": "商品：差旅报销",
+    "income": true,
+    "expected": "报销",
+    "group": "收入及往来",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-income-4",
+    "merchant": "基金平台",
+    "raw": "商品：基金分红收益",
+    "income": true,
+    "expected": "理财",
+    "group": "收入及往来",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-income-5",
+    "merchant": "淘宝",
+    "raw": "退款成功\n退款方式：余额\n商品：电饭煲",
+    "income": true,
+    "expected": "退款",
+    "group": "收入及往来",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-income-6",
+    "merchant": "公司",
+    "raw": "商品：普通转入",
+    "income": true,
+    "expected": null,
+    "group": "收入及往来",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "expanded-income-7",
+    "merchant": "朋友咖啡",
+    "raw": "转账-转给朋友咖啡\n对方账户：朋友\n转账说明：早餐",
+    "income": true,
+    "expected": null,
+    "group": "收入及往来",
+    "source": "人工编写的日常消费与易混淆场景"
+  },
+  {
+    "name": "wechat-medical-debit-product",
+    "merchant": "腾讯微保",
+    "raw": "账单详情\n商品：微医保·百万医疗险(普惠版)-代扣\n当前状态：支付成功\n支付时间：2026-10-06 11:41:45",
+    "income": false,
+    "expected": "医疗/保险"
+  },
+  {
+    "name": "wechat-medical-debit-ocr-title",
+    "merchant": "腾讯訊微保",
+    "raw": "账单详情\n商品：微医保·百万医疗险(普惠版)\n当前状态：支付成功\n支付时间：2026-10-06 11:41:45",
+    "income": false,
+    "expected": "医疗/保险"
+  },
+  {
+    "name": "medical-critical-illness-premium",
+    "merchant": "服务商",
+    "raw": "账单详情\n商品：重疾险每月续费\n当前状态：支付成功\n支付时间：2026-10-06 11:41:45",
+    "income": false,
+    "expected": "医疗/保险"
+  }
+]

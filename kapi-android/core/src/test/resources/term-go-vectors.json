@@ -1,0 +1,54 @@
+{
+  "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIu+9Xdx2WYCD8uin/HwWkisKPFUJzd6DyeIK5YGzL57/I6gIMHi7y7j2gYUSOGUmfnlxlnBjNuRIQxfmb84x2g==",
+  "synthetic": true,
+  "vectors": [
+    {
+      "name": "created",
+      "id": "2d07f508f095713e205feeae12ee0631",
+      "nonce": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "response": "{\"id\":\"2d07f508f095713e205feeae12ee0631\",\"product_id\":\"guizhang-pro-monthly-v2\",\"platform\":\"android\",\"channel\":\"wechat\",\"amount_minor\":690,\"currency\":\"CNY\",\"state\":\"CREATED\",\"created_at\":1793577600,\"expires_at\":1793579400,\"checkout\":{\"kind\":\"redirect\",\"value\":\"https://example.invalid/checkout\"},\"entitlement_proof\":\"GZO2.eyJhbW91bnRfbWlub3IiOjY5MCwiY2hhbm5lbCI6IndlY2hhdCIsImNoZWNrb3V0X3NoYTI1NiI6Ijk3NDBmMWU2ZmJmZjI3ZTY4MDU5YjRmZDVhYjgxZWZmNDAwODVkZGFjNDdkMWExOGFhMzYxNGQ3YmI0MmFjNmUiLCJjdXJyZW5jeSI6IkNOWSIsImVudGl0bGVtZW50X3JldmlzaW9uIjoxLCJpZCI6IjJkMDdmNTA4ZjA5NTcxM2UyMDVmZWVhZTEyZWUwNjMxIiwiaXNzdWVkX2F0IjoxNzkzNTc3NjAwLCJub25jZSI6ImJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIiwicGVybWFuZW50IjpmYWxzZSwicGxhdGZvcm0iOiJhbmRyb2lkIiwicHJvZHVjdF9pZCI6Imd1aXpoYW5nLXByby1tb250aGx5LXYyIiwicmV2aXNpb24iOjEsInNjb3BlIjoiNjZjY2YzZmVmMTQzZGEzMWZmNGVjNDFiY2U4ZTMyOTdkZWJhZDBjNjAyZjE1N2JhM2IyNjYzMWM0Y2QyNTkyNSIsInN0YXRlIjoiQ1JFQVRFRCIsInZhbGlkX3VudGlsIjowfQ.MEQCIDwjsvSlDnmjxTNjBm4Imw8BL_0EN5wu8BKCoHQfT2ZXAiAUDTe2e1Lf0VgUl2SMSrw66GOFZ_fGGNJsBwo_nnW44g\"}",
+      "permanent": false,
+      "valid_until": 0
+    },
+    {
+      "name": "monthly_paid",
+      "id": "2d07f508f095713e205feeae12ee0631",
+      "nonce": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "response": "{\"id\":\"2d07f508f095713e205feeae12ee0631\",\"product_id\":\"guizhang-pro-monthly-v2\",\"platform\":\"android\",\"channel\":\"wechat\",\"amount_minor\":690,\"currency\":\"CNY\",\"state\":\"PAID\",\"created_at\":1793577600,\"expires_at\":1793579400,\"checkout\":{\"kind\":\"redirect\",\"value\":\"https://example.invalid/checkout\"},\"entitlement_proof\":\"GZO2.eyJhbW91bnRfbWlub3IiOjY5MCwiY2hhbm5lbCI6IndlY2hhdCIsImNoZWNrb3V0X3NoYTI1NiI6Ijk3NDBmMWU2ZmJmZjI3ZTY4MDU5YjRmZDVhYjgxZWZmNDAwODVkZGFjNDdkMWExOGFhMzYxNGQ3YmI0MmFjNmUiLCJjdXJyZW5jeSI6IkNOWSIsImVudGl0bGVtZW50X3JldmlzaW9uIjoyLCJpZCI6IjJkMDdmNTA4ZjA5NTcxM2UyMDVmZWVhZTEyZWUwNjMxIiwiaXNzdWVkX2F0IjoxNzkzNTc3NjAwLCJub25jZSI6ImJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIiwicGVybWFuZW50IjpmYWxzZSwicGxhdGZvcm0iOiJhbmRyb2lkIiwicHJvZHVjdF9pZCI6Imd1aXpoYW5nLXByby1tb250aGx5LXYyIiwicmV2aXNpb24iOjIsInNjb3BlIjoiNjZjY2YzZmVmMTQzZGEzMWZmNGVjNDFiY2U4ZTMyOTdkZWJhZDBjNjAyZjE1N2JhM2IyNjYzMWM0Y2QyNTkyNSIsInN0YXRlIjoiUEFJRCIsInZhbGlkX3VudGlsIjoxNzk2MjU2MDAwfQ.MEUCIQC7VGfVKpr7su8Smr8i4eR7Ic_Nug5vFzJbhEhKWckWfAIgQYquQ07n2fcL4xqPoEzHz9J1YuR6ESfF9bn-UOM24m0\"}",
+      "permanent": false,
+      "valid_until": 1796256000
+    },
+    {
+      "name": "yearly_renewed",
+      "id": "7840aea5127f0552da30d5c2c9c46a7a",
+      "nonce": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "response": "{\"id\":\"7840aea5127f0552da30d5c2c9c46a7a\",\"product_id\":\"guizhang-pro-yearly-v2\",\"platform\":\"android\",\"channel\":\"wechat\",\"amount_minor\":6900,\"currency\":\"CNY\",\"state\":\"PAID\",\"created_at\":1794009600,\"expires_at\":1794011400,\"checkout\":{\"kind\":\"redirect\",\"value\":\"https://example.invalid/checkout\"},\"entitlement_proof\":\"GZO2.eyJhbW91bnRfbWlub3IiOjY5MDAsImNoYW5uZWwiOiJ3ZWNoYXQiLCJjaGVja291dF9zaGEyNTYiOiI5NzQwZjFlNmZiZmYyN2U2ODA1OWI0ZmQ1YWI4MWVmZjQwMDg1ZGRhYzQ3ZDFhMThhYTM2MTRkN2JiNDJhYzZlIiwiY3VycmVuY3kiOiJDTlkiLCJlbnRpdGxlbWVudF9yZXZpc2lvbiI6NCwiaWQiOiI3ODQwYWVhNTEyN2YwNTUyZGEzMGQ1YzJjOWM0NmE3YSIsImlzc3VlZF9hdCI6MTc5NDAwOTYwMCwibm9uY2UiOiJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsInBlcm1hbmVudCI6ZmFsc2UsInBsYXRmb3JtIjoiYW5kcm9pZCIsInByb2R1Y3RfaWQiOiJndWl6aGFuZy1wcm8teWVhcmx5LXYyIiwicmV2aXNpb24iOjIsInNjb3BlIjoiNjZjY2YzZmVmMTQzZGEzMWZmNGVjNDFiY2U4ZTMyOTdkZWJhZDBjNjAyZjE1N2JhM2IyNjYzMWM0Y2QyNTkyNSIsInN0YXRlIjoiUEFJRCIsInZhbGlkX3VudGlsIjoxODI3NzkyMDAwfQ.MEYCIQCAKB7x3WYUTHUbyZIWOdcYO7IId0WmhV_6OdguvShpegIhAOtgktv9zy0S6Hsmgmaypln-zgEZKktm6jq9RSSABL-1\"}",
+      "permanent": false,
+      "valid_until": 1827792000
+    },
+    {
+      "name": "first_refunded",
+      "id": "2d07f508f095713e205feeae12ee0631",
+      "nonce": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "response": "{\"id\":\"2d07f508f095713e205feeae12ee0631\",\"product_id\":\"guizhang-pro-monthly-v2\",\"platform\":\"android\",\"channel\":\"wechat\",\"amount_minor\":690,\"currency\":\"CNY\",\"state\":\"REFUNDED\",\"created_at\":1793577600,\"expires_at\":1793579400,\"checkout\":{\"kind\":\"redirect\",\"value\":\"https://example.invalid/checkout\"},\"entitlement_proof\":\"GZO2.eyJhbW91bnRfbWlub3IiOjY5MCwiY2hhbm5lbCI6IndlY2hhdCIsImNoZWNrb3V0X3NoYTI1NiI6Ijk3NDBmMWU2ZmJmZjI3ZTY4MDU5YjRmZDVhYjgxZWZmNDAwODVkZGFjNDdkMWExOGFhMzYxNGQ3YmI0MmFjNmUiLCJjdXJyZW5jeSI6IkNOWSIsImVudGl0bGVtZW50X3JldmlzaW9uIjo1LCJpZCI6IjJkMDdmNTA4ZjA5NTcxM2UyMDVmZWVhZTEyZWUwNjMxIiwiaXNzdWVkX2F0IjoxNzk0MDA5NjAwLCJub25jZSI6ImJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIiwicGVybWFuZW50IjpmYWxzZSwicGxhdGZvcm0iOiJhbmRyb2lkIiwicHJvZHVjdF9pZCI6Imd1aXpoYW5nLXByby1tb250aGx5LXYyIiwicmV2aXNpb24iOjMsInNjb3BlIjoiNjZjY2YzZmVmMTQzZGEzMWZmNGVjNDFiY2U4ZTMyOTdkZWJhZDBjNjAyZjE1N2JhM2IyNjYzMWM0Y2QyNTkyNSIsInN0YXRlIjoiUkVGVU5ERUQiLCJ2YWxpZF91bnRpbCI6MTgyNTU0NTYwMH0.MEUCIBvHCUxboABk1QHDVUSC6JOI81pfr0sS044UVYsPF0nZAiEAqLU8N9HMq2hued7FhQk8FF0JXA-P96zcCU_oBKwtcFg\"}",
+      "permanent": false,
+      "valid_until": 1825545600
+    },
+    {
+      "name": "all_refunded",
+      "id": "7840aea5127f0552da30d5c2c9c46a7a",
+      "nonce": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "response": "{\"id\":\"7840aea5127f0552da30d5c2c9c46a7a\",\"product_id\":\"guizhang-pro-yearly-v2\",\"platform\":\"android\",\"channel\":\"wechat\",\"amount_minor\":6900,\"currency\":\"CNY\",\"state\":\"REFUNDED\",\"created_at\":1794009600,\"expires_at\":1794011400,\"checkout\":{\"kind\":\"redirect\",\"value\":\"https://example.invalid/checkout\"},\"entitlement_proof\":\"GZO2.eyJhbW91bnRfbWlub3IiOjY5MDAsImNoYW5uZWwiOiJ3ZWNoYXQiLCJjaGVja291dF9zaGEyNTYiOiI5NzQwZjFlNmZiZmYyN2U2ODA1OWI0ZmQ1YWI4MWVmZjQwMDg1ZGRhYzQ3ZDFhMThhYTM2MTRkN2JiNDJhYzZlIiwiY3VycmVuY3kiOiJDTlkiLCJlbnRpdGxlbWVudF9yZXZpc2lvbiI6NiwiaWQiOiI3ODQwYWVhNTEyN2YwNTUyZGEzMGQ1YzJjOWM0NmE3YSIsImlzc3VlZF9hdCI6MTc5NDAwOTYwMCwibm9uY2UiOiJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsInBlcm1hbmVudCI6ZmFsc2UsInBsYXRmb3JtIjoiYW5kcm9pZCIsInByb2R1Y3RfaWQiOiJndWl6aGFuZy1wcm8teWVhcmx5LXYyIiwicmV2aXNpb24iOjMsInNjb3BlIjoiNjZjY2YzZmVmMTQzZGEzMWZmNGVjNDFiY2U4ZTMyOTdkZWJhZDBjNjAyZjE1N2JhM2IyNjYzMWM0Y2QyNTkyNSIsInN0YXRlIjoiUkVGVU5ERUQiLCJ2YWxpZF91bnRpbCI6MH0.MEUCIBPZA6P2WzAuDXhp183SjSqQxLcw7RlglK1nzMQQnQf3AiEAnJXimZWWJPUUj06jM-Y3Yi6h4FK5em1ntiW266y4VeA\"}",
+      "permanent": false,
+      "valid_until": 0
+    },
+    {
+      "name": "lifetime_paid",
+      "id": "0f980c75bb55f69446c965415a58f7c2",
+      "nonce": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "response": "{\"id\":\"0f980c75bb55f69446c965415a58f7c2\",\"product_id\":\"guizhang-pro-lifetime-v2\",\"platform\":\"android\",\"channel\":\"wechat\",\"amount_minor\":9900,\"currency\":\"CNY\",\"state\":\"PAID\",\"created_at\":1794009600,\"expires_at\":1794011400,\"checkout\":{\"kind\":\"redirect\",\"value\":\"https://example.invalid/checkout\"},\"entitlement_proof\":\"GZO2.eyJhbW91bnRfbWlub3IiOjk5MDAsImNoYW5uZWwiOiJ3ZWNoYXQiLCJjaGVja291dF9zaGEyNTYiOiI5NzQwZjFlNmZiZmYyN2U2ODA1OWI0ZmQ1YWI4MWVmZjQwMDg1ZGRhYzQ3ZDFhMThhYTM2MTRkN2JiNDJhYzZlIiwiY3VycmVuY3kiOiJDTlkiLCJlbnRpdGxlbWVudF9yZXZpc2lvbiI6MiwiaWQiOiIwZjk4MGM3NWJiNTVmNjk0NDZjOTY1NDE1YTU4ZjdjMiIsImlzc3VlZF9hdCI6MTc5NDAwOTYwMCwibm9uY2UiOiJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsInBlcm1hbmVudCI6dHJ1ZSwicGxhdGZvcm0iOiJhbmRyb2lkIiwicHJvZHVjdF9pZCI6Imd1aXpoYW5nLXByby1saWZldGltZS12MiIsInJldmlzaW9uIjoyLCJzY29wZSI6IjIzYjM2MzRlMjc1MWE4OTJjZGRkODBlNDJjMDAyNzk0OTIyNmNmZmRiMjMxYzQyY2JhOTM2MWZjZTJhMzAyMWUiLCJzdGF0ZSI6IlBBSUQiLCJ2YWxpZF91bnRpbCI6MH0.MEQCIBTyUAgAVDH4gT3K7nJUWyO4b7P7ygVTnl05tdJqAlArAiAqE-3caU-qKTUYriaa9QWuFbHGPm06BUNS_AHHr_KA_A\"}",
+      "permanent": true,
+      "valid_until": 0
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,8 +22,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -39,6 +43,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,14 +58,18 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kapi.core.llm.Money
 import kapi.ledger.AppContainer
 import kapi.ledger.data.AccountEntity
+import kapi.ledger.data.financeEntry
 import kapi.ledger.data.KapiDatabase
 import kapi.ledger.data.LedgerRepository
 import kapi.ledger.sync.LocalEditWriter
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kapi.core.investment.*
+import kotlinx.serialization.json.Json
 
 /**
  * 账户管理：账户行 + 手动划转。
@@ -71,7 +81,7 @@ import kotlinx.coroutines.launch
  * 也是花呗消费的落点。有了行就得有管理：**归档**一个不用的子钱包，
  * 自动记账会尊重（[kapi.ledger.auto.AutoCapturePipeline.resolveWalletAccount]
  * 对 deleted 行返回 null，回退记日志），**新增**银行卡/子钱包则让
- * 「还款到 招商银行(9590)」这类两端将来能对上。
+ * 「还款到 招商银行(1234)」这类两端将来能对上。
  *
  * ## 同步戳的诚实声明
  *
@@ -84,10 +94,11 @@ class AccountsViewModel(
     private val db: KapiDatabase,
     private val editor: LocalEditWriter,
     private val deviceId: () -> String,
+    private val selectedLedger:kotlinx.coroutines.flow.StateFlow<String> = kotlinx.coroutines.flow.MutableStateFlow("L1"),
 ) : ViewModel() {
 
     val accounts: StateFlow<List<AccountEntity>> =
-        db.accountDao().observeForLedger(LedgerRepository.DEFAULT_LEDGER_ID)
+        selectedLedger.flatMapLatest {db.accountDao().observeForLedger(kapi.ledger.data.managementLedger(it))}
             .map { rows -> rows.filter { !it.deleted }.sortedBy { it.sortOrder } }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -97,18 +108,16 @@ class AccountsViewModel(
         if (n.isEmpty()) return onDone("名字不能为空")
         viewModelScope.launch {
             if (accounts.value.any { it.name == n }) return@launch onDone("已有同名账户")
-            val id = "U-${n.hashCode().toUInt().toString(16)}"
-            db.accountDao().upsertAll(
-                listOf(
+            val id = java.util.UUID.randomUUID().toString()
+            editor.saveAccount(
                     AccountEntity(
                         id = id,
-                        ledgerId = LedgerRepository.DEFAULT_LEDGER_ID,
+                        ledgerId = kapi.ledger.data.managementLedger(selectedLedger.value),
                         name = n,
                         kind = kind,
                         // 排在种子的后面：种子是骨架，自定义的是补充。
                         sortOrder = 200 + accounts.value.size,
-                    ),
-                ),
+                    ), deviceId(),
             )
             onDone(null)
         }
@@ -122,7 +131,7 @@ class AccountsViewModel(
             if (accounts.value.any { it.name == n && it.id != id }) {
                 return@launch onDone("已有同名账户")
             }
-            db.accountDao().update(row.copy(name = n))
+            editor.saveAccount(row.copy(name = n), deviceId())
             onDone(null)
         }
     }
@@ -147,7 +156,7 @@ class AccountsViewModel(
                 return@launch onDone("现金/银行卡/支付宝/微信是自动记账的骨架，不能删除")
             }
             val row = db.accountDao().byId(id) ?: return@launch onDone("账户不存在")
-            db.accountDao().update(row.copy(deleted = true))
+            editor.saveAccount(row.copy(deleted = true), deviceId())
             onDone(null)
         }
     }
@@ -169,7 +178,7 @@ class AccountsViewModel(
                 accountId = fromId,
                 toAccountId = toId,
                 occurredAt = System.currentTimeMillis(),
-                ledgerId = LedgerRepository.DEFAULT_LEDGER_ID,
+                ledgerId = kapi.ledger.data.managementLedger(selectedLedger.value),
                 deviceId = deviceId(),
                 note = note?.trim()?.takeIf { it.isNotEmpty() },
             )
@@ -191,20 +200,15 @@ class AccountsViewModelFactory(
     private val db: KapiDatabase,
     private val editor: LocalEditWriter,
     private val deviceId: () -> String,
+    private val selectedLedger:kotlinx.coroutines.flow.StateFlow<String> = kotlinx.coroutines.flow.MutableStateFlow("L1"),
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        AccountsViewModel(db, editor, deviceId) as T
+        AccountsViewModel(db, editor, deviceId,selectedLedger) as T
 }
 
 /** 账户类型的展示名。 */
-private val KIND_LABELS = linkedMapOf(
-    "DEBIT" to "借记",
-    "CREDIT" to "信用",
-    "INVESTMENT" to "理财",
-    "CASH" to "现金",
-    "LOAN" to "贷款",
-)
+private val KIND_LABELS = ACCOUNT_KINDS
 
 @Composable
 fun AccountsScreen(
@@ -213,45 +217,52 @@ fun AccountsScreen(
     modifier: Modifier = Modifier,
 ) {
     val factory = remember(container) {
-        AccountsViewModelFactory(container.db, container.editor) { container.tokenStore.deviceId }
+        AccountsViewModelFactory(container.db, container.editor,{ container.syncCoordinator.deviceId },container.bookSelection.selected)
     }
     val vm: AccountsViewModel = viewModel(factory = factory)
     val accounts by vm.accounts.collectAsState()
+    val allTransactions by container.db.txnDao().observeAllActive().collectAsState(initial=emptyList())
 
+    val investmentDocs by container.db.syncDocumentDao().observe("investment_trade").collectAsState(initial=emptyList())
+    val dividendDocs by container.db.syncDocumentDao().observe("investment_dividend").collectAsState(initial=emptyList())
+    val quoteDocs by container.db.syncDocumentDao().observe("investment_quote").collectAsState(initial=emptyList())
+    val investments=remember(investmentDocs,quoteDocs,dividendDocs,Dividends.today()) {runCatching {
+        val json=Json {ignoreUnknownKeys=true}
+        val trades=investmentDocs.filter {!it.deleted}.map {json.decodeFromString(InvestmentTrade.serializer(),it.payload)}
+        val quotes=quoteDocs.filter {!it.deleted}.map {json.decodeFromString(Quote.serializer(),it.payload)}.associateBy {it.symbol}
+        Triple(trades,quotes,dividendDocs.filter {!it.deleted}.map {json.decodeFromString(InvestmentDividend.serializer(),it.payload)})
+    }}
     var showAdd by remember { mutableStateOf(false) }
     var showTransfer by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<AccountEntity?>(null) }
     var archiving by remember { mutableStateOf<AccountEntity?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
 
-    val contentPadding = PaddingValues(top = 48.dp, bottom = 32.dp)
-    Column(modifier = modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onDone) { Text("完成") }
-            Text(
-                "账户管理",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Center,
-            )
-            // 占位平衡标题居中
-            Spacer(Modifier.width(64.dp))
-        }
-        Spacer(Modifier.height(8.dp))
+    DetailPage("账户管理", onDone, modifier) {
 
         LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    ActionChip(Modifier.weight(1f), "记一笔划转", Icons.Filled.SwapHoriz) { showTransfer = true }
-                    ActionChip(Modifier.weight(1f), "新增账户", Icons.Filled.Add) { showAdd = true }
+                    AppSecondaryButton(onClick = { showTransfer = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(12.dp)) { Text("记一笔划转") }
+                    AppPrimaryButton(onClick = { showAdd = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(12.dp)) {
+                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("新增账户")
+                    }
                 }
             }
             items(accounts.size) { i ->
                 val a = accounts[i]
+                val investment=if(a.kind=="INVESTMENT") runCatching {
+                    val (trades,quotes,dividends)=investments.getOrThrow()
+                    investmentAccountValue(a.balanceAsOf?.let {kapi.core.finance.Finance.balance(a.id,a.balanceMinor,it,allTransactions.map {t->t.financeEntry()})},a.balanceAsOf,trades.filter {it.accountId==a.id},quotes,dividends.filter {it.accountId==a.id}).display()
+                } else null
                 AccountRow(
-                    name = a.name,
-                    kindLabel = KIND_LABELS[a.kind] ?: a.kind,
-                    balance = Money.toYuanDisplay(a.balanceMinor),
+                    name = if(a.hidden) "${a.name} · 已隐藏" else a.name,
+                    icon = a.icon ?: if(a.id in listOf("A3", "A4", "A7")) "PAYMENT" else a.kind,
+                    currency = a.currency,
+                    kindLabel = if(a.id in listOf("A3", "A4", "A7")) "支付账户" else KIND_LABELS[a.kind] ?: a.kind,
+                    balance = a.balanceAsOf?.let { at -> Money.toYuanDisplay(kapi.core.finance.Finance.balance(a.id,a.balanceMinor,at,allTransactions.map { it.financeEntry() })) } ?: "未校准",
+                    investment = investment?.getOrNull(),
+                    investmentError = investment?.exceptionOrNull()?.message,
                     deletable = a.id !in listOf("A1", "A2", "A3", "A4"),
                     onRename = { renaming = a },
                     onArchive = { archiving = a },
@@ -269,36 +280,10 @@ fun AccountsScreen(
         }
     }
 
-    if (showAdd) {
-        AccountEditDialog(
-            title = "新增账户",
-            initialName = "",
-            onDismiss = { showAdd = false },
-            onSave = { name, kind ->
-                vm.add(name, kind) { err ->
-                    message = err
-                    if (err == null) showAdd = false
-                }
-            },
-            showKindPicker = true,
-        )
-    }
-    renaming?.let { account ->
-        AccountEditDialog(
-            title = "重命名账户",
-            initialName = account.name,
-            onDismiss = { renaming = null },
-            onSave = { name, _ ->
-                vm.rename(account.id, name) { err ->
-                    message = err
-                    if (err == null) renaming = null
-                }
-            },
-            showKindPicker = false,
-        )
-    }
+    if(showAdd) AccountEditorScreen(container,null) { showAdd=false }
+    renaming?.let { account -> AccountEditorScreen(container,account) { renaming=null } }
     archiving?.let { account ->
-        AlertDialog(
+        FormDialog(
             onDismissRequest = { archiving = null },
             title = { Text("删除「${account.name}」？") },
             text = {
@@ -310,14 +295,14 @@ fun AccountsScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                DialogConfirmButton(destructive = true, onClick = {
                     vm.archive(account.id) { err ->
                         message = err
                         archiving = null
                     }
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { archiving = null }) { Text("取消") } },
+            dismissButton = { DialogDismissButton(onClick = { archiving = null }) { Text("取消") } },
         )
     }
     if (showTransfer) {
@@ -333,77 +318,70 @@ fun AccountsScreen(
         )
     }
     message?.let { msg ->
-        AlertDialog(
+        FormDialog(
             onDismissRequest = { message = null },
             title = { Text("提示") },
             text = { Text(msg) },
-            confirmButton = { TextButton(onClick = { message = null }) { Text("好") } },
+            confirmButton = { DialogConfirmButton(onClick = { message = null }) { Text("好") } },
         )
-    }
-}
-
-@Composable
-private fun ActionChip(modifier: Modifier, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-        modifier = modifier
-            .clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .clickable(onClick = onClick)
-            .padding(vertical = 14.dp),
-    ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.width(6.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 @Composable
 private fun AccountRow(
     name: String,
+    icon: String,
     kindLabel: String,
+    currency: String,
     balance: String,
+    investment:InvestmentAccountDisplay?=null,
+    investmentError:String?=null,
     deletable: Boolean,
     onRename: () -> Unit,
     onArchive: () -> Unit,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        Box(
-            Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                Icons.Filled.AccountBalanceWallet,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
-            )
+    var menu by remember { mutableStateOf(false) }
+    SettingsPanel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
+                .semantics { contentDescription = "编辑${name}账户" }
+                .glassClickable(onClick = onRename).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(38.dp).clip(CircleShape).background(BrandSoft), contentAlignment = Alignment.Center) {
+                    Icon(accountArt(icon), null, tint = BrandDeep, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.titleSmall, color = Ink)
+                    Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = InkSoft)
+
+                }
+                if(investment==null && investmentError==null) Text(if(balance == "未校准") "未校准" else when(currency) {
+                    "CNY" -> "¥$balance"; "USD" -> "US$$balance"; "HKD" -> "HK$$balance"; "POINT" -> "$balance 积分"; else -> "$currency $balance"
+                }, color = if(balance == "未校准") InkSoft else Ink,
+                    style = if(balance == "未校准") MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(start = 8.dp))
+            }
+            Box {
+                AppIconButton(onClick = { menu = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "${name}账户操作", tint = InkSoft)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("编辑账户") }, onClick = { menu = false; onRename() })
+                    if(deletable) DropdownMenuItem(text = { Text("删除账户", color = MaterialTheme.colorScheme.error) },
+                        onClick = { menu = false; onArchive() })
+                }
+            }
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.titleSmall)
-            Text("$kindLabel · 余额 $balance", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-        }
-        TextButton(onClick = onRename) { Text("改名") }
-        // 核心四账户（现金/银行卡/支付宝/微信）是自动记账的骨架，不给删除按钮
-        // ——逻辑层虽然也会拒绝，但按钮点了才报错比不出现更让人烦。
-        if (deletable) {
-            TextButton(onClick = onArchive) { Text("删除", color = MaterialTheme.colorScheme.error) }
-        }
+        investment?.let {summary->Column(Modifier.fillMaxWidth().glassClickable(onClick=onRename).padding(top=8.dp,bottom=4.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+            Text(summary.label,style=MaterialTheme.typography.bodySmall,color=InkSoft)
+            Text(summary.amount,style=MaterialTheme.typography.titleLarge,color=Ink)
+            Text(summary.detail,style=MaterialTheme.typography.bodySmall,color=InkSoft)
+        }}
+        investmentError?.let {Text("持仓需核对：$it",style=MaterialTheme.typography.bodySmall,color=ExpenseRed)}
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AccountEditDialog(
     title: String,
@@ -414,12 +392,13 @@ private fun AccountEditDialog(
 ) {
     var name by remember { mutableStateOf(initialName) }
     var kind by remember { mutableStateOf("DEBIT") }
-    AlertDialog(
+    FormDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Column {
-                OutlinedTextField(
+                FormField(
+                shape = MaterialTheme.shapes.medium,
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("账户名") },
@@ -430,20 +409,17 @@ private fun AccountEditDialog(
                     Spacer(Modifier.height(12.dp))
                     Text("类型", style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(6.dp))
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        KIND_LABELS.entries.forEachIndexed { i, (k, label) ->
-                            SegmentedButton(
-                                selected = kind == k,
-                                onClick = { kind = k },
-                                shape = SegmentedButtonDefaults.itemShape(index = i, count = KIND_LABELS.size),
-                            ) { Text(label, maxLines = 1) }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp), maxItemsInEachRow = 3) {
+                        KIND_LABELS.forEach { (key, label) ->
+                            ChoiceChip(selected = kind == key, onClick = { kind = key }, label = { Text(label) })
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(name, kind) }) { Text("保存") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = { DialogConfirmButton(onClick = { onSave(name, kind) }) { Text("保存") } },
+        dismissButton = { DialogDismissButton(onClick = onDismiss) { Text("取消") } },
     )
 }
 
@@ -460,21 +436,24 @@ private fun TransferDialog(
     var amount by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
 
-    AlertDialog(
+    FormDialog(
         onDismissRequest = onDismiss,
         title = { Text("记一笔划转") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                LabeledAccountPicker("从", accounts, from) { from = it }
-                LabeledAccountPicker("到", accounts, to) { to = it }
-                OutlinedTextField(
+                AccountPickerField("转出账户", accounts, from) { from = it }
+                AccountPickerField("转入账户", accounts, to) { to = it }
+                FormField(
+                shape = MaterialTheme.shapes.medium,
                     value = amount,
                     onValueChange = { amount = it },
                     label = { Text("金额（元）") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                FormField(
+                shape = MaterialTheme.shapes.medium,
                     value = note,
                     onValueChange = { note = it },
                     label = { Text("备注（可留空）") },
@@ -484,31 +463,8 @@ private fun TransferDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(from, to, amount, note) }) { Text("记入") }
+            DialogConfirmButton(onClick = { onSave(from, to, amount, note) }) { Text("记入") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { DialogDismissButton(onClick = onDismiss) { Text("取消") } },
     )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LabeledAccountPicker(
-    label: String,
-    accounts: List<AccountEntity>,
-    selected: String,
-    onSelect: (String) -> Unit,
-) {
-    Column {
-        Text(label, style = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.height(4.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            accounts.forEach { a ->
-                FilterChip(
-                    selected = selected == a.id,
-                    onClick = { onSelect(a.id) },
-                    label = { Text(a.name, maxLines = 1) },
-                )
-            }
-        }
-    }
 }

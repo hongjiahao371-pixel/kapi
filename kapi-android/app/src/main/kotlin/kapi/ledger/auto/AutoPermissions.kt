@@ -1,65 +1,94 @@
 package kapi.ledger.auto
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 
-/**
- * 自动记账授权的真实状态。
- *
- * 界面上最容易骗人的就是这一块：显示"未授权"但其实已经开了（用户点进去发现开关
- * 本来就是亮的），或者显示"已授权"但服务早被系统杀掉了（用户以为在记账，其
- * 实什么也没发生）。所以这里查的是**系统里真正记录的状态**，不是我们自己存
- * 的那个开关。
- *
- * 2026-10-01 起只剩无障碍一条通路：微信、支付宝都不发支付通知，而微信在本机的
- * 无障碍树里又什么都读不到（见 [KapiAccessibilityService] 的类注释）。
- * 原先的"已授权但此刻没连上"那一档（`notificationConnected`）随通知服务一起删除——
- * 无障碍没有"授权了但此刻没连上"这个状态，它要么在 `Bound services` 里，要么不在。
- */
-data class AutoPermissionState(
-    /** 无障碍服务在系统里是否被勾上，且全局总开关是开的。 */
-    val accessibilityGranted: Boolean,
-) {
-    /** 已授权且此刻真的在跑。 */
-    val accessibilityLive: Boolean get() = accessibilityGranted
-
-    /** 至少一条通路能用。 */
-    val anythingWorks: Boolean get() = accessibilityLive
-}
-
-/** 查状态和跳转系统设置。分开是因为"查"每帧都可能调，"跳"必须由用户点。 */
+/** Read-only inspection. Never write secure settings or start/bind an accessibility service. */
 object AutoPermissions {
-
     fun read(context: Context): AutoPermissionState {
         val ctx = context.applicationContext
+        val errors = mutableListOf<String>()
+        fun <T> query(source: String, read: () -> T): T? = try { read() }
+            catch (error: RuntimeException) { errors += "$source:${error.javaClass.simpleName}"; null }
+        val expected = ComponentName(ctx, KapiAccessibilityService::class.java)
+        val master = query("master") {
+            Settings.Secure.getInt(ctx.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, -1)
+                .takeIf { it == 0 || it == 1 }?.let { it == 1 }
+        }
+        val selected = query("secure") {
+            enabledComponents(Settings.Secure.getString(ctx.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
+        }
+        val managerSelected = query("manager") {
+            val manager = ctx.getSystemService(AccessibilityManager::class.java)
+                ?: throw IllegalStateException("AccessibilityManager unavailable")
+            manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any {
+                val service = it.resolveInfo?.serviceInfo
+                val component = if (service != null) ComponentName(service.packageName, service.name)
+                    else ComponentName.unflattenFromString(it.id.orEmpty())
+                component == expected
+            }
+        }
         return AutoPermissionState(
-            accessibilityGranted = isAccessibilityEnabled(ctx),
+            // Read this AFTER the Binder queries: a connection can arrive while they run.
+            accessibilityConnected = KapiAccessibilityService.isRunning,
+            secureServiceEnabled = selected?.contains(expected),
+            managerServiceEnabled = managerSelected,
+            masterEnabled = master,
+            otherInstallationEnabled = selected?.any {
+                it.packageName != expected.packageName && it.packageName.startsWith("kapi.ledger") &&
+                    it.className == expected.className
+            } == true,
+            queryErrors = errors,
         )
     }
 
-    /**
-     * 无障碍的**全局总开关**。
-     *
-     * 这一项不能漏。`ENABLED_ACCESSIBILITY_SERVICES` 里可以留着组件名，而
-     * `accessibility_enabled` 是 0——用户在快捷设置里把无障碍整个关掉时，系统**不会**
-     * 清空那个列表。此时只查列表就会得出"已开启"，而实际 `Bound services` 是空的，
-     * 一条事件都收不到。界面上会显示「已连上。支付成功页面上的文字会自动进来」——
-     * 这正是本文件开头说的那种"最容易骗人"的状态，只是方向反了：不是显示未授权，
-     * 是显示已授权而实际没在跑。
-     */
-    private fun isAccessibilityMasterOn(ctx: Context): Boolean =
-        Settings.Secure.getInt(ctx.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
+    internal fun enabledComponents(raw: String?): Set<ComponentName> = raw.orEmpty().split(':')
+        .mapNotNull { ComponentName.unflattenFromString(it.trim()) }.toSet()
 
-    private fun isAccessibilityEnabled(ctx: Context): Boolean {
-        if (!isAccessibilityMasterOn(ctx)) return false
-        val enabled = Settings.Secure.getString(
-            ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-        ) ?: return false
-        val expected = ComponentName(ctx, KapiAccessibilityService::class.java)
-        return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
+    /** Observe both secure selection and the framework's enabled-service list.
+     * Older Huawei Android versions use the secure observer + global listener.
+     * Registration failures must not prevent the initial read or UI from opening. */
+    internal fun changes(context: Context): Flow<Unit> = callbackFlow {
+        val ctx = context.applicationContext
+        val resolver = ctx.contentResolver
+        val handler = Handler(Looper.getMainLooper())
+        val observer = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) { trySend(Unit) }
+        }
+        for (key in listOf(Settings.Secure.ACCESSIBILITY_ENABLED, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)) {
+            runCatching { resolver.registerContentObserver(Settings.Secure.getUriFor(key), false, observer) }
+        }
+        val manager = ctx.getSystemService(AccessibilityManager::class.java)
+        val listener = AccessibilityManager.AccessibilityStateChangeListener { trySend(Unit) }
+        runCatching { manager?.addAccessibilityStateChangeListener(listener, handler) }
+        val stopServices = if (Build.VERSION.SDK_INT >= 33 && manager != null)
+            watchServices(manager) { trySend(Unit) } else ({})
+        trySend(Unit)
+        awaitClose {
+            runCatching { resolver.unregisterContentObserver(observer) }
+            runCatching { manager?.removeAccessibilityStateChangeListener(listener) }
+            stopServices()
+        }
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    private fun watchServices(manager: AccessibilityManager, changed: () -> Unit): () -> Unit {
+        val listener = AccessibilityManager.AccessibilityServicesStateChangeListener { changed() }
+        runCatching { manager.addAccessibilityServicesStateChangeListener(listener) }
+        return { runCatching { manager.removeAccessibilityServicesStateChangeListener(listener) }; Unit }
     }
 
     /**
@@ -113,10 +142,4 @@ object AutoPermissions {
             "② 再回到本 App 的信息页，右上角 ⋮ 里才会出现「允许受限设置」" +
             "③ 打开它，回来重新勾选\n" +
             "（小米 / 澎湃需要先开启开发者选项）"
-}
-
-/** 界面上给用户看的一句话：这个状态到底意味着什么、下一步做什么。 */
-fun AutoPermissionState.explain(): String = when {
-    accessibilityLive -> "已连上。支付成功页面上的文字会自动进来"
-    else -> "还没打开无障碍开关。这是自动记账唯一的通路，必须开"
 }

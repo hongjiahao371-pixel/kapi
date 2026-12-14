@@ -118,6 +118,9 @@ sealed class SyncFailure : Exception() {
     data class Transient(override val detail: String) : SyncFailure()
 }
 
+@Serializable
+data class QuotesDto(val quotes:List<kapi.core.investment.Quote> = emptyList())
+
 class SyncClient(
     private val json: Json = Json {
         ignoreUnknownKeys = true
@@ -125,7 +128,7 @@ class SyncClient(
         encodeDefaults = true
         explicitNulls = false
     },
-    private val http: OkHttpClient = defaultHttpClient(),
+    private val http: Call.Factory = defaultHttpClient(),
 ) {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
@@ -144,6 +147,11 @@ class SyncClient(
         return post("$baseUrl/v1/pair", body, token = null, PairDto.serializer())
     }
 
+    suspend fun familyPost(baseUrl:String,path:String,body:kotlinx.serialization.json.JsonObject,token:String?=null):kotlinx.serialization.json.JsonObject {
+        require(path in setOf("/v1/family/join","/v1/family/connections"))
+        return post(baseUrl+path,body.toString(),token,kotlinx.serialization.json.JsonObject.serializer())
+    }
+
     suspend fun changes(baseUrl: String, token: String, since: Long, limit: Int = 200): ChangesDto =
         getChanges("$baseUrl/v1/changes?since=$since&limit=$limit", token)
 
@@ -155,6 +163,13 @@ class SyncClient(
     ): PushDto {
         val body = json.encodeToString(PushRequest(deviceId, changes))
         return post("$baseUrl/v1/push", body, token, PushDto.serializer())
+    }
+
+    suspend fun quotes(base:String,token:String,symbols:List<String>,refresh:Boolean=false):QuotesDto {
+        require(symbols.size<=50 && symbols.all {it.matches(Regex("^(FUND|SH|SZ):[0-9]{6}$"))})
+        val url=base.trimEnd('/')+"/v1/investment/quotes?symbols="+java.net.URLEncoder.encode(symbols.distinct().joinToString(","),"UTF-8")
+        if(refresh) return post(url,"",token,QuotesDto.serializer())
+        return execute(Request.Builder().url(url).header("Authorization","Bearer "+token).get().build(),QuotesDto.serializer())
     }
 
     private suspend fun getChanges(url: String, token: String): ChangesDto {
@@ -227,6 +242,8 @@ class SyncClient(
                     val text = it.body?.string().orEmpty()
                     val failure: SyncFailure? = when {
                         it.code == 401 -> SyncFailure.Unauthorized("令牌无效，请在设置里重新配对")
+                        it.code == 403 && request.url.encodedPath.contains("/family/") ->
+                            SyncFailure.Unauthorized("家庭空间访问未获允许，请联系 NAS 管理员；本机账本已保留")
                         it.code == 403 -> SyncFailure.Pairing("配对码无效或已过期，在 NAS 日志里重新获取")
                         !it.isSuccessful -> SyncFailure.Protocol("服务端返回 ${it.code}: ${text.take(200)}")
                         else -> null
@@ -246,12 +263,14 @@ class SyncClient(
     }
 
     companion object {
-        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder().addInterceptor(kapi.ledger.privacy.PrivacyAccess.interceptor)
             // 连接超时给得比读取短：连不上要立刻失败并提示，而不是让用户对着转圈等。
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 }

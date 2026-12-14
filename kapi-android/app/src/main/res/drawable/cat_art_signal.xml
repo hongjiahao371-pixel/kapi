@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Kapi category illustration; source: tools/redraw-category-icons.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+<path android:pathData="M10,40a14,2.2 0 1,0 28,0a14,2.2 0 1,0 -28,0" android:fillColor="#10526078"/>
+<path android:pathData="M10,37V30M20,37V24M30,37V18M40,37V11" android:fillColor="#00000000" android:strokeColor="#7AB8F3" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<path android:pathData="M7,16Q17,5 28,11M10,20Q17,14 23,16" android:fillColor="#00000000" android:strokeColor="#77CDBA" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<path android:pathData="M12.5,24a1.5,1.5 0 1,0 3.0,0a1.5,1.5 0 1,0 -3.0,0" android:fillColor="#77CDBA"/>
+</vector>

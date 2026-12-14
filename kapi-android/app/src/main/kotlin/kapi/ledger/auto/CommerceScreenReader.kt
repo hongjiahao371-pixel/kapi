@@ -1,0 +1,134 @@
+package kapi.ledger.auto
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.os.Build
+import android.view.Display
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
+import kapi.ledger.llm.OcrRecognizer
+import kotlin.coroutines.resume
+
+/** In-memory local OCR. Wallet fallback uses the target window to exclude overlays. */
+internal object CommerceScreenReader {
+    const val CAPTURE_TIMEOUT = -3
+    const val SENSITIVE_INPUT = -4
+    /** A public accessibility password attribute is sufficient to refuse a frame.
+     * Do not rely exclusively on the OEM compositor redacting protected layers. */
+    internal fun containsPassword(root:android.view.accessibility.AccessibilityNodeInfo?):Boolean {
+        if(root==null)return false
+        val stack=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>();stack.add(root)
+        var visited=0
+        while(stack.isNotEmpty() && visited++<900) {
+            val node=stack.removeLast()
+            if(node.isPassword && (node.isVisibleToUser || node.isFocused))return true
+            for(i in 0 until node.childCount)node.getChild(i)?.let(stack::addLast)
+        }
+        return false
+    }
+    data class Capture(val bitmap: Bitmap? = null, val error: Int? = null)
+    // One stalled initial window callback should not consume the full slow-device retry.
+    internal const val FIRST_WINDOW_TIMEOUT_MS = 650L
+    suspend fun windowFrame(service: AccessibilityService, window: Int, timeoutMs:Long=3_000L): Capture {
+        if (Build.VERSION.SDK_INT < 30) return Capture(error = -30)
+        val root=service.windows.firstOrNull {it.id==window}?.root ?: service.rootInActiveWindow
+        if(containsPassword(root))return Capture(error=SENSITIVE_INPUT)
+        var delivered:Capture?=null
+        return try {
+            val complete=withTimeoutOrNull(timeoutMs) {
+                delivered=suspendCancellableCoroutine<Capture> { continuation ->
+                    val callback = object : AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                            val buffer = result.hardwareBuffer
+                            if (!continuation.isActive) { buffer.close(); return }
+                            val bitmap = try { Bitmap.wrapHardwareBuffer(buffer, result.colorSpace) }
+                                finally { buffer.close() }
+                            if (continuation.isActive) continuation.resume(Capture(bitmap), onCancellation = { _, value, _ -> value.bitmap?.recycle() }) else bitmap?.recycle()
+                        }
+                        override fun onFailure(errorCode: Int) {
+                            if (continuation.isActive) continuation.resume(Capture(error = errorCode))
+                        }
+                    }
+                    try {
+                        if (Build.VERSION.SDK_INT >= 34) service.takeScreenshotOfWindow(window, Dispatchers.IO.asExecutor(), callback)
+                        else service.takeScreenshot(Display.DEFAULT_DISPLAY, Dispatchers.IO.asExecutor(), callback)
+                    } catch (_: SecurityException) {
+                        if (continuation.isActive) continuation.resume(Capture(error = -1))
+                    } catch (_: IllegalStateException) {
+                        if (continuation.isActive) continuation.resume(Capture(error = -2))
+                    }
+                }
+                true
+            }
+            if(complete==true) requireNotNull(delivered).also {delivered=null}
+            else Capture(error = CAPTURE_TIMEOUT)
+        } finally {
+            // Timeout can also win as the coroutine returns a delivered frame.
+            delivered?.bitmap?.recycle()
+        }
+    }
+
+    suspend fun walletText(bitmap: Bitmap): String {
+        val pixels = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
+        return try {
+            fun rows(result:OcrRecognizer.OcrText):String {
+                val raw=result.copy(lines = result.lines.filter {
+                    it.top >= bitmap.height * .05 && it.bottom <= bitmap.height * .97
+                }).rowText()
+                val normalized=kapi.core.llm.ReceiptOcrScript.normalize(raw)
+                if(raw!=normalized)kapi.ledger.diagnostics.DiagnosticLog.d("WalletOcr","script-normalized changedChars=${raw.zip(normalized).count {it.first!=it.second}}")
+                return normalized
+            }
+            // Status bar and bottom gesture bar cannot become payment amounts or names.
+            val first=try {
+                rows(OcrRecognizer.recognizeReceiptBitmap(pixels))
+            }
+                catch(e:OcrRecognizer.OcrFailed) {if(e.noText)return "" else throw e}
+            if(maxOf(pixels.width,pixels.height)>2400 && kapi.core.auto.WalletOcrPolicy.needsSharperRead(first)) {
+                val high=rows(OcrRecognizer.recognizeReceiptBitmap(pixels,3200))
+                kapi.core.auto.WalletOcrPolicy.clearerRead(first,high)
+            } else first
+        } finally { if (pixels !== bitmap) pixels.recycle() }
+    }
+    suspend fun frame(service: AccessibilityService): Bitmap? {
+        if(Build.VERSION.SDK_INT < 30) return null
+        return withTimeoutOrNull(3_000) {
+            suspendCancellableCoroutine<Bitmap?> { continuation ->
+                service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor,
+                    object : AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                            val buffer=result.hardwareBuffer
+                            // Bitmap retains the buffer; static-page checks avoid a full CPU readback.
+                            val frame=try { Bitmap.wrapHardwareBuffer(buffer,result.colorSpace) }
+                                finally { buffer.close() }
+                            if(continuation.isActive) continuation.resume(frame) else frame?.recycle()
+                        }
+                        override fun onFailure(errorCode:Int) { if(continuation.isActive) continuation.resume(null) }
+                    })
+            }
+        }
+    }
+    fun signature(bitmap:Bitmap):Int {
+        val top=(bitmap.height/10).coerceAtMost(bitmap.height-1)
+        val height=(bitmap.height-top-bitmap.height/16).coerceAtLeast(1)
+        // Crop + resize in a single render, avoiding a full-size intermediate GPU surface.
+        val matrix=android.graphics.Matrix().apply { setScale(64f/bitmap.width,128f/height) }
+        val scaled=Bitmap.createBitmap(bitmap,0,top,bitmap.width,height,matrix,true)
+        val small=if(scaled.config==Bitmap.Config.HARDWARE) scaled.copy(Bitmap.Config.ARGB_8888,false) else scaled
+        return try {
+            val pixels=IntArray(64*128);small.getPixels(pixels,0,64,0,0,64,128)
+            pixels.fold(1) { hash,pixel -> 31*hash + ((pixel ushr 20 and 0xf) shl 8) + ((pixel ushr 12 and 0xf) shl 4) + (pixel ushr 4 and 0xf) }
+        } finally {
+            if(small!==scaled) small.recycle()
+            if(scaled!==bitmap) scaled.recycle()
+        }
+    }
+    suspend fun text(bitmap:Bitmap):String {
+        // Full-resolution software pixels are needed only for OCR and numeric badge refinement.
+        val pixels=if(bitmap.config==Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888,false) else bitmap
+        return try { OcrRecognizer.recognizeBitmap(pixels,3200,refineNumbers=true).rowText() }
+            finally { if(pixels!==bitmap) pixels.recycle() }
+    }
+}

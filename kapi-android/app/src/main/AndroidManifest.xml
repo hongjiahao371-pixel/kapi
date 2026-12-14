@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 局域网访问 NAS 同步服务。Android 13+ 必须显式声明，
          否则 sync worker 会在连不上的时候静默失败。 -->
@@ -21,6 +21,16 @@
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <queries>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.eg.android.AlipayGphone" />
+        <provider android:authorities="miui.statusbar.notification.public" />
+    </queries>
     <application
         android:name=".KapiApp"
         android:allowBackup="false"
@@ -31,6 +41,35 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.Kapi">
 
+        <activity android:name="kapi.ledger.pro.WechatPayCallbackActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity-alias android:name="${applicationId}.wxapi.WXPayEntryActivity" android:targetActivity="kapi.ledger.pro.WechatPayCallbackActivity" android:exported="true" />
+
+        <!-- The OCR SDK is initialized only on a user-requested recognition, after consent. -->
+        <provider android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+            android:authorities="${applicationId}.mlkitinitprovider" tools:node="remove" />
+        <service android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService"
+            android:enabled="false" />
+        <receiver android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"
+            android:enabled="false" />
+
+        <!-- WorkManager uses Application.Configuration.Provider on first access;
+             preserve the other AndroidX startup initializers. -->
+        <provider android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false" tools:node="merge">
+            <meta-data android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup" tools:node="remove" />
+            <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                android:value="androidx.startup" tools:node="remove" />
+        </provider>
+
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.diagnostics" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/diagnostic_paths" />
+        </provider>
+        <!-- Empty in public builds until Xiaomi grants the application and scenario. -->
+        <meta-data android:name="com.xiaomi.xms.APP_ID" android:value="${xiaomiLiveAppId}" />
+        <meta-data android:name="com.xiaomi.xms.BUILD_TYPE_DEBUG" android:value="${xiaomiLiveDebug}" />
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
@@ -61,20 +100,8 @@
             </intent-filter>
         </activity>
 
-        <!--
-          这里**不要**摘掉 androidx.work.WorkManagerInitializer。
-
-          之前为了「自定义初始化」把它的 meta-data 摘了，结果 onCreate 里
-          WorkManager.getInstance() 直接抛 IllegalStateException，App 一启动就闪退。
-          androidx.startup 的 InitializationProvider 是个 ContentProvider，
-          它在 Application.onCreate **之前**就会被创建，所以只要保留默认初始化，
-          onCreate 里 getInstance() 就是安全的。
-
-          保险起见，KapiApp 同时实现了 Configuration.Provider：
-          万一将来做按需初始化（用户没配 NAS 时不初始化），或者哪天这条
-          meta-data 又被谁摘了，getInstance() 会自己按需初始化，
-          不会再出现「启动即闪退」。两条路都成立，才算稳。
-        -->
+        <!-- KapiApp.Configuration.Provider supplies WorkManager's on-demand
+             configuration; its default initializer is removed above. -->
 
         <!--
           无障碍读屏。**只读不写**：代码里不存在任何 performAction / dispatchGesture。
@@ -90,10 +117,11 @@
         -->
         <service
             android:name=".auto.BillOverlayService"
-            android:exported="true" />
+            android:exported="false" />
 
         <service
             android:name=".auto.KapiAccessibilityService"
+            android:enabled="${paymentCaptureEnabled}"
             android:exported="false"
             android:label="@string/auto_a11y_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

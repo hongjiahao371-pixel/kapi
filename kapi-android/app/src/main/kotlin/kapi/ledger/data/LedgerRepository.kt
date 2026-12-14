@@ -1,15 +1,25 @@
 package kapi.ledger.data
 
+import androidx.room.withTransaction
+
 import kapi.core.auto.CategoryRules
 import kapi.core.sync.LamportClock
 import kapi.core.sync.LocalMerge
+import kapi.core.sync.SyncNamespace
 import kapi.ledger.sync.LocalEditWriter
+import kapi.ledger.sync.ConfigSync
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
 import kapi.ledger.sync.businessValues
 import kapi.ledger.sync.toAccount
 import kapi.ledger.sync.toCategory
 import kapi.ledger.sync.toSyncedRow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.time.ZoneId
 import java.time.YearMonth
 
@@ -27,18 +37,25 @@ data class MonthSummary(
  * 只做"查"和"算"，写一律走 [LocalEditWriter]——因为 pending 的编码格式只有一个
  * 正确版本，散开写迟早会有一处对不上，而对不上的表现是静默丢字段。
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class LedgerRepository(
     private val db: KapiDatabase,
     val editor: LocalEditWriter,
+    private val deviceId: () -> String = { "local-device" },
 ) {
+
+    var bookSelection: kapi.ledger.pro.BookSelection? = null
+    private val defaultSelection = MutableStateFlow(DEFAULT_LEDGER_ID)
+    val selectedLedger get() = bookSelection?.selected ?: defaultSelection
 
     fun observeMonth(
         month: YearMonth,
         zone: ZoneId = ZoneId.systemDefault(),
+        ledgerId: String = selectedLedger.value,
     ): Flow<List<TxnEntity>> {
         val from = month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val to = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        return db.txnDao().observeRange(from, to)
+        return db.txnDao().observeRange(from, to).map { rows -> rows.filter { it.ledgerId == ledgerId } }
     }
 
     /**
@@ -60,34 +77,25 @@ class LedgerRepository(
         val day = java.time.Instant.ofEpochMilli(occurredAt).atZone(zone).toLocalDate()
         val from = day.atStartOfDay(zone).toInstant().toEpochMilli()
         val to = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        return db.txnDao().sameMerchantAmountDay(merchant.trim(), amountMinor, direction, from, to)
+        return db.txnDao().sameMerchantAmountInLedgerDay(selectedLedger.value, merchant.trim(), amountMinor, direction, from, to)
     }
 
     fun observeSummary(
         month: YearMonth,
         zone: ZoneId = ZoneId.systemDefault(),
-    ): Flow<MonthSummary> = observeMonth(month, zone).map { rows ->
-        var expense = 0L
-        var income = 0L
-        for (r in rows) {
-            // 自转账（toAccountId 非空）不是收支：钱只是在自己口袋之间挪。
-            // postSelfTransfer 的 KDoc 从第一天就承诺"收支统计会把
-            // toAccountId 非空的行排除"——实现一直漏了这行过滤，余额宝
-            // 申购 12100 之类会把月支出顶成天文数字（2026-10-03 真机实见）。
-            if (r.toAccountId != null) continue
-            when (r.direction) {
-                "INCOME" -> income += r.amountMinor
-                "EXPENSE" -> expense += r.amountMinor
-                // UNKNOWN 不计入任何一侧。硬塞进"支出"会让汇总凭空多一笔，
-                // 塞进"收入"更糟——用户会以为自己赚了。
-                else -> Unit
-            }
-        }
-        MonthSummary(expense, income)
+        ledgerId: String = selectedLedger.value,
+    ): Flow<MonthSummary> = combine(observeMonth(month, zone, ledgerId), db.txnDao().observeAllActive()) { rows, all ->
+        val total = rows.netTotals(all)
+        MonthSummary(total.expense, total.income)
     }
+
+    fun observeAllTransactions() = selectedLedger.flatMapLatest { id -> db.txnDao().observeAllActive().map { rows -> rows.filter { it.ledgerId == id } } }
 
     fun observeCategories(ledgerId: String): Flow<List<CategoryEntity>> =
         db.categoryDao().observeForLedger(ledgerId)
+
+    suspend fun suggestScreenshot(draft: kapi.core.llm.TransactionDraft, text: String?, onDevice: Boolean) =
+        suggestBillScreenshot(db, selectedLedger.value, draft, text, onDevice)
 
     fun observeAccounts(ledgerId: String): Flow<List<AccountEntity>> =
         db.accountDao().observeForLedger(ledgerId)
@@ -97,7 +105,9 @@ class LedgerRepository(
     fun observePendingCount(): Flow<Int> = db.txnDao().observePendingCount()
 
     suspend fun defaultLedgerId(): String {
-        val existing = db.ledgerDao().firstActive()
+        val selected=selectedLedger.value
+        if(kapi.core.sync.SyncNamespace.isFamilyId(selected) && db.ledgerDao().all().any {it.id==selected&&!it.deleted}) return selected
+        val existing = db.ledgerDao().all().firstOrNull { it.id==DEFAULT_LEDGER_ID && !it.deleted }
         if (existing != null) return existing.id
         val seeded = ensureSeeded()
         return seeded
@@ -131,11 +141,18 @@ class LedgerRepository(
     ): String? {
         val clean = name.trim().take(20)
         if (clean.isEmpty()) return null
-        val ledgerId = ensureSeeded()
-        db.categoryDao().byName(ledgerId, kind, clean)?.let { return it.id }
+        ensureSeeded()
+        val ledgerId = selectedLedger.value.takeIf {kapi.core.sync.SyncNamespace.isFamilyId(it)} ?: DEFAULT_LEDGER_ID
+        require(kind in setOf("EXPENSE", "INCOME")) { "请选择收入或支出分类" }
+        return db.withTransaction {
+        if (parentId != null) require(db.categoryDao().byId(parentId)?.let {
+            !it.deleted && it.ledgerId == ledgerId && it.kind == kind && it.parentId == null
+        } == true) { "请选择当前账本中的有效大类" }
+        db.categoryDao().allForPush().firstOrNull {
+            !it.deleted && it.ledgerId == ledgerId && it.kind == kind && it.parentId == parentId && it.name == clean
+        }?.let { return@withTransaction it.id }
         val id = "cat-u-" + java.util.UUID.randomUUID().toString().take(8)
-        db.categoryDao().upsertAll(
-            listOf(
+        editor.saveCategory(
                 CategoryEntity(
                     id = id,
                     ledgerId = ledgerId,
@@ -145,10 +162,10 @@ class LedgerRepository(
                     kind = kind,
                     // 排在用户自建的后面：内置分类是骨架，自定义的是补充。
                     sortOrder = 99,
-                )
-            )
+                ), deviceId(),
         )
-        return id
+        id
+        }
     }
 
     // ------------------------------------------------------------ 用户分类规则
@@ -161,24 +178,36 @@ class LedgerRepository(
         db.categoryRuleDao().allForLedger(ledgerId)
 
     /** 新建/更新一条规则。pattern 剥空白，空串拒绝。 */
-    suspend fun upsertCategoryRule(kind: String, pattern: String, categoryId: String): String? {
+    suspend fun categoryDecision(ledger:String,merchant:String?,text:String?,kind:String,account:String?) =
+        kapi.ledger.auto.AutoCategory.decision(db,ledger,merchant,text,kind,account)
+
+    var hasPro:()->Boolean = {false}
+    suspend fun upsertCategoryRule(kind: String, pattern: String, categoryId: String, ruleId: String? = null): String? {
         val p = pattern.trim()
-        if (p.isEmpty()) return null
-        val id = "rule-" + java.util.UUID.randomUUID().toString().take(8)
-        db.categoryRuleDao().upsert(
-            CategoryRuleEntity(
-                id = id,
-                ledgerId = DEFAULT_LEDGER_ID,
-                kind = kind,
-                pattern = p,
-                categoryId = categoryId,
-                createdAt = System.currentTimeMillis(),
-            ),
-        )
+        require(p.isNotBlank() && p.length <= if(kind=="COMPOSITE") 2048 else 120) {"匹配内容为空或过长"}
+        if(kind=="COMPOSITE") require(kapi.core.auto.CategoryIntelligence.decode(p)!=null) {"组合条件无效"}
+        require(kind in setOf("MERCHANT", "MERCHANT_EXACT", "KEYWORD", "COMPOSITE")) {"规则类型无效"}
+        val category=requireNotNull(db.categoryDao().byId(categoryId)) {"分类已不存在"}
+        require(!category.deleted && category.kind in setOf("EXPENSE","INCOME")) {"请选择有效分类"}
+        if(kind=="COMPOSITE") kapi.core.auto.CategoryIntelligence.decode(p)!!.conditions.forEach {c->
+            if(c.field=="DIRECTION") require(c.value==category.kind) {"条件与目标分类收支不同"}
+            if(c.field=="ACCOUNT") require(db.accountDao().byId(c.value)?.let {!it.deleted && it.availableIn(category.ledgerId)}==true) {"账户已不存在或不适用"}
+        }
+        val existing=ruleId?.let { requireNotNull(db.categoryRuleDao().all().firstOrNull {r->r.id==it && r.ledgerId==category.ledgerId}) }
+        if(kind=="COMPOSITE" && (existing==null || existing.kind!="COMPOSITE")) kapi.core.pro.ProPolicy.require("composite_rules",hasPro())
+        val id=existing?.id ?: "rule-"+java.util.UUID.randomUUID().toString()
+        ConfigSync(db).mutate(deviceId()) { db.categoryRuleDao().upsert(
+            CategoryRuleEntity(id,category.ledgerId,kind,p,categoryId,existing?.createdAt ?: System.currentTimeMillis(),existing?.enabled ?: true)) }
         return id
     }
+    suspend fun setCategoryRuleEnabled(id: String, enabled: Boolean) {
+        val row=requireNotNull(db.categoryRuleDao().all().firstOrNull {it.id==id})
+        ConfigSync(db).mutate(deviceId()) {db.categoryRuleDao().upsert(row.copy(enabled=enabled))}
+    }
 
-    suspend fun deleteCategoryRule(id: String) = db.categoryRuleDao().delete(id)
+    suspend fun deleteCategoryRule(id: String) {
+        ConfigSync(db).mutate(deviceId()) { db.categoryRuleDao().delete(id) }
+    }
 
     /**
      * 改分类图标（含给老自建分类补图标）。
@@ -204,19 +233,18 @@ class LedgerRepository(
 
     /** 重写一笔的标签。tag 里的逗号剥掉（展示用 join(", ")）。 */
     suspend fun setTxnTags(txnId: String, tags: List<String>) {
-        db.txnTagDao().setTags(
-            txnId,
-            tags.map { it.trim().replace(",", "").replace("，", "") }
-                .filter { it.isNotEmpty() }
-                .distinct(),
-        )
+        editor.setTags(txnId, tags, deviceId())
     }
 
     /** 全部标签（去重排序），录入时的建议源。 */
     suspend fun allTags(): List<String> = db.txnTagDao().allTags()
 
     /** 全部标签行（账本页拼 txnId→tags 用）。 */
+    fun observeFamilyAuthors() = db.syncDocumentDao().observe(kapi.ledger.sync.FAMILY_AUTHOR_ENTITY).map {rows ->
+        rows.mapNotNull {row ->runCatching {row.entityId to Json.decodeFromString<kapi.ledger.sync.FamilyAuthor>(row.payload).name}.getOrNull()}.toMap()
+    }
     fun observeTxnTags() = db.txnTagDao().observeAll()
+    fun observeMonthBudgets(month: YearMonth, ledgerId: String = selectedLedger.value) = db.budgetDao().observeForMonth(ledgerId, month.toString())
 
     /**
      * 清空全部账单（2026-10-04 新增）：软删所有存活账单（带同步标记，
@@ -231,15 +259,16 @@ class LedgerRepository(
 
     suspend fun clearAllBills(deviceId: String): Int {
         val ids = db.txnDao().aliveIds()
+        for(id in ids) require(editor.canEdit(id)) {"包含其他成员的家庭账单，无法清空"}
         for (id in ids) editor.softDelete(id, deviceId)
         db.autoDraftDao().deleteOlder(0)  // 清空时草稿一并清（0=全部）
         return ids.size
     }
 
-    suspend fun ensureSeeded(): String {
+    suspend fun ensureSeeded(): String = db.withTransaction {
         val ledgerId = DEFAULT_LEDGER_ID
 
-        if (db.ledgerDao().firstActive() == null) {
+        if (db.ledgerDao().all().none { it.id==ledgerId && !it.deleted }) {
             db.ledgerDao().upsertAll(listOf(LedgerEntity(id = ledgerId, name = "我的账本")))
         }
 
@@ -264,15 +293,16 @@ class LedgerRepository(
         //
         // 细分类清单不写在这里，而是从 [CategoryRules] 取——**规则表是唯一的权威**。
         // 两处各写一份的话，加了规则忘了铺库、或铺了库没有规则，两边都会对不上。
-        val expenseRows = db.categoryDao().allForPush().filter { it.kind == "EXPENSE" && !it.deleted }
-        val existingTopNames = expenseRows.filter { it.parentId == null }.map { it.name }.toSet()
+        val activeCategories = db.categoryDao().allForPush().filter { !it.deleted && it.ledgerId == ledgerId }
+        val expenseRows = activeCategories.filter { it.kind == "EXPENSE" }
+        val existingTopKeys = activeCategories.filter { it.parentId == null }.map { it.kind to it.name }.toSet()
         val existingMinorNames = expenseRows.filter { it.parentId != null }.map { it.name }.toSet()
 
         val missingCategories = (DEFAULT_EXPENSE_CATEGORIES.mapIndexed { i, n ->
             CategoryEntity("cat-$i", ledgerId, null, n, kind = "EXPENSE", sortOrder = i)
         } + DEFAULT_INCOME_CATEGORIES.mapIndexed { i, n ->
             CategoryEntity("inc-$i", ledgerId, null, n, kind = "INCOME", sortOrder = i)
-        }).filter { db.categoryDao().byId(it.id) == null && it.name !in existingTopNames }
+        }).filter { db.categoryDao().byId(it.id) == null && (it.kind to it.name) !in existingTopKeys }
         if (missingCategories.isNotEmpty()) db.categoryDao().upsertAll(missingCategories)
 
         val subCategories = DEFAULT_EXPENSE_CATEGORIES.flatMapIndexed { i, major ->
@@ -298,8 +328,10 @@ class LedgerRepository(
             if (dups.size < 2) continue
             val keep = dups.minByOrNull { it.id }!!
             for (dup in dups.filter { it.id != keep.id }) {
-                db.txnDao().repointCategory(dup.id, keep.id)
-                db.categoryDao().update(dup.copy(name = dup.name + "·重复", deleted = true))
+                for (txn in db.txnDao().allNotDeleted().filter { it.categoryId == dup.id }) {
+                    editor.editField(txn.id, "category_id", Json.encodeToString(keep.id), deviceId(), markManualCategory=false)
+                }
+                editor.saveCategory(dup.copy(name = dup.name + "·重复", deleted = true), deviceId())
             }
         }
 
@@ -307,8 +339,32 @@ class LedgerRepository(
         // 换一台手机连过来，拉到的账目里的 category_id 指向一个不存在的行，
         // 整列显示「未分类」。而服务器上什么都没有，是查不出原因的。
         markReferenceDataPending()
+        for (cat in db.categoryDao().allForPush().filter { it.deleted && !SyncNamespace.isFamilyId(it.ledgerId) && !SyncNamespace.isFamilyId(it.id) }) editor.saveCategory(cat, deviceId())
+        for (account in db.accountDao().allForPush().filter { it.deleted && !SyncNamespace.isFamilyId(it.ledgerId) && !SyncNamespace.isFamilyId(it.id) }) editor.saveAccount(account, deviceId())
+        for ((id, tags) in db.txnTagDao().all().groupBy { it.txnId }) {
+            val txn = db.txnDao().byId(id) ?: continue
+            if(txn.deleted || SyncNamespace.isFamilyId(txn.ledgerId) || SyncNamespace.isFamilyId(txn.id)) continue
+            val list = tags.map { it.tag }.sorted()
+            if (txn.tagsJson != Json.encodeToString(list)) editor.setTags(id, list, deviceId())
+        }
+        // Older APKs never sent these fields. Backfill actual local values without changing attribution.
+        // Shared records are owned/versioned by the original NAS. Bootstrap must never
+        // manufacture user edits or bypass their member permissions.
+        for(txn in db.txnDao().allNotDeleted().filter { !SyncNamespace.isFamilyId(it.ledgerId) && !SyncNamespace.isFamilyId(it.id) }) {
+            val row=txn.toSyncedRow()
+            for(field in listOf("source","confidence","tags_json","refund_of_id")) {
+                if(field !in row.serverFv && field !in row.pending)
+                    editor.editField(txn.id,field,txn.businessValues().getValue(field),deviceId(),markManualCategory=false)
+            }
+        }
+        for(account in db.accountDao().allForPush().filter { !it.deleted && !SyncNamespace.isFamilyId(it.ledgerId) && !SyncNamespace.isFamilyId(it.id) }) {
+            val row=account.toSyncedRow()
+            if("balance_as_of" !in row.serverFv && "balance_as_of" !in row.pending)
+                editor.saveAccount(account,deviceId(),forceFields=setOf("balance_as_of"))
+        }
+        ConfigSync(db).capture(deviceId(),includeFamily=false)
 
-        return ledgerId
+        return@withTransaction ledgerId
     }
 
     /**
@@ -325,18 +381,18 @@ class LedgerRepository(
         val clock = LamportClock(db.syncStateDao().get()?.lamportCounter ?: 0L)
         var dirty = false
 
-        for (row in db.categoryDao().allForPush().filter { it.serverFvJson == "{}" && !it.deleted }) {
+        for (row in db.categoryDao().allForPush().filter { it.serverFvJson == "{}" && it.pendingJson == "{}" && !it.deleted && !SyncNamespace.isFamilyId(it.ledgerId) && !SyncNamespace.isFamilyId(it.id) }) {
             var r = row.toSyncedRow()
             for ((field, value) in row.businessValues()) {
-                r = LocalMerge.applyLocalEdit(r, field, value, clock, SEED_ORIGIN, "")
+                r = LocalMerge.applyLocalEdit(r, field, value, clock, deviceId(), "")
             }
             db.categoryDao().update(r.toCategory(row))
             dirty = true
         }
-        for (row in db.accountDao().allForPush().filter { it.serverFvJson == "{}" && !it.deleted }) {
+        for (row in db.accountDao().allForPush().filter { it.serverFvJson == "{}" && it.pendingJson == "{}" && !it.deleted && !SyncNamespace.isFamilyId(it.ledgerId) && !SyncNamespace.isFamilyId(it.id) }) {
             var r = row.toSyncedRow()
             for ((field, value) in row.businessValues()) {
-                r = LocalMerge.applyLocalEdit(r, field, value, clock, SEED_ORIGIN, "")
+                r = LocalMerge.applyLocalEdit(r, field, value, clock, deviceId(), "")
             }
             db.accountDao().update(r.toAccount(row))
             dirty = true
@@ -376,6 +432,7 @@ class LedgerRepository(
             Triple("A8", "存钱罐", "INVESTMENT"),
             Triple("A9", "账户余额", "DEBIT"),
             Triple("A10", "花呗", "CREDIT"),
+            Triple("A11", "京东白条", "CREDIT"),
         )
 
         private val DEFAULT_EXPENSE_CATEGORIES = listOf(
@@ -389,7 +446,7 @@ class LedgerRepository(
         )
 
         private val DEFAULT_INCOME_CATEGORIES = listOf(
-            "工资", "奖金", "兼职", "理财", "报销", "其他",
+            "工资", "奖金", "兼职", "理财", "报销", "其他", "退款", "红包",
         )
     }
 }

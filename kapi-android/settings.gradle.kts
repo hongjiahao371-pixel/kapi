@@ -32,3 +32,4 @@ rootProject.name = "kapi-ledger"
 
 include(":core")
 include(":app")
+include(":nas-import")

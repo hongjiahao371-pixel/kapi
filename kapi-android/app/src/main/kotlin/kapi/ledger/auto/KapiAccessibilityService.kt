@@ -2,13 +2,23 @@ package kapi.ledger.auto
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
-import android.util.Log
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
+import kapi.ledger.diagnostics.DiagnosticLog as Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import kapi.core.auto.CommerceOrder
+import kapi.core.auto.CommerceOcrSession
+import kapi.core.auto.CheckoutFlow
+import kotlinx.coroutines.Job
 import kapi.core.auto.AutoBook
 import kapi.core.auto.PaymentId
 import kapi.core.auto.PaymentShape
 import kapi.ledger.container
+import kapi.ledger.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,6 +26,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kapi.core.auto.CaptureTimeline.Stage
+import kapi.core.auto.CaptureTimeline.Reason
+import kapi.ledger.diagnostics.CaptureDiagnostics
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -47,9 +60,9 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * ```
  * 画面：转账详情页，内容极其完整
- *       转账-转给橘生 / −0.10 / 当前状态 等待对方确认收钱 /
- *       转账时间 2026年10月1日 14:45:40 / 支付方式 中国银行储蓄卡(0416) /
- *       转账单号 1000050001202610010626797537039
+ *       转账-转给示例 / −0.10 / 当前状态 等待对方确认收钱 /
+ *       转账时间 2026年10月1日 14:45:40 / 支付方式 中国银行储蓄卡(1234) /
+ *       转账单号 示例单号
  * 无障碍树：
  *       <node index="0" text="" package="com.tencent.mm"
  *             content-desc="" bounds="[0,0][0,0]" />
@@ -104,7 +117,39 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class KapiAccessibilityService : AccessibilityService() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Accessibility tree requests are synchronous Binder calls. Some OEM wallet
+    // windows can take seconds to answer; they must never block the service UI loop.
+    private val readerDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val scope = CoroutineScope(SupervisorJob() + readerDispatcher)
+    private val eventQueue=kotlinx.coroutines.channels.Channel<AccessibilityEvent>(32,
+        onBufferOverflow=kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+        onUndeliveredElement={it.recycle()})
+    init {
+        scope.launch {
+            for(first in eventQueue) {
+                // Preserve navigation/click order, but coalesce repaint floods.
+                val navigation=mutableListOf<AccessibilityEvent>()
+                var repaint:AccessibilityEvent?=null
+                fun take(event:AccessibilityEvent) {
+                    if(event.eventType==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                        event.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+                        repaint?.recycle();repaint=event
+                    } else navigation+=event
+                }
+                take(first)
+                repeat(31){eventQueue.tryReceive().getOrNull()?.let(::take)}
+                for(event in navigation+listOfNotNull(repaint)) {
+                    try { processAccessibilityEvent(event) }
+                    catch(e:Exception){Log.w(TAG,"页面事件读取失败：${e.javaClass.simpleName}")}
+                    finally {event.recycle()}
+                }
+                // tryReceive and an already-ready receive never suspend. Under
+                // animated wallet lists give OCR, retry timers and completed
+                // capture jobs a slot on the same serial dispatcher each batch.
+                kotlinx.coroutines.yield()
+            }
+        }
+    }
 
     /**
      * 每个来源 App 的上次处理时刻。
@@ -135,7 +180,6 @@ class KapiAccessibilityService : AccessibilityService() {
      * 不管那次重读有没有记到东西。理由见 [onAccessibilityEvent] 里那段——
      * 页面一秒能来十几次内容变化事件，每次都遍历一遍节点树是用户可见的掉帧。
      */
-    private val lastSettleAt = ConcurrentHashMap<String, Long>()
 
     private fun warnThrottled(pkg: String, message: String) {
         val now = System.currentTimeMillis()
@@ -207,13 +251,44 @@ class KapiAccessibilityService : AccessibilityService() {
         Log.d(TAG, "事件 $pkg：$message")
     }
 
+    private var healthSession: String? = null
+    private var nextHealthEventAt = 0L
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        connectionState.value = true
+        onPrivacyAccepted()
+    }
+
+    internal fun onPrivacyAccepted() {
+        if (!kapi.ledger.privacy.PrivacyAccess.allowed || healthSession != null) return
+        healthSession = container.autoServiceHealth.connected()
+        nextHealthEventAt = 0L
+        connectionState.value = true
+        if(!screenReceiverRegistered) ContextCompat.registerReceiver(this, screenReceiver,
+            IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) },
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+        screenReceiverRegistered = true
         Log.i(TAG, "无障碍服务已连接")
+        kapi.ledger.diagnostics.DiagnosticLog.recordHealth(this)
+        scope.launch {
+            nativePaymentVisits.connected(activeRoot()?.packageName?.toString())
+            delay(800)
+            val pkg=activeRoot()?.packageName?.toString()
+            observeReceiptForeground(applicationForeground())
+            if(pkg in CommerceOrder.PACKAGES) scheduleCommerce(pkg!!)
+            else if (screenAvailable() && pkg in container.autoBookStore.watchedPackages) {
+                readCurrentWalletScreen(pkg!!,System.currentTimeMillis())
+            }
+        }
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        walletVisual.stop()
+        walletFrames.clear()
+        pauseForLedgerUi()
+        BillOverlayService.dismissAccessibilityWindow()
         // 这一行是 2026-09-30 加的，原因很具体：
         // 那天下午用户说"微信付了没反应"，查下来服务当时**根本没绑着**——
         // 17:36:37 连上，中间静默掉了一次，17:41:41 系统才重新拉起来。
@@ -221,28 +296,368 @@ class KapiAccessibilityService : AccessibilityService() {
         // 从外面看和"对方屏蔽读屏"一模一样，排查绕了整整一圈。
         // 掉线本身没日志，就等于没有证据。
         Log.w(TAG, "无障碍服务被系统解绑——从现在起读屏这条路是停的，直到系统重新拉起")
-        instance = null
+        // A late callback from an old instance must not erase a newer binding.
+        if (instance === this) {
+            container.autoServiceHealth.stopped(healthSession, ServiceHealthTimeline.Kind.UNBOUND)
+            instance = null
+            connectionState.value = false
+        }
         lastHandled.clear()
         lastWarned.clear()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        instance = null
+        Log.i(TAG,"无障碍服务已销毁")
+        walletVisual.stop()
+        walletFrames.clear()
+        BillOverlayService.dismissAccessibilityWindow()
+        // A late callback from an old instance must not erase a newer binding.
+        if (instance === this) {
+            container.autoServiceHealth.stopped(healthSession, ServiceHealthTimeline.Kind.DESTROYED)
+            instance = null
+            connectionState.value = false
+        }
+        if(screenReceiverRegistered) { unregisterReceiver(screenReceiver); screenReceiverRegistered=false }
+        eventQueue.cancel()
         scope.cancel()
         super.onDestroy()
     }
 
     override fun onInterrupt() {
+        Log.i(TAG,"无障碍服务被中断")
         // 什么都不用做：这是一个只读服务，没有正在进行的操作需要中断。
     }
 
     /** 上一次派发的页面身份（友商式单次触发的锚点）。 */
     private var lastDispatchedPageId: String? = null
+    private val captureJobs=ConcurrentHashMap<String,Job>()
+    private val paymentForeground = kapi.core.auto.PaymentForegroundSession()
+    private val nativePaymentVisits by lazy { NativePaymentVisits(this) }
+    private var lastReadWindowId = -1
+    private var lastReadHasEditableAmount = false
+
+    private fun applicationForeground(): String? = runCatching {
+        val root=activeRoot()
+        if(root?.window?.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION)
+            root.packageName?.toString()
+        else activeWindows().filter { it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+            .maxByOrNull { it.layer }?.root?.packageName?.toString()
+    }.getOrNull()
+
+    private fun observeReceiptForeground(application: String?) {
+        if(application !in kapi.core.auto.WalletOcrPolicy.packages)walletVisual.stop()
+        if(application !in kapi.core.auto.WalletOcrPolicy.packages)walletFrames.clear()
+        if (application !in kapi.core.auto.WalletOcrPolicy.packages) walletJob?.cancel()
+        if(!paymentForeground.observe(application))return
+        captureJobs.values.forEach {it.cancel()};captureJobs.clear()
+        lastDispatchedPageId=null
+        lastHandled.clear()
+        pageSettler.cancelAll()
+        container.autoBookStore.clearRejected();container.autoBookStore.clearDupSession()
+        container.autoBookStore.receiptSession.leave()
+        ReceiptLiveDismissals.leavePage(this)
+        Log.d(TAG,"前台应用已切换，结束本次支付页面提示会话")
+    }
+    private val checkoutFlow = CheckoutFlow()
+    private val pendingCheckoutCards = ConcurrentHashMap<String, Job>()
+
+    private val commerceSession = CommerceOcrSession()
+    private var commerceJob: Job? = null
+    private var commerceApp: String? = null
+    private val pageSettler by lazy {WalletPageSettler(scope,read={pkg->
+        withContext(readerDispatcher) {
+            screenAvailable() && readCurrentWalletScreen(pkg,System.currentTimeMillis(),permitPartialReview=true)
+        }
+    })}
+    private var screenReads=0L
+    private var walletWarmup: Job? = null
+    private var walletJob: Job? = null
+    private var walletJobPage: WalletWindow? = null
+    private val walletActivities = WalletActivityContexts()
+    private var walletGeneration = 0L
+    private val walletFrames by lazy {WalletFrameOcr(scope,report={Log.d(TAG,"钱包截图识别 $it")})}
+    private val walletFallback by lazy {
+        WalletOcrFallback(
+            current = { walletWindow() },
+            capture = { CommerceScreenReader.windowFrame(this, it) },
+            firstCapture = { CommerceScreenReader.windowFrame(this,it,CommerceScreenReader.FIRST_WINDOW_TIMEOUT_MS) },
+            onSubmitted = { page,text -> walletVisual.submitted(page,text) },
+            submit = { pkg, text, now -> readScreen(pkg, now, text, forceReview = true) },
+            report = { Log.d(TAG, "钱包截图识别 $it") },
+            recognizeFrame = {page,frame->walletFrames.read(page.pkg,frame)},
+            onUnreadable = { page ->
+                if (page.samePage(walletWindow())) readScreen(page.pkg, System.currentTimeMillis(), forceReview = true)
+            },
+        )
+    }
+    private val walletVisual by lazy {
+        WalletVisualRecovery(scope,current={walletWindow()},
+            capture={CommerceScreenReader.windowFrame(this,it)},
+            fingerprint={walletFrames.fingerprint(it)},
+            recognize={page,frame->walletFrames.read(page.pkg,frame)},
+            submit={pkg,text,now->readScreen(pkg,now,text,forceReview=true)},
+            busy={walletJob?.isActive==true},
+            ordinary={
+                // Only positively identified ordinary pages end the receipt visit.
+                // Empty/half-painted frames must never release its duplicate guard.
+                lastDispatchedPageId=null
+                container.autoBookStore.receiptSession.leave()
+                container.autoBookStore.clearRejected();container.autoBookStore.clearDupSession()
+                ReceiptLiveDismissals.leavePage(this)
+            },report={Log.d(TAG,"钱包截图识别 $it")})
+    }
+
+    private fun walletWindow(nativeText: String? = null): WalletWindow? {
+        if (!screenAvailable() || !container.autoBookStore.accessibilityEnabled) return null
+        val root = activeRoot() ?: return null
+        val pkg = root.packageName?.toString() ?: return null
+        if (pkg !in kapi.core.auto.WalletOcrPolicy.packages || pkg !in container.autoBookStore.watchedPackages) return null
+        // Notification shade, keyboard, our own confirmation window and a competing overlay
+        // cannot provide independent payment evidence. Android 11–13 display captures are
+        // additionally restricted to an unobscured application window.
+        if (root.window?.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) return null
+        if (CommerceScreenReader.containsPassword(root)) return null
+        val target = root.windowId
+        if (activeWindows().any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && it.id != target }) return null
+        if (android.os.Build.VERSION.SDK_INT < 34 && activeWindows().any {
+                it.id != target && it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM && it.isActive }) return null
+        val text = nativeText ?: collectTexts(pkg)?.joinToString("\n") { it.text } ?: return null
+        val opaqueRoot=root.className == null && root.childCount == 0 && !root.isVisibleToUser && text.isBlank()
+        val activity = kapi.core.auto.WalletOcrPolicy.recoveredActivity(pkg, walletActivities.activity(pkg,target),opaqueRoot)
+        return WalletWindow(pkg, activity, target, walletGeneration, text,
+            kapi.core.auto.WalletOcrPolicy.preferPixels(pkg,container.autoBookStore.preferWalletScreenshot),opaqueRoot)
+    }
+
+    /** One dispatch path for both preferences; screenshots never bypass payment/dedup gates. */
+    private fun readCurrentWalletScreen(pkg: String, now: Long, permitPartialReview: Boolean = false): Boolean {
+        if (!kapi.ledger.privacy.PrivacyAccess.allowed) return false
+        val nativeNodes = if (pkg in kapi.core.auto.WalletOcrPolicy.packages) collectTexts(pkg) else null
+        nativeNodes?.joinToString("\n") { it.text }?.let { native ->
+            if(kapi.core.auto.PaymentPageIdentity.isKnownNonDetail(native))container.autoBookStore.receiptSession.leave()
+            else container.autoBookStore.receiptSession.detail(pkg,lastReadWindowId,native,now,false)
+        }
+        val page = if (pkg in kapi.core.auto.WalletOcrPolicy.packages)
+            walletWindow(nativeNodes?.joinToString("\n") { it.text }) else null
+        walletVisual.observe(page)
+        if (kapi.core.auto.WalletOcrPolicy.preferPixels(pkg,container.autoBookStore.preferWalletScreenshot)) {
+            if (page != null && kapi.core.auto.WalletOcrPolicy.candidate(page.pkg, page.activity, page.nodeText, true)) {
+                scheduleWalletFallback(page)
+                return true
+            }
+        }
+        val handled = readScreen(pkg, now, forceReview = (permitPartialReview && walletJob?.isActive != true) || (pkg==kapi.core.auto.WechatPaymentResult.PACKAGE && kapi.core.auto.PeerPaymentReceipt.read(nativeNodes?.joinToString("\n") {it.text}.orEmpty())!=null), nativeNodes = nativeNodes)
+        if (!handled) scheduleWalletFallback(page)
+        return handled
+    }
+
+    private fun scheduleWalletFallback(expected: WalletWindow? = null) {
+        if (!kapi.ledger.privacy.PrivacyAccess.allowed) return
+        val page = expected ?: walletWindow() ?: return
+        if (!kapi.core.auto.WalletOcrPolicy.candidate(page.pkg, page.activity, page.nodeText, page.preferScreenshot)) {
+            traceThrottled(page.pkg,"钱包截图未启动：页面资格不符，activity=${page.activity} nativeChars=${page.nodeText.length} nativeLines=${page.nodeText.lines().size}",slot="wallet-eligibility")
+            // A stale/excluded container must never authorize screenshots. Complete
+            // native bill evidence can still go to explicit review, without an image.
+            if(kapi.core.auto.WalletOcrPolicy.reviewableDetail(page.pkg,page.nodeText) &&
+                kapi.core.auto.ReceiptEvidence.evaluate(page.pkg,page.nodeText).parsed?.merchant.isNullOrBlank())
+                readScreen(page.pkg,System.currentTimeMillis(),forceReview=true)
+            return
+        }
+        if (walletJob?.isActive == true && page.samePage(walletJobPage)) return
+        // Repaint events do not reopen an exhausted OCR visit. The short visual
+        // recovery above can still notice different pixels in this same window.
+        if(walletFallback.finished(page))return
+        // Only prepare the local model after wallet, screen and privacy checks.
+        // No extra screenshot and no wait on the serialized event reader.
+        if (walletWarmup?.isActive!=true) walletWarmup=scope.launch(Dispatchers.IO) {
+            try { kapi.ledger.llm.OcrRecognizer.prepareWalletEngine() }
+            catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){Log.d(TAG,"OCR 预热跳过 ${e.javaClass.simpleName}")}
+        }
+        walletJob?.cancel(); walletJobPage = page
+        walletJob = scope.launch(readerDispatcher) {
+            try { walletFallback.run(page) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { Log.w(TAG, "钱包截图兜底失败：${e.javaClass.simpleName}") }
+        }
+    }
+    private var commerceFrames=0L
+    private var commerceOcrPasses=0L
+
+    override fun dump(fd:java.io.FileDescriptor, writer:java.io.PrintWriter, args:Array<String>) {
+        super.dump(fd,writer,args)
+        writer.println("Guizhang capture: screenReads=$screenReads commerceFrames=$commerceFrames commerceOcrPasses=$commerceOcrPasses")
+        writer.println("interactive=${screenAvailable()} commerceActive=${commerceJob?.isActive==true}")
+        if(args.contains("capture-state")) {
+            writer.println("walletActivities=$walletActivities generation=$walletGeneration lastReadWindow=$lastReadWindowId")
+            writer.println("walletJobActive=${walletJob?.isActive==true} page=${walletWindow()?.let { p ->
+                "pkg=${p.pkg} window=${p.windowId} activity=${p.activity} nativeChars=${p.nodeText.length} nativeLines=${p.nodeText.lines().size} hasAmount=${kapi.core.auto.PaymentGate.hasAmount(p.nodeText)} candidate=${kapi.core.auto.WalletOcrPolicy.candidate(p.pkg,p.activity,p.nodeText,p.preferScreenshot)} readable=${kapi.core.auto.WalletOcrPolicy.readable(p.pkg,p.nodeText)} settleActive=${pageSettler.active(p.pkg)}"
+            }}")
+        }
+    }
+    /** Opening the ledger is distinct from a service overlay covering an order. */
+    internal fun pauseForLedgerUi() {
+        walletVisual.stop()
+        captureJobs.values.forEach {it.cancel()};captureJobs.clear()
+        walletJob?.cancel()
+        commerceJob?.cancel()
+        pageSettler.cancelAll()
+    }
+    private var screenReceiverRegistered=false
+    private val screenReceiver=object:BroadcastReceiver() {
+        override fun onReceive(context:Context?, intent:Intent?) {
+            if (!kapi.ledger.privacy.PrivacyAccess.allowed) return
+            when(intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    Log.i(TAG,"屏幕已锁定")
+                    pauseForLedgerUi()
+                }
+                Intent.ACTION_USER_PRESENT -> scope.launch {
+                    Log.i(TAG,"屏幕已解锁")
+                    val pkg=activeRoot()?.packageName?.toString()
+                    if(pkg in CommerceOrder.PACKAGES && container.autoBookStore.accessibilityEnabled &&
+                        pkg in container.autoBookStore.watchedPackages) scheduleCommerce(pkg!!)
+                    else if (pkg in kapi.core.auto.WalletOcrPolicy.packages ) readCurrentWalletScreen(pkg!!, System.currentTimeMillis())
+                }
+            }
+        }
+    }
+    private fun screenAvailable():Boolean =
+        kapi.ledger.privacy.PrivacyAccess.allowed && (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive &&
+        !(getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isKeyguardLocked
+
+    /** 通知覆盖时只取最上层真实应用窗口，绝不从后台应用或通知文字取账单。 */
+    private fun readRoot(eventPkg:String): AccessibilityNodeInfo? {
+        val active=activeRoot() ?: return null
+        val pkg=active.packageName?.toString()
+        if(pkg==eventPkg) return active
+        if(eventPkg==CommerceOrder.PDD && (pkg?.startsWith("com.android.systemui")==true || pkg==packageName)) {
+            return activeWindows().filter { it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+                .maxByOrNull { it.layer }?.root?.takeIf { it.packageName?.toString()==eventPkg }
+        }
+        return active
+    }
+
+    private fun scheduleCommerce(pkg:String) {
+        if (!kapi.ledger.privacy.PrivacyAccess.allowed) return
+        if(commerceJob?.isActive==true && commerceApp==pkg) return
+        commerceJob?.cancel();commerceSession.reset();commerceApp=pkg
+        // 拼多多点击后立即替换 WebView，延迟事件中的 source 会失效。
+        // 仅在拼多多前台取消系统事件延迟；读屏仍由本服务的节流控制。
+        serviceInfo=serviceInfo.apply { notificationTimeout=if(pkg==CommerceOrder.PDD)0L else 100L }
+        commerceJob=scope.launch(readerDispatcher) {
+            var previous:Int?=null;var processed:Int?=null;var passes=0
+            var nativeKey:String?=null;var nativePasses=0
+            while(true) {
+                delay(1_500)
+                val store=container.autoBookStore
+                if(!store.accessibilityEnabled || pkg !in store.watchedPackages) return@launch
+                // Check before touching any window tree or bitmap, including SystemUI overlays.
+                if(!screenAvailable()) return@launch
+                val foreground=readRoot(pkg)?.packageName?.toString()
+                if(foreground!=pkg) {
+                    // 暂时覆盖订单的通知/确认窗不能结束真实订单关联；不读取覆盖层。
+                    if(foreground==packageName || foreground?.startsWith("com.android.systemui")==true || foreground==null) continue
+                    return@launch
+                }
+                if((getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isKeyguardLocked) return@launch
+                if(pkg==CommerceOrder.PDD) {
+                    val native=collectTexts(pkg)?.joinToString("\n") { it.text }.orEmpty()
+                    if(kapi.core.auto.ReceiptSettlement.problem(native)!=null) {
+                        traceThrottled(pkg,"售后流程未通过到账证据核对，不派发记账提醒",slot="settlement-guard")
+                        commerceSession.reset();nativeKey=null;nativePasses=0;lastDispatchedPageId=null
+                        store.clearRejected();store.clearDupSession();continue
+                    }
+                    if(kapi.core.auto.ForeignReceipt.review(native)!=null) {readScreen(pkg,System.currentTimeMillis(),native);continue}
+                    val detail=CommerceOrder.read(pkg,native)
+                    val key=detail?.canonicalText()
+                    if(key!=null) {
+                        if(key!=nativeKey){nativeKey=key;nativePasses=0}
+                        if(nativePasses<2){nativePasses++;commerceSession.offer(pkg,native,System.currentTimeMillis())?.let { readScreen(pkg,System.currentTimeMillis(),it) }}
+                        continue
+                    }
+                    if(CommerceOrder.isKnownNonDetail(native) || CommerceOrder.isDisqualified(native)) {
+                        commerceSession.reset();lastDispatchedPageId=null;store.clearRejected();store.clearDupSession();nativeKey=null;nativePasses=0
+                        continue
+                    }
+                }
+                val bitmap=runCatching { CommerceScreenReader.frame(this@KapiAccessibilityService) }.getOrNull() ?: continue
+                commerceFrames++
+                try {
+                    val signature=withContext(Dispatchers.Default) { CommerceScreenReader.signature(bitmap) }
+                    // Taobao can scroll without ANY accessibility event. Cheap image comparison detects
+                    // visual navigation; unchanged screens get at most two local OCR passes.
+                    if(signature!=previous) { previous=signature;continue }
+                    if(signature!=processed) { processed=signature;passes=0 }
+                    if(passes>=2) continue
+                    commerceOcrPasses++
+                    val text=runCatching { withContext(Dispatchers.Default) { CommerceScreenReader.text(bitmap) } }.getOrNull() ?: continue
+                    passes++
+                    if(activeRoot()?.packageName?.toString()!=pkg) return@launch
+                    if(CommerceOrder.isKnownNonDetail(text) || CommerceOrder.isDisqualified(text)) {
+                        commerceSession.reset();lastDispatchedPageId=null
+                        store.clearRejected();store.clearDupSession()
+                    }
+                    if(kapi.core.auto.ReceiptSettlement.problem(text)!=null) {commerceSession.reset();lastDispatchedPageId=null;continue}
+                    if(kapi.core.auto.ForeignReceipt.review(text)!=null) {readScreen(pkg,System.currentTimeMillis(),text);continue}
+                    val detail=CommerceOrder.read(pkg,text)
+                    Log.d(TAG,"电商字段 id=${detail!=null} paid=${detail?.paid} amount=${detail?.amount!=null} time=${detail?.time!=null} shop=${detail?.merchant!=null} goods=${detail?.product!=null}")
+                    val canonical=commerceSession.offer(pkg,text,System.currentTimeMillis())
+                    Log.d(TAG,"电商本地读取 $pkg complete=${canonical!=null}")
+                    if(canonical!=null) readScreen(pkg,System.currentTimeMillis(),canonical)
+                } finally { bitmap.recycle() }
+            }
+        }
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString() ?: return
-        val type = event?.eventType ?: -1
+        if (!kapi.ledger.privacy.PrivacyAccess.allowed) return
+        if(event==null)return
+        val healthNow = android.os.SystemClock.elapsedRealtime()
+        if (healthNow >= nextHealthEventAt) {
+            nextHealthEventAt = healthNow + 30_000
+            val session = healthSession
+            val observedAt = System.currentTimeMillis()
+            scope.launch { container.autoServiceHealth.event(session, observedAt) }
+        }
+        // The framework recycles event after returning: queue only an owned copy.
+        // No root/source/window Binder request may run from this callback.
+        val copy=AccessibilityEvent.obtain(event)
+        if(eventQueue.trySend(copy).isFailure)copy.recycle()
+    }
+
+    // Cache Binder-backed window reads only inside one synchronous event. A new
+    // event, screenshot callback or suspended capture gets fresh roots; never carry
+    // one receipt's nodes across navigation or into confirmation.
+    private class EventFrame(service:KapiAccessibilityService) {
+        var rootReads=0;var windowReads=0
+        val root:AccessibilityNodeInfo? by lazy { rootReads++;service.rootInActiveWindow }
+        val windows:List<android.view.accessibility.AccessibilityWindowInfo> by lazy {windowReads++;service.windows}
+    }
+    private val eventFrame=ThreadLocal<EventFrame>()
+    private fun activeRoot():AccessibilityNodeInfo? {
+        val frame=eventFrame.get()
+        return if(frame!=null)frame.root else rootInActiveWindow
+    }
+    private fun activeWindows():List<android.view.accessibility.AccessibilityWindowInfo> = eventFrame.get()?.windows ?: windows
+    private fun processAccessibilityEvent(event: AccessibilityEvent) {
+        val frame=EventFrame(this)
+        val started=android.os.SystemClock.elapsedRealtime()
+        eventFrame.set(frame)
+        try {processEventFrame(event)} finally {
+            eventFrame.remove()
+            if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.packageName?.toString() in kapi.core.auto.WalletOcrPolicy.packages)
+                Log.d(TAG,"钱包窗口读取 elapsedMs=${android.os.SystemClock.elapsedRealtime()-started} rootReads=${frame.rootReads} windowReads=${frame.windowReads}")
+        }
+    }
+    private fun processEventFrame(event: AccessibilityEvent) {
+        val type = event.eventType
+        val navigation=type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type==AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        // Window-only transitions (native cashier receipts) can have no package name.
+        // Use the active root, never a background app, for those navigation events.
+        val pkg = event.packageName?.toString()
+            ?: (if(navigation) activeRoot()?.packageName?.toString() else null)
+            ?: return
         // 入口无条件留痕。理由见 [lastTraced]：没有这一行，
         // 「微信屏蔽读屏」和「我们自己提前 return」在日志里完全同形。
         // slot="entry" 让它和下面 readScreen 里的失败理由各占一份节流额度——
@@ -251,7 +666,9 @@ class KapiAccessibilityService : AccessibilityService() {
 
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
-            type != AccessibilityEvent.TYPE_VIEW_SCROLLED
+            type != AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+            type != AccessibilityEvent.TYPE_VIEW_CLICKED &&
+            type != AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) {
             traceThrottled(pkg, "type=$type 不是关心的三种，忽略")
             return
@@ -259,51 +676,79 @@ class KapiAccessibilityService : AccessibilityService() {
         // 白名单、开关、去抖、读屏、落库都在 readScreen 里。
         // 这里只负责"要不要为这一屏再补一次延迟重读"。
         val now = System.currentTimeMillis()
-        if (readScreen(pkg, now)) return
-
-        // 窗口刚切过去、或内容还在陆续填充时，读到的多半是**半屏**。
-        //
-        // ## 2026-10-01 realme：这一段原来只在 `WINDOW_STATE_CHANGED` 时跑，漏了一整类场景
-        //
-        // 实测现场（点进微信「橘生」会话里的转账详情）：
-        // ```
-        // 事件 com.tencent.mm：type=2048          ← CONTENT_CHANGED
-        // 不是一笔支付：整屏 25 个节点，没有任何金额
-        // 不是一笔支付：整屏 28 个节点，没有任何金额   ← 读了四五次，全是半屏
-        // （此后没有任何事件，页面已经稳定，而那一屏始终没被读到）
-        // ```
-        // 一两秒后页面才画完，**但系统不再派发事件**——节点树没再变，系统认为没有
-        // content-changed。于是这一笔就这么漏了，界面上什么痕迹都没有。
-        //
-        // 原来只在 `WINDOW_STATE_CHANGED` 时补读，是因为最初遇到的漏记是从列表页
-        // 点进详情页（那是 STATE_CHANGED）。而"点进会话""页面异步填充"走的是
-        // CONTENT_CHANGED —— **事件类型不能拿来判断这一屏稳不稳**，页面稳不稳
-        // 只有再读一次才知道。所以现在两种都补。
-        //
-        // 代价：内容变化频繁的页面（支付页动画）一秒能来十几次事件。靠
-        // [lastSettleAt] 把补读限制成**每个 App 每秒最多一次**——而这个上限
-        // 对"等页面画完"是绰绰有余的（一两秒），却把最坏情况的遍历次数压到
-        // 事件数量的 1/10 以下。
-        //
-        // 它不是"多试几次直到成功"，而是给动画和异步加载留一个沉降时间：
-        // 页面稳定后再读一次，读到的是最终形态。
-        // [lastHandled] 保证这次重读只在**没真的记到东西**时才有意义。
-        val settleAt = lastSettleAt[pkg] ?: 0L
-        if (now - settleAt >= SETTLE_MIN_GAP_MS) {
-            lastSettleAt[pkg] = now
-            scope.launch {
-                delay(SETTLE_DELAY_MS)
-                // 必须切回主线程。scope 跑在 Dispatchers.Default 上，
-                // 而节点树是在无障碍回调的上下文里读的。
-                // 赌 `rootInActiveWindow` 跨线程也能用，赌输了是**静默**的：
-                // collectTexts 那个 catch(Throwable) 会把它变成一条
-                // 「无障碍对微信无效」的日志——而那条结论早就被实测推翻了，
-                // 它会再次把排查引到完全错误的方向。
-                withContext(Dispatchers.Main.immediate) {
-                    readScreen(pkg, System.currentTimeMillis())
+        val store=container.autoBookStore
+        if(!store.accessibilityEnabled || !screenAvailable()) return
+        var refreshedWalletVisit = false
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg in kapi.core.auto.WalletOcrPolicy.packages) {
+            val activity = event.className?.toString().orEmpty()
+            if (activity.startsWith("$pkg.") ||
+                (pkg == kapi.core.auto.AlipayPaymentResult.PACKAGE && activity.startsWith("com.alipay."))) {
+                val active=activeRoot()
+                walletActivities.observe(pkg,event.windowId,activity)
+                if(active?.packageName?.toString()==pkg && active.windowId==event.windowId) {
+                    nativePaymentVisits.observeCashierWindow(pkg,activity,event.windowId)
+                    walletGeneration++
+                    walletJob?.cancel()
+                    pageSettler.newVisit(pkg)
+                    refreshedWalletVisit = true
+                } else {
+                    traceThrottled(pkg,"忽略被覆盖窗口的页面状态 activity=$activity eventWindow=${event.windowId} activeWindow=${active?.windowId}",slot="wallet-covered-window")
                 }
             }
         }
+        // WeChat reuses web/merchant containers for tabs and successive receipts.
+        // These transitions may report only a generic window event or an explicit
+        // click, without another Activity-class event. Empty node text cannot supply
+        // a new page key, so rearm this bounded OCR visit on navigation/user action.
+        val activeWalletWindow = activeRoot()?.takeIf { it.packageName?.toString()==pkg }?.windowId
+        val opaqueWindowChanged = type==AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            activeWalletWindow!=null && activeWalletWindow!=walletJobPage?.windowId
+        val explicitWalletNavigation=type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || opaqueWindowChanged || type==AccessibilityEvent.TYPE_VIEW_CLICKED
+        val navigationPage=if(!refreshedWalletVisit && pkg==kapi.core.auto.WechatPaymentResult.PACKAGE && explicitWalletNavigation)walletWindow() else null
+        if (!refreshedWalletVisit && explicitWalletNavigation && navigationPage?.let {
+            kapi.core.auto.WalletOcrPolicy.rearmOnNavigation(it.pkg,it.activity,it.opaqueNativeRoot)
+        }==true) {
+            walletGeneration++
+            walletJob?.cancel()
+            pageSettler.newVisit(pkg)
+            Log.d(TAG,"钱包网页访问更新 generation=$walletGeneration type=$type")
+        }
+        // A launcher content event can be the only evidence that the user left WeChat.
+        // Observe the real application window before dropping unwatched repaint events.
+        observeReceiptForeground(applicationForeground())
+        // Other apps' scrolling/repainting cannot contain a watched payment. Keep navigation
+        // events so a checkout returning through WeChat and leaving an OCR app is still observed.
+        if(!navigation && pkg !in store.watchedPackages) return
+        // 点击事件可能晚于窗口切换到达；用事件来源确认点击，不依赖瞬时活动窗口。
+        if(pkg==CommerceOrder.PDD && type==AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            // contentDescription 属于事件快照；页面跳转后 source 节点可能已经失效。
+            val source=event.source
+            val row=source?.parent?.takeIf { it.isClickable && it.contentDescription?.toString()?.trim()?.startsWith("支付方式")==true }
+            val paymentClick=(event.contentDescription?.toString().orEmpty()+event.text.joinToString()+
+                source?.text?.toString().orEmpty()+source?.contentDescription?.toString().orEmpty()+
+                row?.contentDescription?.toString().orEmpty()).contains("多多支付")
+            Log.d(TAG,"拼多多点击：付款详情=$paymentClick" + if(paymentClick)"，关联上下文=${commerceSession.armPddPayment(now)}" else "")
+        }
+        val rawForeground=activeRoot()?.packageName?.toString()
+        val foreground=if(rawForeground?.startsWith("com.android.systemui")==true)
+            activeWindows().filter { it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }?.root?.packageName?.toString() ?: rawForeground else rawForeground
+        if(foreground in CommerceOrder.PACKAGES) {
+            val active=foreground!!
+            checkoutFlow.observe(active,"",now)
+            if(container.autoBookStore.accessibilityEnabled && active in container.autoBookStore.watchedPackages) scheduleCommerce(active)
+            return
+        }
+        if(foreground != null && foreground != packageName && !foreground.startsWith("com.android.systemui")) {
+            commerceJob?.cancel();commerceApp=null;commerceSession.reset()
+            if(serviceInfo.notificationTimeout==0L) serviceInfo=serviceInfo.apply { notificationTimeout=100L }
+        }
+        val capturePkg=if(navigation && foreground in store.watchedPackages) foreground!! else pkg
+        if(capturePkg !in store.watchedPackages) return
+        if (readCurrentWalletScreen(capturePkg, now)) return
+
+        // List repaint timers cannot own a subsequent receipt's recovery. Navigation
+        // invalidates the old visit above; bounded reads use fresh foreground nodes.
+        pageSettler.schedule(capturePkg,capturePkg in kapi.core.auto.WalletOcrPolicy.packages)
     }
 
     /**
@@ -311,7 +756,10 @@ class KapiAccessibilityService : AccessibilityService() {
      *
      * @return 已经派发了一次捕获（无论成不成功）时为 true。
      */
-    private fun readScreen(pkg: String, now: Long): Boolean {
+    private fun readScreen(pkg: String, now: Long, commerceText:String?=null, forceReview:Boolean=false, nativeNodes:List<PaymentShape.Node>?=null,currencyConversionJson:String?=null): Boolean {
+        // 用真实前台窗口，不能把后台 App 的内容事件误当成一次跳转。
+        val foreground = runCatching { activeRoot()?.packageName?.toString() }.getOrNull()
+        if (foreground != null) checkoutFlow.observe(foreground,"",now)
         val store = runCatching { container.autoBookStore }.getOrElse {
             traceThrottled(pkg, "拿不到 autoBookStore：${it.javaClass.simpleName}")
             return false
@@ -325,11 +773,10 @@ class KapiAccessibilityService : AccessibilityService() {
             return false
         }
 
-        val last = lastHandled[pkg] ?: 0L
-        if (now - last < COOLDOWN_MS) return false
 
-        // 节点树只能在主线程上读，遍历放在这里；解析和落库扔到后台。
-        val nodes = collectTexts(pkg)
+        // Tree access stays on the serialized reader dispatcher; storage remains asynchronous.
+        if(pkg in CommerceOrder.PACKAGES && commerceText==null) return true
+        var nodes = commerceText?.lines()?.map { PaymentShape.Node(it) } ?: nativeNodes ?: collectTexts(pkg)
         if (nodes == null) {
             // 这一条是**最贵**的失败：对方主动屏蔽读屏。
             // 注意 collectTexts 返回 null 有两种原因，这里只兜"真读不到"那一种——
@@ -339,40 +786,111 @@ class KapiAccessibilityService : AccessibilityService() {
             warnThrottled(pkg, "读不到 $pkg 的屏幕，无障碍这条路对它无效")
             return false
         }
+        val originalText = nodes.joinToString("\n") { it.text }
+        if(kapi.core.auto.ReceiptSettlement.problem(originalText)!=null)return false
+        if(pkg in kapi.core.auto.WalletPaymentCompletion.packages &&
+            kapi.core.auto.WalletReceiptRecognition.status(pkg,kapi.core.auto.ScreenFields.collapse(originalText.lines())).blocked) {
+            // A cashier screen may arm a future visit, but must never dispatch a receipt.
+            if(pkg==kapi.core.auto.AlipayPaymentResult.PACKAGE)nativePaymentVisits.observeAlipayCashier(originalText)
+            else nativePaymentVisits.observeCashier(originalText,lastReadHasEditableAmount)
+            return false
+        }
+        val currencyReceipt=if(currencyConversionJson==null)kapi.core.auto.ForeignReceipt.review(originalText,now) else null
+        if(currencyReceipt!=null && pkg in kapi.core.auto.WalletOcrPolicy.packages &&
+            listOf("ImageGallery","ImagePreview","Chatting","SelectConversation","Photo","Album").any {walletActivities.activity(pkg,lastReadWindowId).contains(it)})return false
+        kapi.ledger.diagnostics.DiagnosticLog.page(TAG, pkg, originalText)
+        var nativeVisit: String? = null
+        if(currencyReceipt!=null && lastReadWindowId>=0 &&
+            listOf("交易详情","账单详情","支付详情","订单详情","退款详情").none(originalText::contains)) {
+            val nominal=kapi.core.llm.Money.parse(currencyReceipt.amount)?.minor ?: 100L
+            nativeVisit=nativePaymentVisits.receipt(lastReadWindowId,pkg,currencyReceipt.canonical(nominal))
+        }
+        val completion=if(currencyReceipt==null)kapi.core.auto.WalletPaymentCompletion.read(pkg,originalText) else null
+        if(completion!=null) {
+            if(lastReadWindowId>=0) {
+                nativeVisit=nativePaymentVisits.receipt(lastReadWindowId,pkg,completion.canonicalText)
+                traceThrottled(pkg,"原生支付完成窗口=$lastReadWindowId，会话=${nativeVisit.take(8)}",slot="native-visit")
+            }
+            nodes=completion.canonicalText.lines().map {PaymentShape.Node(it)}
+        } else if(pkg==kapi.core.auto.AlipayPaymentResult.PACKAGE) nativePaymentVisits.observeAlipayCashier(originalText)
+        else if(pkg==kapi.core.auto.WechatPaymentResult.PACKAGE) {
+            nativePaymentVisits.observeCashier(originalText,lastReadHasEditableAmount)
+            kapi.core.auto.PeerPaymentReceipt.read(originalText)?.text?.let { receipt->
+                nodes=receipt.lines().map {PaymentShape.Node(it)}
+            }
+        }
+        val flowId = checkoutFlow.observe(pkg, originalText, now)
+        val last = lastHandled[pkg] ?: 0L
+        if (now - last < COOLDOWN_MS) return false
         if (nodes.none { it.text.isNotBlank() }) {
             warnThrottled(pkg, "$pkg 的屏幕上没有可读文字")
             return false
         }
 
-        val text = when (val w = PaymentShape.inspect(nodes)) {
+        if (pkg == kapi.core.auto.MeituanOrder.PACKAGE) {
+            val original = nodes.joinToString("\n") { it.text }
+            val detail = kapi.core.auto.MeituanOrder.read(original)
+            if (detail == null) {
+                if (kapi.core.auto.PaymentPageIdentity.isKnownNonDetail(original)) {
+                    lastDispatchedPageId = null
+                    store.clearRejected()
+                    store.clearDupSession()
+                }
+                traceThrottled(pkg, "美团页面缺少已支付单笔订单字段")
+                return false
+            }
+            nodes = detail.canonicalText().lines().map { PaymentShape.Node(it) }
+        }
+
+        val text = if(currencyReceipt!=null)originalText else when (val w = PaymentShape.inspect(nodes)) {
             is PaymentShape.Verdict.ManyTransactions -> {
-                // 这里**不节流**。形状闸的每一次判定都是一次结论，
-                // 而上一版把它并进 warnThrottled 之后，"这一屏被判定成不是一笔"
-                // 和"这一屏压根没读过"在日志里长得一模一样——
-                // 23:33 那次漏记就是这么查了半天才发现不是没事件，是事件被吞了。
-                Log.w(TAG, "$pkg 不是一笔支付：${w.why}")
-                // 列表等非单笔屏 = 人已离开详情页 → 重复弹卡的页面会话作废
-                store?.clearDupSession()
-                // 原始行序一并打出来。误判排查缺的就是这个：
-                // `uiautomator dump` 的节点顺序和无障碍原始树**不一样**
-                // （它按布局排序，原始树按 DOM），照着 dump 的顺序推邻接关系
-                // 一定会推错——2026-10-01 修支付宝立减金时就是这么错的，
-                // 单元测试用的是 dump 顺序、通过了，真机却没生效。
-                warnThrottled(
-                    pkg,
-                    "这一屏的原始行序（判邻接关系只能用这个，不能用 uiautomator dump）：\n" +
-                        nodes.joinToString(" │ ") { it.text }.take(700),
-                )
+                val partialWallet = kapi.core.auto.PaymentPageIdentity.keepsReceiptSession(originalText,pkg)
+                if (!partialWallet) lastDispatchedPageId = null
+                // 列表先被形状闸拦下，不会走后面的整屏闸；仍需结束「不记了」会话。
+                // 半加载的详情树不算离开，只有明确的列表/主页才解除抑制。
+                if (kapi.core.auto.PaymentPageIdentity.isKnownNonDetail(nodes.joinToString("\n") { it.text })) {
+                    store?.clearRejected()
+                    store?.receiptSession?.leave()
+                }
+                val reason=listOf("独立条目","没有金额","没有任何金额","账户状态或促销位","加载中","消息预览","列表")
+                    .firstOrNull(w.why::contains) ?: "结构不符"
+                Log.w(TAG, "$pkg 不是一笔支付：$reason，节点数=${nodes.size}")
+                if (!partialWallet) store.clearDupSession()
                 return false
             }
             is PaymentShape.Verdict.OneTransaction -> {
-                Log.d(TAG, "${pkg} ${w.why}")
+                Log.d(TAG, "$pkg 单笔候选，节点数=${nodes.size}")
                 w.text
             }
         }
 
+        // 整屏必须先认出账单详情。离开账单页时重置单次触发会话，返回才可再读。
+        val rules=kapi.core.auto.WalletPageRules.evaluate(pkg,text)
+        rules.evidence?.let {CaptureDiagnostics.evidence(it,if(commerceText==null)"NATIVE" else "OCR")}
+        val fieldReview=rules.evidence?.requiresReview==true
+        val screenGate = rules.verdict
+        if (currencyReceipt==null && screenGate is kapi.core.auto.PaymentGate.Verdict.NotPayment &&
+            !(pkg == CheckoutFlow.WECHAT && flowId != null && kapi.core.auto.PaymentLink.isCheckoutResult(text))) {
+            if (kapi.core.auto.PaymentPageIdentity.isKnownNonDetail(text)) {
+                lastDispatchedPageId = null
+                store.clearRejected()
+                store.receiptSession.leave()
+            }
+            if (!kapi.core.auto.PaymentPageIdentity.keepsReceiptSession(text,pkg)) store.clearDupSession()
+            traceThrottled(pkg, screenGate.why)
+            CaptureDiagnostics.mark("wallet-gate",Stage.RULE_REJECTED,Reason.WRONG_PAGE)
+            return false
+        }
+
         // 只有真的派发了才占掉去抖名额。判成"不是一笔"的那一屏，
         // 不该拦住紧接着打开的下一屏——那正是列表页 → 详情页的必经之路。
+        val missingWalletMerchant = pkg in kapi.core.auto.WalletOcrPolicy.packages &&
+            (currencyReceipt?.preview() ?: rules.evidence?.parsed?.best)?.merchant.isNullOrBlank()
+        if (currencyReceipt==null && commerceText == null && missingWalletMerchant &&
+            !(forceReview && kapi.core.auto.WalletOcrPolicy.reviewableDetail(pkg,text))) {
+            traceThrottled(pkg, "支付页商户信息不完整，等待受限端侧截图兜底")
+            return false
+        }
         lastHandled[pkg] = now
 
         val pageKey = text.take(200)
@@ -383,11 +901,31 @@ class KapiAccessibilityService : AccessibilityService() {
         // 离开后再回到本页，页键先变走再变回，就是全新的一次。
         // 这是钱迹/小星的模型：它们"打开特定界面时读一次"，关了不重弹、
         // 重进才再弹——用户 2026-10-05 点名要这个语义。
-        val pageId = "$pkg/" + pageKey
-        if (pageId == lastDispatchedPageId) {
+        val capturedNativeEvidence=if(commerceText!=null && pkg in kapi.core.auto.WalletOcrPolicy.packages)walletJobPage?.nodeText else null
+        val receiptSessionId = if(pkg in kapi.core.auto.WalletOcrPolicy.packages) {
+            if(nativeVisit!=null)store.receiptSession.opaque(pkg,nativeVisit)
+            else store.receiptSession.detail(pkg,walletJobPage?.windowId?.takeIf { commerceText!=null } ?: lastReadWindowId,text,now,commerceText!=null)
+        } else null
+        val sessionKey = receiptSessionId?.let { "receipt/$it" } ?: kapi.core.auto.PaymentPageIdentity.key(text, now)
+        // 同一订单进入付款详情时新增了真实交易编号，应补充一次账户/支付时间。
+        // 用户关闭抑制仍以 sessionKey（原订单）判断；页面事件不会反复弹卡。
+        val pddPayment=if(pkg==CommerceOrder.PDD) kapi.core.auto.PaymentId.ofKind(text,kapi.core.auto.PaymentId.Kind.PDD_TXN)?.value else null
+        val pageId = "$pkg/" + sessionKey +
+            (if (pkg == CheckoutFlow.WECHAT && flowId != null) "/checkout/$flowId" else "") +
+            (pddPayment?.let { "/payment/$it" } ?: "") +
+            (nativeVisit?.let { "/native/$it" } ?: "")
+        // The same native receipt may gain readable nodes after screenshot OCR. Its
+        // opaque visit identity survives small OCR/name differences; a genuinely new
+        // cashier visit still has a different identity and is allowed through.
+        if (pageId == lastDispatchedPageId || kapi.core.auto.WalletOcrPolicy.sameNativePage(lastDispatchedPageId, pkg, nativeVisit)) {
             Log.d(TAG, "同一页面已读过一次（单次触发），不重复派发")
             return false
         }
+        if(receiptSessionId!=null && !store.receiptSession.claim(receiptSessionId)) {
+            Log.d(TAG,"账单处理会话已消费，重绘及另一识别通路不再触发提醒")
+            return false
+        }
+        ReceiptLiveDismissals.beginPage(this,pageId)
         lastDispatchedPageId = pageId
 
         // 「不记了」页面会话（2026-10-05）：用户刚在这页点过关闭/不记，
@@ -395,8 +933,7 @@ class KapiAccessibilityService : AccessibilityService() {
         // 不拦的话立刻重建草稿再弹一次（"关了马上又弹"）。期间出现**不同
         // 指纹**的派发 = 用户导航去了别的页面 → 会话解除，之后重新回到
         // 这张详情页就是全新的一次，照常弹窗。
-        val fpNow = PaymentId.authoritative(text)?.key
-            ?: AutoBook.exactFingerprint(AutoBook.CaptureChannel.A11Y, text)
+        val fpNow = sessionKey
         val store2 = store
         if (store2 != null) {
             if (store2.isRejectedSession(fpNow, now, REJECT_SESSION_MS)) {
@@ -408,18 +945,45 @@ class KapiAccessibilityService : AccessibilityService() {
             }
         }
 
-        val pipeline = runCatching { container.autoCapture }.getOrNull() ?: return false
-        Log.d(TAG, "派发捕获 pageKey=${pageKey.take(60)}")
-        scope.launch {
+        val trace=receiptSessionId ?: CaptureDiagnostics.begin()
+        CaptureDiagnostics.mark(trace,Stage.RULE_ACCEPTED)
+        val dispatchWindow=walletJobPage?.windowId?.takeIf {commerceText!=null} ?: lastReadWindowId
+        val dispatchGeneration=walletGeneration
+        Log.d(TAG, "派发捕获，文本长度=${text.length}")
+        val job=scope.launch {
             runCatching {
-                val outcome = pipeline.capture(
+                val outcome = captureWithRecovery(
                     AutoCapturePipeline.CaptureInput(
                         channel = AutoBook.CaptureChannel.A11Y,
                         originPackage = pkg,
                         rawText = text,
                         occurredAt = now,
-                    )
-                )
+                        checkoutFlowId = flowId,
+                        nativePaymentVisitId = nativeVisit,
+                        receiptNativeEvidence = capturedNativeEvidence,
+                        traceId=trace,
+                        currencyConversionJson=currencyConversionJson,
+                    ),receiptSessionId,dispatchWindow,dispatchGeneration
+                ) ?: return@launch
+                // A recognition result that outlives its owning visit must never open UI.
+                if(receiptSessionId!=null && !store.receiptSession.isCurrent(receiptSessionId))return@launch
+                if(receiptSessionId!=null) {
+                    val draft=when(outcome) {
+                        is AutoCapturePipeline.Outcome.Drafted->outcome.draftId
+                        is AutoCapturePipeline.Outcome.Merged->outcome.draftId
+                        is AutoCapturePipeline.Outcome.Linked->outcome.draftId
+                        else->null
+                    }
+                    if(draft!=null && !store.receiptSession.pending(receiptSessionId,draft))return@launch
+                    val saved=when(outcome) {
+                        is AutoCapturePipeline.Outcome.Posted->outcome.txnId
+                        is AutoCapturePipeline.Outcome.Ignored->outcome.duplicateOf.takeIf {outcome.duplicate}
+                        is AutoCapturePipeline.Outcome.Linked->outcome.txnId
+                        else->null
+                    }
+                    if(saved!=null)store.receiptSession.existing(receiptSessionId,saved)
+                    else if(draft==null)store.receiptSession.snapshot()?.let {store.receiptSession.skipped(receiptSessionId,it.attempt)}
+                }
                 // **这次停留刚产出过账**：按账单身份开新会话（覆盖旧的）。
                 // 详情页每隔几秒就重发事件，下一拍必然命中"重复"——没有这个
                 // 锚，横幅刚说完"记好了"就跟着弹「已记录」卡。锚的是 id 不
@@ -431,6 +995,8 @@ class KapiAccessibilityService : AccessibilityService() {
                         store?.anchorDupSession(listOf(outcome.draftId), now)
                     is AutoCapturePipeline.Outcome.Merged ->
                         store?.anchorDupSession(listOf(outcome.draftId), now)
+                    is AutoCapturePipeline.Outcome.Linked ->
+                        store?.anchorDupSession(listOf(outcome.draftId ?: outcome.txnId), now)
                     is AutoCapturePipeline.Outcome.Transfer ->
                         store?.anchorDupSession(listOf(outcome.txnId), now)
                     else -> Unit
@@ -445,19 +1011,32 @@ class KapiAccessibilityService : AccessibilityService() {
                 //   同样静默（噪音最小化，2026-10-03 咔皮对齐）
                 if (
                     container.autoBookStore.overlayConfirmEnabled &&
-                    android.provider.Settings.canDrawOverlays(this@KapiAccessibilityService)
+                    (android.provider.Settings.canDrawOverlays(this@KapiAccessibilityService) ||
+                        container.autoBookStore.popupStyle==AutoBookStore.POPUP_CAPSULE)
                 ) {
                     val draftId = when (outcome) {
                         is AutoCapturePipeline.Outcome.Drafted -> outcome.draftId
                         is AutoCapturePipeline.Outcome.Merged -> outcome.draftId
+                        is AutoCapturePipeline.Outcome.Linked -> outcome.draftId
                         else -> null
                     }
+                    if (outcome is AutoCapturePipeline.Outcome.Linked && flowId != null) {
+                        pendingCheckoutCards.remove(flowId)?.cancel()
+                    }
                     if (draftId != null) {
-                        if (container.autoBookStore.popupStyle == AutoBookStore.POPUP_MINIMAL) {
-                            BillOverlayService.autoPost(applicationContext, draftId)
-                        } else {
-                            BillOverlayService.show(applicationContext, draftId)
+                        if (pkg == kapi.core.auto.MeituanOrder.PACKAGE && flowId != null) {
+                            pendingCheckoutCards.remove(flowId)?.cancel()
                         }
+                        if (pkg == CheckoutFlow.WECHAT && flowId != null && outcome !is AutoCapturePipeline.Outcome.Linked) {
+                            // 支付结果瞬态先存稿，留 8 秒给美团回跳补商品；超时只呈现微信原稿。
+                            pendingCheckoutCards.remove(flowId)?.cancel()
+                            pendingCheckoutCards[flowId] = scope.launch {
+                                delay(8_000)
+                                pendingCheckoutCards.remove(flowId)
+                                presentDraft(draftId, forceReview || missingWalletMerchant || fieldReview)
+                            }
+                        } else presentDraft(draftId, forceReview || missingWalletMerchant || fieldReview)
+
                     } else if (
                         outcome is AutoCapturePipeline.Outcome.Ignored &&
                         outcome.duplicate
@@ -486,10 +1065,45 @@ class KapiAccessibilityService : AccessibilityService() {
                     }
                 }
             }.onFailure {
-                Log.w(TAG, "读屏捕获失败：${it.javaClass.name}: ${it.message}", it)
+                if(receiptSessionId!=null)store.receiptSession.cancel(receiptSessionId)
+                CaptureDiagnostics.mark(trace,Stage.FAILED,if(it is kotlinx.coroutines.CancellationException)Reason.PAGE_LEFT else Reason.PIPELINE_EXCEPTION)
+                Log.w(TAG, "读屏捕获失败：${it.javaClass.name}")
             }
         }
+        captureJobs[trace]=job
+        job.invokeOnCompletion {captureJobs.remove(trace,job)}
         return true
+    }
+
+    /** Retry only the owned, still-foreground receipt. Never screenshot a new page to recover an old one. */
+    private suspend fun captureWithRecovery(input:AutoCapturePipeline.CaptureInput,id:String?,window:Int,generation:Long):AutoCapturePipeline.Outcome? {
+        val session=container.autoBookStore.receiptSession
+        return kapi.core.auto.ReceiptCaptureRunner(session).run(id,
+            capture={container.autoCapture.capture(input)},
+            retryable={it is AutoCapturePipeline.Outcome.Ignored && it.retryable},
+            report={stage,reason->CaptureDiagnostics.mark(input.traceId,stage,reason)},
+            eligible={withContext(readerDispatcher) {
+                val store=container.autoBookStore
+                if(!screenAvailable() || !store.accessibilityEnabled || input.originPackage !in store.watchedPackages ||
+                    applicationForeground()!=input.originPackage || walletGeneration!=generation)false
+                else {
+                    val root=readRoot(requireNotNull(input.originPackage))
+                    if(root?.windowId!=window)false else {
+                        val nodes=collectTexts(input.originPackage)?.joinToString("\n"){it.text}.orEmpty()
+                        if(nodes.isBlank())true
+                        else session.detail(input.originPackage,window,nodes,input.occurredAt,false)==id
+                    }
+                }
+            }})
+    }
+
+    private suspend fun presentDraft(draftId: String, forceReview:Boolean=false) {
+        val draft = container.db.autoDraftDao().byId(draftId) ?: return
+        if (forceReview || draft.restoreTxnId != null || kapi.core.auto.PaymentLink.needsReview(draft.rawText) || (draft.originPackage==CommerceOrder.PDD && draft.accountId==null)) {
+            BillOverlayService.show(applicationContext,draftId)
+        } else if (container.autoBookStore.popupStyle == AutoBookStore.POPUP_MINIMAL) {
+            BillOverlayService.autoPost(applicationContext,draftId)
+        } else BillOverlayService.show(applicationContext,draftId)
     }
 
     /**
@@ -513,8 +1127,10 @@ class KapiAccessibilityService : AccessibilityService() {
      * @param eventPkg 触发这次回调的包名。用来核对读到的到底是哪一屏，见下面的说明。
      */
     private fun collectTexts(eventPkg: String): List<PaymentShape.Node>? {
+        if (!kapi.ledger.privacy.PrivacyAccess.allowed) return null
+        screenReads++
         val root: AccessibilityNodeInfo = try {
-            rootInActiveWindow ?: return null
+            readRoot(eventPkg) ?: return null
         } catch (t: Throwable) {
             // 个别 App 会在这里抛（它们主动屏蔽读屏）。静默返回，不让服务挂掉。
             Log.d(TAG, "拿不到当前窗口：${t.javaClass.simpleName}")
@@ -529,7 +1145,7 @@ class KapiAccessibilityService : AccessibilityService() {
         // 22:55:52.987  事件 com.tencent.mm 形状像一笔：88 个节点（已支付¥13.00）
         // ```
         // 同一屏内容，**被记成了两个来源**。原因是 App 刚被拉起、窗口还没画完时，
-        // `event.packageName` 已经是新 App，而 `rootInActiveWindow` 返回的还是
+        // `event.packageName` 已经是新 App，而 `activeRoot()` 返回的还是
         // 屏幕上**实际画着的那一屏**——也就是上一个 App。
         //
         // 危险在于它**不报错**：工行那笔消费被当成微信的账走完了全流程。今天只是
@@ -548,17 +1164,38 @@ class KapiAccessibilityService : AccessibilityService() {
         }
 
         val out = ArrayList<PaymentShape.Node>(32)
+        val visual = mutableListOf<kapi.core.llm.ScreenshotBillParser.Line>()
+        lastReadWindowId=root.windowId
+        lastReadHasEditableAmount=false
         val stack = ArrayDeque<AccessibilityNodeInfo>()
         stack.addLast(root)
         var visited = 0
         while (stack.isNotEmpty()) {
-            if (visited++ > MAX_NODES || out.size > MAX_NODES_TOTAL) break
+            val meituan = eventPkg == kapi.core.auto.MeituanOrder.PACKAGE || eventPkg == CommerceOrder.PDD
+            if (visited++ > (if (meituan) 900 else MAX_NODES) || out.size > (if (meituan) 350 else MAX_NODES_TOTAL)) break
             val node = stack.removeLast() ?: continue
+            // A password field cannot become capture text, diagnostics or OCR input.
+            if(node.isPassword && (node.isVisibleToUser || node.isFocused))return null
+            if(node.isVisibleToUser && node.isEditable)lastReadHasEditableAmount=true
             val label = node.text?.toString()?.trim()
             if (!label.isNullOrEmpty()) out.add(PaymentShape.Node(label))
             val content = node.contentDescription?.toString()?.trim()
             if (!content.isNullOrEmpty() && content != label) out.add(PaymentShape.Node(content))
+            if(eventPkg in kapi.core.auto.WalletOcrPolicy.packages && node.isVisibleToUser) {
+                val bounds=Rect();node.getBoundsInScreen(bounds)
+                val value=label?.takeIf(String::isNotBlank) ?: content
+                if(!value.isNullOrBlank() && !bounds.isEmpty) visual.add(kapi.core.llm.ScreenshotBillParser.Line(value,bounds.left,bounds.top,bounds.right,bounds.bottom))
+            }
             for (i in 0 until node.childCount) node.getChild(i)?.let { stack.addLast(it) }
+        }
+        if(visual.isNotEmpty() && kapi.core.auto.PaymentPageIdentity.isDetail(out.joinToString("\n") { it.text })) {
+            val text=out.joinToString("\n") { it.text }
+            val geometry=kapi.core.llm.ScreenshotBillParser.rows(visual)
+            // Preserve the original tree order for fields. Only a geometrically verified
+            // heading is shared with OCR, and only on a complete, paid wallet detail.
+            kapi.core.llm.ScreenshotBillParser.confirmedDisplayHeading(text,geometry,eventPkg,System.currentTimeMillis())?.let {
+                out.add(0,PaymentShape.Node("商户全称：$it"))
+            }
         }
         return out
     }
@@ -601,23 +1238,7 @@ class KapiAccessibilityService : AccessibilityService() {
         /** 「不记了」页面会话保鲜期：同页不重弹；导航离开会提前解除。 */
         private const val REJECT_SESSION_MS = 10 * 60_000L
 
-        /**
-         * 窗口切换后的沉降延迟。
-         *
-         * 取 1.2 秒：微信详情页的转场动画在 300ms 内结束，但「交易单号 / 商户单号」
-         * 这几行是异步补齐的，实测在事件到达后 1~2 秒才稳定。短于它读到半屏，
-         * 长于它用户会以为 App 卡住。
-         */
-        private const val SETTLE_DELAY_MS = 1_200L
 
-        /**
-         * 两次延迟重读之间的最小间隔。
-         *
-         * 1 秒：一两秒的渲染时间足够被覆盖，而把最坏情况下每个 App 的遍历次数
-         * 压到事件数量的十分之一以下。再密就变成"每个事件都重读一遍"，
-         * 那和没限速没有区别。
-         */
-        private const val SETTLE_MIN_GAP_MS = 1_000L
 
         private const val WARN_COOLDOWN_MS = 30_000L
 
@@ -633,6 +1254,8 @@ class KapiAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: KapiAccessibilityService? = null
             private set
+
+        val connectionState = kotlinx.coroutines.flow.MutableStateFlow(false)
 
         /** 界面上用来显示"已连接 / 未连接"。 */
         val isRunning: Boolean get() = instance != null

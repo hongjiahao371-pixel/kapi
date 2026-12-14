@@ -1,0 +1,77 @@
+package kapi.ledger.auto
+
+import kapi.core.auto.AlipayPaymentResult
+import kapi.core.auto.MerchantName
+import kapi.core.auto.ReceiptEvidence
+import kapi.core.auto.ScreenFields
+import kapi.core.auto.TransactionTime
+import kapi.core.auto.WalletOcrPolicy
+import kapi.ledger.data.AutoDraftEntity
+
+/** Derived from the receipt; no schema migration or rewriting of old evidence. */
+internal object ReceiptFieldReview {
+    data class ManualReview(
+        val assessment: ReceiptEvidence.Assessment?,
+        val creationTime: TransactionTime.Evidence?,
+        val requiresTimeConfirmation: Boolean,
+    ) {
+        val reviewFields = assessment?.reviewFields.orEmpty().let {
+            if (creationTime == null) it else it - ReceiptEvidence.Field.PAYMENT_TIME
+        }
+        val message get() = assessment?.copy(reviewFields = reviewFields)?.reviewMessage
+    }
+
+    private val creationLabel = Regex("""^(?:交易)?创建时间(?:[ :：]+(.+))?$""")
+    private val fullDateTime = Regex("""^\d{4}[-/.年]\s*\d{1,2}[-/.月]\s*\d{1,2}日?[ T]+\d{1,2}[:：]\d{2}(?:[:：]\d{2})?$""")
+
+    fun forManualConfirmation(draft: AutoDraftEntity): ManualReview {
+        val receipt = assessment(draft)
+        val creationTime = receipt?.let { completeAlipayCreationTime(draft, it) }
+        val raw = draft.rawText.orEmpty()
+        val hasUnconfirmedCreationTime = draft.originPackage == AlipayPaymentResult.PACKAGE &&
+            (receipt?.time ?: TransactionTime.resolve(raw, draft.createdAt, draft.direction)).source == "CREATION"
+        val needsTime = creationTime == null && (hasUnconfirmedCreationTime ||
+            ReceiptEvidence.Field.PAYMENT_TIME in receipt?.reviewFields.orEmpty() ||
+            TransactionTime.historyNeedsReview(raw, draft.direction, draft.createdAt))
+        return ManualReview(receipt, creationTime, needsTime)
+    }
+
+    // Only explicitly labeled manual confirmation may accept the creation clock.
+    // Automatic posting and batch confirmation still use assessment() unchanged.
+    private fun completeAlipayCreationTime(
+        draft: AutoDraftEntity,
+        receipt: ReceiptEvidence.Assessment,
+    ): TransactionTime.Evidence? {
+        val time = receipt.time ?: return null
+        if (draft.originPackage != AlipayPaymentResult.PACKAGE || draft.direction != "EXPENSE" ||
+            !receipt.detail || receipt.completion ||
+            ReceiptEvidence.Field.PAYMENT_TIME !in receipt.reviewFields ||
+            receipt.fact(ReceiptEvidence.Field.PAID_AMOUNT).confidence != ReceiptEvidence.Confidence.VERIFIED ||
+            time.source != "CREATION" || time.requiresReview ||
+            time.selectedAt != draft.occurredAt || time.selectedAt !in 946684800000L..draft.createdAt
+        ) return null
+
+        val rows = ScreenFields.collapse(receipt.text.lines())
+        val index = rows.indices.singleOrNull { creationLabel.matches(rows[it]) } ?: return null
+        val inline = creationLabel.matchEntire(rows[index])?.groupValues?.get(1).orEmpty()
+        val values = if (inline.isNotBlank()) listOf(inline)
+            else listOfNotNull(rows.getOrNull(index - 1), rows.getOrNull(index + 1))
+        val value = values.singleOrNull(fullDateTime::matches) ?: return null
+        val visible = TransactionTime.resolve("创建时间\n$value", draft.createdAt, draft.direction)
+        return time.takeIf { visible.source == "CREATION" && !visible.requiresReview && visible.selectedAt == time.selectedAt }
+    }
+
+    fun assessment(draft:AutoDraftEntity):ReceiptEvidence.Assessment? {
+        if(draft.originPackage !in WalletOcrPolicy.packages)return null
+        val text=draft.rawText.orEmpty().substringBefore("\n———\n")
+        val e=ReceiptEvidence.evaluate(draft.originPackage,text,draft.createdAt)
+        if(!e.canPrompt)return null
+        val pending=e.reviewFields.filterNot {field->
+            (field==ReceiptEvidence.Field.CURRENCY && draft.currencyConversionJson!=null) ||
+                (field==ReceiptEvidence.Field.MERCHANT && !draft.merchant.isNullOrBlank() && !MerchantName.isInterfaceLabel(draft.merchant))
+        }.toSet()
+        return e.copy(reviewFields=pending,verdict=if(pending.isEmpty())ReceiptEvidence.Verdict.READY else ReceiptEvidence.Verdict.REVIEW)
+    }
+    fun message(draft:AutoDraftEntity)=assessment(draft)?.reviewMessage
+    fun needsReview(draft:AutoDraftEntity)=assessment(draft)?.requiresReview==true
+}

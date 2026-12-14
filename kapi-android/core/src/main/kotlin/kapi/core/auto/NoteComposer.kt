@@ -14,8 +14,8 @@ package kapi.core.auto
  *
  * | 屏 | 证据 | 备注 |
  * |---|---|---|
- * | 转给啦啦啦 -10000 | `对方账户` + `付款方式`都在 | `转给啦啦啦(朱娜娜)` |
- * | 收到盖被吱 +12100 | `对方账户`在、`付款方式`**缺席** | `收到盖被吱转账` |
+ * | 转给用户乙 -10000 | `对方账户` + `付款方式`都在 | `转给用户乙(测试乙)` |
+ * | 收到测试甲 +12100 | `对方账户`在、`付款方式`**缺席** | `收到测试甲转账` |
  * | 先用后付（杭州淘宝通信…） | 商户/原文含「淘宝」+ `商品说明` | `淘宝平台消费·先用后付` |
  * | NYCD 皮带轮 | `交易详情`块里商品名贴在`共1件`前 | 商品名（截 30 字） |
  * | 闲鱼 TP-LINK 摄像头 | 原文含「闲鱼」+ 商品说明 | `闲鱼平台消费·TP-LINK…` |
@@ -48,14 +48,16 @@ object NoteComposer {
         "抖音", "盒马", "飞猪", "携程", "12306", "小红书",
     )
 
-    /** 微信转账详情页标题里的对象：「转账-转给加油无忧无虑」/「转账-来自view」。 */
+    /** 微信转账详情页标题里的对象：「转账-转给示例用户甲」/「转账-来自示例用户」。 */
     private val TITLE_TO = Regex("""转账-转给(.{1,20})""")
     private val TITLE_FROM = Regex("""转账-来自(.{1,20})""")
 
-    /** 对方账户值尾部的掩码号（`啦啦啦(朱娜娜) 153******10` → 只留名字）。 */
+    /** 对方账户值尾部的掩码号（`用户乙(测试乙) 130******00` → 只留名字）。 */
     private val MASK_TAIL = Regex("""\s+[0-9*]{6,}$""")
 
     private val QTY_MARKER = Regex("""^共\d+件$""")
+    private val INLINE_QTY = Regex("""\s+共\d+件$""")
+    private val PRODUCT_DATE_PREFIX = Regex("""^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?\s+""")
 
     /** 说明这笔钱**已经退了**的状态词；入口按钮（申请/查看退款）不算。 */
     private val REFUND_STATUS = listOf("退款成功", "全额退款", "已退款", "退款方式")
@@ -69,7 +71,8 @@ object NoteComposer {
      * @param rawText 无障碍服务的整屏文字（行序 = 树序，可能带重复节点）
      */
     fun compose(rawText: String): String? {
-        val lines = ScreenFields.collapse(rawText.lines())
+        WechatPaymentResult.read(rawText)?.let { return "转给${it.recipient}" }
+        val lines = ScreenFields.collapse(rawText.lines().filterNot { it.trim() in setOf("收款方服务", "收款方 服务") })
         if (lines.isEmpty()) return null
         val orientation = ScreenFields.orientation(lines)
         fun field(label: String) = ScreenFields.valueNear(lines, label, orientation)
@@ -77,10 +80,10 @@ object NoteComposer {
         // 1. 转账：对方是谁，比平台/商品优先——转账页的「商品说明」可能是
         //    「转账收款到余额宝」这类功能描述，不是商品。
         //    微信转账详情页没有「对方账户」字段，对象只在**标题行**里
-        //    （2026-10-02 OPPO 真机：「转账-转给加油无忧无虑」「转账-来自view」）。
+        //    （2026-10-02 OPPO 真机：「转账-转给示例用户甲」「转账-来自示例用户」）。
         val counterparty = (field("对方账户") ?: field("收款方"))?.replace(MASK_TAIL, "")?.trim()
         if (!counterparty.isNullOrEmpty()) {
-            val paidByMe = field("付款方式") != null
+            val paidByMe = field("付款方式") != null || field("支付方式") != null
             return if (paidByMe) "转给$counterparty" else "收到${counterparty}转账"
         }
         TITLE_TO.find(rawText)?.let { return "转给${it.groupValues[1].trim()}" }
@@ -96,7 +99,7 @@ object NoteComposer {
         if (refunded) return "退款"
 
         // 3. 平台消费：淘宝买东西 → 「淘宝平台消费」，带商品说明就续在后面。
-        val product = productOf(lines, ::field)
+        val product = productOf(lines)
         val platform = PLATFORMS.firstOrNull { rawText.contains(it) }
         val base = when {
             platform != null -> product?.let { "${platform}平台消费·${shorten(it)}" } ?: "${platform}平台消费"
@@ -125,25 +128,54 @@ object NoteComposer {
      * 4. `交易详情` 标签 → 商品图资源 ID → **商品名**（保险页没有数量行标记；
      *    图片行本身已被 [ScreenFields.isUsableValue] 拒掉，所以直接找图片行的下一行）
      */
-    private fun productOf(lines: List<String>, field: (String) -> String?): String? {
-        field("商品说明")?.let { return it }
-        // 微信的字段名是「商品」（2026-10-02 OPPO 真机：商品=云AFM6585-奥斯迪
-        // 商务中心A座（沃尔玛），停车场的车牌照+位置，进备注正合适）
-        field("商品")?.let { return it }
-        field("缴费说明")?.let { return it }
+    /** 未截断的交易商品内容，供分类使用；不包含导航、推荐或付款账户。 */
+    fun productText(rawText: String): String? {
+        val lines = ScreenFields.collapse(rawText.lines().filterNot { it.trim() in setOf("收款方服务", "收款方 服务") })
+        return productOf(lines)
+    }
+
+    private fun productOf(lines: List<String>): String? {
+        fun productValue(raw: String): String? {
+            val value = raw.trim().replace(PRODUCT_DATE_PREFIX, "").trim()
+            return value.takeIf(ScreenFields::isUsableValue)
+        }
+        // A dated product such as "2026-10-11 19:50 助力车" is content,
+        // while a date-only row still cannot become the purchased item.
+        for (label in listOf("商品说明", "红包说明", "商品", "缴费说明")) {
+            val candidate = ScreenFields.valueNear(lines, label, ScreenFields.orientation(lines)) {
+                productValue(it) != null
+            }
+            candidate?.let(::productValue)?.let { return it }
+        }
         for (i in lines.indices) {
-            if (QTY_MARKER.matches(lines[i])) {
-                val prev = lines.getOrNull(i - 1)?.trim().orEmpty()
-                if (ScreenFields.isUsableValue(prev)) return prev
-                return null
+            // OCR may combine the product title and quantity on one visual row.
+            if ("交易详情" in lines && INLINE_QTY.containsMatchIn(lines[i])) {
+                productValue(lines[i].replace(INLINE_QTY, ""))?.let { return it }
+            }
+            val quantity = lines[i].trim().trim('|', '丨', '｜').replace(" ", "")
+            if (QTY_MARKER.matches(quantity)) {
+                val neighbors = listOf(i - 1, i + 1).mapNotNull { j -> productValue(lines.getOrNull(j).orEmpty()) }
+                // OCR may interleave the right-hand quantity between two wrapped
+                // title rows. Join only the adjacent product fragments inside the
+                // transaction section, never the recommendation/category area.
+                val detail = lines.indexOf("交易详情")
+                val management = lines.indexOfFirst { it == "账单管理" || it.startsWith("账单管理 ") }
+                val insideProduct = detail >= 0 && management >= 0 &&
+                    i > minOf(detail, management) && i < maxOf(detail, management)
+                if (insideProduct && neighbors.size == 2 && neighbors.all { it.length >= 8 }) {
+                    val ordered = if (ScreenFields.orientation(lines) == ScreenFields.Orientation.VALUE_BEFORE_LABEL) neighbors.reversed() else neighbors
+                    return ordered.joinToString(" ")
+                }
+                neighbors.firstOrNull()?.let { return it }
             }
         }
         for (i in 1 until lines.size - 1) {
             if (!IMAGE_JUNK.containsMatchIn(lines[i])) continue
-            if (lines[i - 1] != "交易详情") continue
-            val next = lines.getOrNull(i + 1)?.trim().orEmpty()
-            if (ScreenFields.isUsableValue(next)) return next
-            return null
+            for (step in listOf(1, -1)) {
+                if (lines.getOrNull(i - step) != "交易详情") continue
+                val product = lines.getOrNull(i + step)?.trim().orEmpty()
+                if (ScreenFields.isUsableValue(product)) return product
+            }
         }
         return null
     }

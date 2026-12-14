@@ -66,6 +66,15 @@ object PaymentGate {
         return STRONG_VERBS.any { lower.contains(it.lowercase(Locale.ROOT)) }
     }
 
+    /** A standalone settled status, never a successful-payment phrase quoted in product/chat text.
+     * Automatic/scheduled variants carry the same evidence as the base status. */
+    fun isSettledStatusLine(text: String): Boolean {
+        val line = text.trim().lowercase(Locale.ROOT)
+        return listOf("", "自动", "定时").any { prefix ->
+            STRONG_VERBS.any { line == prefix + it.lowercase(Locale.ROOT) }
+        }
+    }
+
     /**
      * 文本里有没有任何形态的金额（不要求是独立节点）。
      *
@@ -110,6 +119,7 @@ object PaymentGate {
         "付款方式", "支付方式", "收款方式",
         "收款方", "付款方", "收款人", "付款人",
         "收单机构", "当前状态", "支付时间", "收款时间",
+        "创建时间", "转账备注", "对方账户", "红包说明", "商户全称",
         "付款金额", "支付金额", "商品金额", "退款金额",
         "实付",
         "amount", "paid", "total",
@@ -303,13 +313,13 @@ object PaymentGate {
      * 换句话说，我们准备改用的那条最稳的通路，当时正被自己的闸门挡死在门口。
      *
      * 两侧环视是必须的：裸的 `\d+\.\d{2}` 会把 `8.0.55`（版本号）、`1.5.3` 啃掉一段
-     * 冒充金额。加上 `(?<![\d.])` / `(?![\d.])` 之后，只有**独立**的两位小数才算。
+     * 冒充金额。加上 `(?<![\d.])` / `(?![\d.年月日])` 之后，只有**独立**的两位小数才算。
      */
     private val AMOUNT = Regex(
         """[¥￥]\s*\d+(?:[.,]\d{1,2})?""" +
             """|\d+(?:\.\d{1,2})?\s*元""" +
             """|(?i)(?:实付|实收|付款金额|支付金额|交易金额|消费金额|金额|合计|总计|订单金额|paid|total|amount)\s*[:：]?\s*\d+(?:[.,]\d{1,2})?""" +
-            """|(?<![\d.])\d{1,8}\.\d{2}(?![\d.])"""
+            """|(?<![\d.])\d{1,8}\.\d{2}(?![\d.年月日])"""
     )
 
     /**
@@ -330,12 +340,12 @@ object PaymentGate {
      * 2026-09-30 真机实测：用户在支付宝付了一笔 1.00 元，App 弹出**两条**草稿。
      * 原因是同一笔支付在读屏通路上会先后出现**两个不同的屏**：
      * ```
-     * 付款,确认付款，向啦啦啦(朱娜娜)转账，付款金额1.00元人民币
-     * 付款 / 查看全部 / 工商银行储蓄卡 / 尾号(1353) …
+     * 付款,确认付款，向用户乙(测试乙)转账，付款金额1.00元人民币
+     * 付款 / 查看全部 / 工商银行储蓄卡 / 尾号(1234) …
      * ```
      * （确认付款页）和
      * ```
-     * 回首页 / 完成 / 付款方式 / 啦啦啦(朱娜娜) / 收款方 / 转账成功￥1.00
+     * 回首页 / 完成 / 付款方式 / 用户乙(测试乙) / 收款方 / 转账成功￥1.00
      * ```
      * （支付成功页）。两段文字不同 → 指纹不同 → 两条草稿。
      *
@@ -360,7 +370,60 @@ object PaymentGate {
      */
     private val DONE_HINTS = STRONG_VERBS + listOf("已支付", "已到账", "已收款", "已退款")
 
+    /** 整屏读屏只接受账单详情结构；短通知和余额文字不能证明当前页面是账单。 */
+    /** Authentication is pending even if a stale success layer remains underneath. */
+    fun authenticationPending(text:String?):Boolean = listOf("输入支付密码","输入短信验证码","请验证支付密码").any { text?.contains(it)==true }
+
+    fun screenVerdict(text: String?, originPackage: String? = null): Verdict {
+        ReceiptSettlement.problem(text.orEmpty())?.let {return Verdict.NotPayment(it)}
+        if(authenticationPending(text))return Verdict.NotPayment("支付验证尚未完成")
+        if(originPackage==UnionPayReceipt.PACKAGE && text.orEmpty().contains(UnionPayReceipt.TITLE))
+            return if(UnionPayReceipt.read(text.orEmpty())!=null)Verdict.LooksLikePayment
+                else Verdict.NotPayment("云闪付单笔消费凭证缺字段、状态不支持或金额构成冲突")
+        if(text!=null && ReceiptCurrency.unsupportedSettlement(text))return Verdict.NotPayment("外币实付不能自动记入人民币账户，请核对结算币种")
+        if(originPackage==WechatPaymentResult.PACKAGE && WalletRefundReceipt.read(text.orEmpty())!=null)
+            return Verdict.LooksLikePayment
+        if(originPackage==WechatPaymentResult.PACKAGE && PeerPaymentReceipt.read(text.orEmpty())!=null)
+            return Verdict.LooksLikePayment
+        val completion=WalletPaymentCompletion.read(originPackage,text.orEmpty())
+        val base = verdict(completion?.canonicalText ?: text)
+        if (base is Verdict.NotPayment) return base
+        if (completion != null) return Verdict.LooksLikePayment
+        val lines = ScreenFields.collapse(text.orEmpty().lines())
+        fun hasLabel(label: String) = lines.any { line ->
+            line == label || line.startsWith("$label：") || line.startsWith("$label:") ||
+                line.startsWith("$label ")
+        }
+        // 同义字段只算一组，不能用「支付金额」和「付款金额」凑出两份证据。
+        val groups = listOf(
+            listOf("付款方式", "支付方式", "收款方式", "退款方式"),
+            listOf("支付时间", "付款时间", "收款时间", "转账时间", "退款时间", "退款成功时间", "到账时间", "创建时间"),
+            listOf("当前状态", "交易状态"),
+            listOf("商品", "商品说明", "红包说明", "缴费说明", "关联记录", "还款到", "借还款说明", "收款方", "付款方", "对方账户", "商户全称", "收款方全称", "商户名称", "商家名称"),
+            listOf("转账备注"),
+        ).count { labels -> labels.any(::hasLabel) }
+        val hasDetailTitle = lines.any { it in listOf("账单详情", "交易详情", "转账详情", "退款详情") }
+        val hasPlatformId = PaymentId.authoritative(text) != null
+        // Collapsed Alipay bills expose product text beneath a 交易详情 section,
+        // without a 商品说明 field. Require both bill title and section plus a settled status.
+        val collapsedBill = hasLabel("账单详情") && hasLabel("交易详情") &&
+            lines.any(::isSettledStatusLine) && groups >= 2 &&
+            !NoteComposer.productText(text.orEmpty()).isNullOrBlank()
+        if ((hasPlatformId && groups >= 2) || (hasDetailTitle && groups >= 3) || collapsedBill) {
+            return Verdict.LooksLikePayment
+        }
+        return Verdict.NotPayment("读屏未匹配账单详情结构（字段组=$groups，平台交易号=$hasPlatformId）")
+    }
+
     fun verdict(text: String?): Verdict {
+        ReceiptSettlement.problem(text.orEmpty())?.let {return Verdict.NotPayment(it)}
+        if(authenticationPending(text))return Verdict.NotPayment("支付验证尚未完成")
+        if(text!=null && ReceiptCurrency.unsupportedSettlement(text))return Verdict.NotPayment("外币实付不能自动记入人民币账户，请核对结算币种")
+        if(UnionPayReceipt.read(text.orEmpty())!=null)return Verdict.LooksLikePayment
+        PeerPaymentReceipt.rejectionReason(text.orEmpty())?.let { return Verdict.NotPayment(it) }
+        // One receipt definition for screen, shape and pipeline gates. Packet credits
+        // are transfers themselves, never a checkout discount adjustment.
+        if(PeerPaymentReceipt.read(text.orEmpty())!=null)return Verdict.LooksLikePayment
         // ## 顺序不能反：先剔调整项行，再归一化
         //
         // 剔调整项（立减金/优惠/红包…）依赖**行结构**——要靠"某一行的下一行是不是

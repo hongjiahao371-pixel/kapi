@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
@@ -36,6 +37,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kapi.core.llm.Money
 import kapi.ledger.data.TxnEntity
+import kapi.ledger.data.financeEntry
 import java.time.YearMonth
 
 /**
@@ -69,64 +73,47 @@ fun StatsScreen(
     listState: LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    onOpenAdvanced: () -> Unit = {},
+    onOpenCategory: (String?,String,Long,Long) -> Unit = {_,_,_,_->},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val allTransactions by vm.allRows.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
     val names = remember(categories) { categories.associate { it.id to it.name } }
     val iconsOf = remember(categories) { categories.associate { it.id to it.icon } }
 
     // ---- 维度状态：month（vm 管）/ week（本页自管，offset 相对本周）----
-    var mode by remember { androidx.compose.runtime.mutableStateOf("month") }
-    var weekOffset by remember { androidx.compose.runtime.mutableStateOf(0) }
-    var weekRows by remember { androidx.compose.runtime.mutableStateOf<List<TxnEntity>>(emptyList()) }
-    var weekLoaded by remember { androidx.compose.runtime.mutableStateOf(false) }
-    var yearOffset by remember { androidx.compose.runtime.mutableStateOf(0) }
-    var yearRows by remember { androidx.compose.runtime.mutableStateOf<List<TxnEntity>>(emptyList()) }
-    var yearLoaded by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var mode by rememberSaveable { androidx.compose.runtime.mutableStateOf("month") }
+    var weekOffset by rememberSaveable { androidx.compose.runtime.mutableStateOf(0) }
+
+
+    var yearOffset by rememberSaveable { androidx.compose.runtime.mutableStateOf(0) }
+
+
 
     val zone = java.time.ZoneId.systemDefault()
-    val weekStart = remember(weekOffset) {
-        java.time.LocalDate.now(zone).plusWeeks(weekOffset.toLong())
+    val today = java.time.LocalDate.now(zone)
+    val weekStart = remember(weekOffset, today) {
+        today.plusWeeks(weekOffset.toLong())
             .with(java.time.DayOfWeek.MONDAY)
     }
     val weekEnd = weekStart.plusDays(7)
-    val yearStart = remember(yearOffset) {
-        java.time.LocalDate.now(zone).plusYears(yearOffset.toLong()).withDayOfYear(1)
+    val yearStart = remember(yearOffset, today) {
+        today.plusYears(yearOffset.toLong()).withDayOfYear(1)
     }
     val yearEnd = yearStart.plusYears(1)
-    LaunchedEffect(weekOffset, yearOffset, mode) {
-        when (mode) {
-            "week" -> {
-                val from = weekStart.atStartOfDay(zone).toInstant().toEpochMilli()
-                val to = weekEnd.atStartOfDay(zone).toInstant().toEpochMilli()
-                weekRows = container.db.txnDao().inRange(from, to)
-                weekLoaded = true
-            }
-            "year" -> {
-                val from = yearStart.atStartOfDay(zone).toInstant().toEpochMilli()
-                val to = yearEnd.atStartOfDay(zone).toInstant().toEpochMilli()
-                yearRows = container.db.txnDao().inRange(from, to)
-                yearLoaded = true
-            }
+    val selectedRows = remember(allTransactions, state.rows, state.month, weekStart, yearStart, mode) {
+        if (mode == "month") state.rows else {
+            val start = (if (mode == "week") weekStart else yearStart).atStartOfDay(zone).toInstant().toEpochMilli()
+            val end = (if (mode == "week") weekEnd else yearEnd).atStartOfDay(zone).toInstant().toEpochMilli()
+            allTransactions.filter { it.occurredAt >= start && it.occurredAt < end }
         }
     }
-    val monthlyTotals = remember(yearRows) {
-        val arr = LongArray(12)
-        for (t in yearRows) {
-            if (t.deleted || t.direction != "EXPENSE" || t.toAccountId != null) continue
-            arr[java.time.Instant.ofEpochMilli(t.occurredAt).atZone(zone).monthValue - 1] += t.amountMinor
-        }
-        arr.toList()
-    }
-
-    // 两个维度各自算各自的构成；下游（合计/环形/条形）不关心来源。
-    val monthByCategory = remember(state.rows) { expenseByCategory(state.rows) }
-    val weekByCategory = remember(weekRows) { expenseByCategory(weekRows) }
-    val yearByCategory = remember(yearRows) { expenseByCategory(yearRows) }
-    val byCategory = when (mode) {
-        "week" -> weekByCategory
-        "year" -> yearByCategory
-        else -> monthByCategory
+    val originals = remember(allTransactions) { allTransactions.associate { it.id to it.financeEntry() } }
+    val snapshot = remember(selectedRows, originals) { statisticsSnapshot(selectedRows, originals) }
+    val byCategory = snapshot.categories
+    val monthlyTotals = remember(selectedRows, originals, mode) {
+        if (mode == "year") yearExpenseTrend(selectedRows, originals, zone) else emptyList()
     }
     val maxMinor = byCategory.maxOfOrNull { it.second } ?: 0L
     val totalExpense = byCategory.sumOf { it.second }
@@ -135,46 +122,10 @@ fun StatsScreen(
         "year" -> yearOffset == 0
         else -> state.month == YearMonth.now()
     }
-    // 周的收入/结余：现场聚合（排除转账行，口径与月汇总一致）
-    val weekSummary = remember(weekRows) {
-        var income = 0L
-        var expense = 0L
-        for (t in weekRows) {
-            if (t.deleted || t.toAccountId != null) continue
-            when (t.direction) {
-                "INCOME" -> income += t.amountMinor
-                "EXPENSE" -> expense += t.amountMinor
-            }
-        }
-        Triple(expense, income, income - expense)
-    }
-    val yearSummary = remember(yearRows) {
-        var income = 0L
-        var expense = 0L
-        for (t in yearRows) {
-            if (t.deleted || t.toAccountId != null) continue
-            when (t.direction) {
-                "INCOME" -> income += t.amountMinor
-                "EXPENSE" -> expense += t.amountMinor
-            }
-        }
-        Triple(expense, income, income - expense)
-    }
-    val totalIncome = when (mode) {
-        "week" -> weekSummary.second
-        "year" -> yearSummary.second
-        else -> state.summary.incomeMinor
-    }
-    val totalBalance = when (mode) {
-        "week" -> weekSummary.third
-        "year" -> yearSummary.third
-        else -> state.summary.balanceMinor
-    }
-    val loaded = when (mode) {
-        "week" -> weekLoaded
-        "year" -> yearLoaded
-        else -> state.loaded
-    }
+    val selectedNet = snapshot.totals.expense
+    val totalIncome = snapshot.totals.income
+    val totalBalance = snapshot.totals.balance
+    val loaded = state.loaded
 
     LazyColumn(
         state = listState,
@@ -187,6 +138,9 @@ fun StatsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
+        item { PageHeader("统计", trailing = { AppIconButton(onClick = onOpenAdvanced) {
+            Icon(Icons.Filled.Assessment, "高级统计与年度报告", tint = InkSoft)
+        } }) }
         item {
             // 维度切换：周 / 月。咔皮的分段控件——一颗浅底胶囊里两格，
             // 选中的那格白底浮起；比两颗散 chip 更像"一个维度的两种取值"。
@@ -230,6 +184,7 @@ fun StatsScreen(
         if (!loaded) {
             item { Text("正在载入…", color = InkSoft, modifier = Modifier.padding(top = 48.dp)) }
         } else if (byCategory.isEmpty()) {
+            item { TotalBlock(selectedNet,totalIncome,totalBalance) }
             item {
                 Text(
                     text = if (isCurrent) "这个周期还没有支出" else "该周期没有支出记录",
@@ -241,7 +196,7 @@ fun StatsScreen(
         } else {
             item {
                 TotalBlock(
-                    total = totalExpense,
+                    total = selectedNet,
                     income = totalIncome,
                     balance = totalBalance,
                     modifier = Modifier.padding(top = 4.dp, bottom = 20.dp),
@@ -257,12 +212,17 @@ fun StatsScreen(
                     total = totalExpense,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp)
+                        .height(148.dp)
                         .padding(bottom = 14.dp),
                 )
             }
             items(byCategory, key = { it.first ?: "_" }) { (id, minor) ->
                 CategoryBar(
+                    onClick = {
+                        val start=when(mode) { "week" -> weekStart; "year" -> yearStart; else -> state.month.atDay(1) }
+                        val end=when(mode) { "week" -> weekEnd; "year" -> yearEnd; else -> state.month.plusMonths(1).atDay(1) }
+                        onOpenCategory(id,names[id] ?: "未分类",start.atStartOfDay(zone).toInstant().toEpochMilli(),end.atStartOfDay(zone).toInstant().toEpochMilli())
+                    },
                     name = names[id] ?: "未分类",
                     icon = id?.let { iconsOf[it] },
                     minor = minor,
@@ -297,6 +257,7 @@ private fun DonutChart(
     slices: List<Pair<String, Long>>,
     total: Long,
     modifier: Modifier = Modifier,
+    onOpenAdvanced: () -> Unit = {},
 ) {
     // 颜色在 composable 作用域里解析，不能留到 DrawScope 里。
     val colors = slices.map { (name, _) -> categoryTone(name).base }
@@ -314,7 +275,7 @@ private fun DonutChart(
         // 画出来是一个**椭圆环**——统计页第一眼最扎眼的错就是这个。
         // 弧的尺寸只能从 size 里取，而 size 就是 Canvas 自己的尺寸，
         // 所以要正方形就得先把 Canvas 本身做成正方形，不能靠 drawArc 里补偿。
-        Canvas(Modifier.size(178.dp)) {
+        Canvas(Modifier.size(132.dp)) {
             if (total <= 0) return@Canvas
             val stroke = size.minDimension * 0.135f
             val half = stroke / 2f
@@ -343,9 +304,9 @@ private fun DonutChart(
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("支出合计", style = MaterialTheme.typography.labelSmall, color = InkSoft)
+            Text("支出构成", style = MaterialTheme.typography.labelSmall, color = InkSoft)
             Text(
-                "¥ ${Money.toYuanDisplay(total)}",
+                "${slices.size} 个分类",
                 style = MoneyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -364,7 +325,7 @@ private fun StatsHeader(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onPrev) {
+        AppIconButton(onClick = onPrev) {
             Icon(Icons.Filled.ChevronLeft, contentDescription = "上一月", tint = InkSoft)
         }
         Column(
@@ -382,7 +343,7 @@ private fun StatsHeader(
                 color = InkFaint,
             )
         }
-        IconButton(onClick = onNext) {
+        AppIconButton(onClick = onNext) {
             Icon(Icons.Filled.ChevronRight, contentDescription = "下一月", tint = InkSoft)
         }
     }
@@ -400,7 +361,7 @@ private fun WeekHeader(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onPrev) {
+        AppIconButton(onClick = onPrev) {
             Icon(Icons.Filled.ChevronLeft, contentDescription = "上一周", tint = InkSoft)
         }
         Column(
@@ -421,7 +382,7 @@ private fun WeekHeader(
                 color = InkFaint,
             )
         }
-        IconButton(onClick = onNext) {
+        AppIconButton(onClick = onNext) {
             Icon(Icons.Filled.ChevronRight, contentDescription = "下一周", tint = InkSoft)
         }
     }
@@ -438,7 +399,7 @@ private fun YearHeader(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onPrev) {
+        AppIconButton(onClick = onPrev) {
             Icon(Icons.Filled.ChevronLeft, contentDescription = "上一年", tint = InkSoft)
         }
         Column(
@@ -456,7 +417,7 @@ private fun YearHeader(
                 color = InkFaint,
             )
         }
-        IconButton(onClick = onNext) {
+        AppIconButton(onClick = onNext) {
             Icon(Icons.Filled.ChevronRight, contentDescription = "下一年", tint = InkSoft)
         }
     }
@@ -516,17 +477,17 @@ private fun SegmentedControl(
     ) {
         for ((label, value) in options) {
             val isSel = value == selected
+            val fill by animateColorAsState(if (isSel) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
+                tween(180), label = "period-fill")
+            val tint by animateColorAsState(if (isSel) Ink else InkSoft, tween(180), label = "period-text")
             Text(
                 label,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (isSel) Ink else InkSoft,
+                color = tint,
                 modifier = Modifier
                     .clip(RoundedCornerShape(11.dp))
-                    .background(
-                        if (isSel) MaterialTheme.colorScheme.surface
-                        else androidx.compose.ui.graphics.Color.Transparent
-                    )
-                    .clickable { onSelect(value) }
+                    .background(fill)
+                    .glassClickable { onSelect(value) }
                     .padding(horizontal = 20.dp, vertical = 6.dp),
             )
         }
@@ -539,15 +500,11 @@ private fun TotalBlock(
     income: Long,
     balance: Long,
     modifier: Modifier = Modifier,
+    onOpenAdvanced: () -> Unit = {},
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(18.dp)
-    ) {
-        Text("支出合计", style = MaterialTheme.typography.labelSmall, color = InkSoft)
+    CondensedCard(modifier = modifier.fillMaxWidth()) {
+      Column(Modifier.padding(16.dp)) {
+        Text("净支出", style = MaterialTheme.typography.labelSmall, color = InkSoft)
         Text(
             "¥ ${Money.toYuanDisplay(total)}",
             style = MoneyLarge,
@@ -558,6 +515,7 @@ private fun TotalBlock(
             MiniStat("收入", income, IncomeGreen, Modifier.weight(1f))
             MiniStat("结余", balance, if (balance >= 0) Brand else ExpenseRed, Modifier.weight(1f))
         }
+    }
     }
 }
 
@@ -580,6 +538,7 @@ private fun CategoryBar(
     minor: Long,
     ratio: Float,
     share: Float,
+    onClick: () -> Unit,
 ) {
     val tone = categoryTone(name)
     val animated by animateFloatAsState(
@@ -588,26 +547,11 @@ private fun CategoryBar(
         label = "bar",
     )
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).glassClickable(role=androidx.compose.ui.semantics.Role.Button,onClick=onClick).padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 分类图标：有 emoji 用 emoji（对标咔皮的彩色图标），没有退回色点。
-        val emoji = CategoryEmoji.glyphOf(name, icon)
-        if (emoji != null) {
-            Text(
-                text = emoji,
-                fontSize = 16.sp,
-                modifier = Modifier.width(28.dp),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(tone.base)
-            )
-            Spacer(Modifier.width(10.dp))
-        }
+        CategoryArtwork(name, icon, size = 25.dp)
+        Spacer(Modifier.width(8.dp))
         Text(
             text = name,
             style = MaterialTheme.typography.bodyLarge,
@@ -641,25 +585,18 @@ private fun CategoryBar(
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            text = formatShare(share),
+            text = formatShare(share)+"  ›",
             style = MaterialTheme.typography.bodySmall,
             color = InkFaint,
         )
     }
 }
 
-/**
- * 占比文案。
- *
- * 记账 App 里小额很常见（42 元分在 8800 元的月支出里就是 0.5%）。直接
- * `toInt()` 会把它显示成「0%」——用户会以为这一栏是空的、金额算错了。
- * 小于 1% 就明说小于 1%，别假装是 0。
- */
+/** 保留一位小数；只在实际占满时显示 100%，避免 100% 与小分类并存。 */
 fun formatShare(share: Float): String {
     if (share.isNaN() || share <= 0f) return "0%"
-    val pct = share * 100f
-    if (pct < 1f) return "<1%"
-    if (pct > 99.4f) return "100%"
-    return "${pct.toInt()}%"
+    if (share >= 1f) return "100%"
+    val pct = (share * 100f).coerceAtMost(99.9f)
+    if (pct < 0.1f) return "<0.1%"
+    return "%.1f%%".format(java.util.Locale.ROOT, pct)
 }
-

@@ -12,7 +12,7 @@ package kapi.core.auto
  * 01 收款到余额宝（服务顺序，OwnAccount KDoc 原文）：
  *    转账收款到余额宝 / 商品说明 / 账户余额 / 付款方式 / …   ← 值在标签【前】
  * 03 招行还款（uiautomator 树序）：
- *    付款方式 / 余额宝 / 还款到 / 招商银行（9590）洪佳豪      ← 值在标签【后】
+ *    付款方式 / 余额宝 / 还款到 / 招商银行（1234）示例用户      ← 值在标签【后】
  * ```
  *
  * 节点顺序是对方 App 渲染实现和我们的遍历顺序共同决定的，不是契约。
@@ -41,11 +41,14 @@ object ScreenFields {
      * 不能当值用（[isUsableValue] 的否定清单）。
      */
     val FIELD_LABELS = listOf(
-        "付款方式", "收款方式", "付款账户", "收款账户", "收款方", "对方账户",
-        "商品说明", "扣款说明", "转账备注", "还款到", "借还款说明",
-        "创建时间", "支付时间", "处理进度", "进度说明", "支付奖励",
+        "付款商家", "付款单号", "付款备注", "付款方式", "收款方式", "付款账户", "收款账户", "收款方", "对方账户",
+        "商品说明", "红包说明", "扣款说明", "转账备注", "收款方备注", "付款方备注", "还款到", "借还款说明",
+        "创建时间", "支付时间", "交易时间", "卡号", "订单金额", "交易类别", "受理网络", "优惠信息", "处理进度", "进度说明", "支付奖励",
         "关联记录", "账单分类", "标签", "当前状态", "备注",
-        "订单号", "商家订单号", "交易单号", "商户单号",
+        "订单号", "商家订单号", "交易单号", "商户单号", "商品", "缴费说明",
+        "交易币种", "结算币种", "支付币种", "币种", "currency",
+        "申请金额", "申请时间", "退款原因", "退款金额", "退款时间", "退款成功时间", "到账时间", "退款状态",
+        "支付方式", "商户全称", "收款方全称", "商户名称", "商家名称", "收单机构", "转账时间", "转账单号", "收款时间",
     )
 
     /** 界面按钮/入口，出现在字段邻居位置时同样不能当值。 */
@@ -53,6 +56,7 @@ object ScreenFields {
         "更多", "账单管理", "查看详情", "查看关联记录", "我的消费图鉴",
         "再转一笔", "AA收款", "查看往来记录", "往来流水证明", "申请电子回单",
         "对此订单有疑问", "申请商家售后", "添加", "开关", "请选择", "回首页", "完成",
+        "商家小程序", "商家电话", "联系商家", "申请电子凭证", "为您推荐", "计入收支",
     )
 
     private val DATE_RX = Regex("""\d{4}[-年/.]\s*\d{1,2}[-月/.]\s*\d{1,2}""")
@@ -79,7 +83,7 @@ object ScreenFields {
     fun orientation(lines: List<String>): Orientation? {
         for (i in lines.indices) {
             val l = lines[i]
-            if (l != "创建时间" && l != "支付时间") continue
+            if (l !in setOf("创建时间", "支付时间", "交易时间", "付款时间", "转账时间", "退款时间", "退款成功时间", "到账时间", "收款时间")) continue
             val prev = lines.getOrNull(i - 1).orEmpty()
             val next = lines.getOrNull(i + 1).orEmpty()
             return when {
@@ -98,7 +102,7 @@ object ScreenFields {
      * 方向邻行（[orientation] 探出的那侧优先）、反方向兜底。
      * 候选必须过 [isUsableValue]；不可用就试反方向，两边都不行返回 null。
      */
-    fun valueNear(lines: List<String>, label: String, orientation: Orientation?): String? {
+    fun valueNear(lines: List<String>, label: String, orientation: Orientation?, acceptValue: (String) -> Boolean = ::isUsableValue): String? {
         for (i in lines.indices) {
             val l = lines[i]
             // 同行写法（`交易单号：xxx` / `付款方式 零钱`）必须带分隔符——
@@ -108,7 +112,7 @@ object ScreenFields {
                 val sep = l[label.length]
                 if (sep == '：' || sep == ':' || sep == ' ') {
                     val rest = l.substring(label.length + 1).trim()
-                    if (isUsableValue(rest)) return rest
+                    if (acceptValue(rest)) return rest
                 }
             }
             if (l != label) continue
@@ -119,15 +123,26 @@ object ScreenFields {
             }
             for (j in intArrayOf(first, 2 * i - first)) {
                 val c = lines.getOrNull(j)?.trim().orEmpty()
-                if (isUsableValue(c)) return c
+                if (acceptValue(c)) return c
             }
         }
         return null
     }
 
+    /** Keep both the visible store and original legal name when one label occurs twice. */
+    fun valuesNear(lines:List<String>,label:String,orientation:Orientation?):List<String> = lines.indices.mapNotNull { i ->
+        val line=lines[i]
+        if(line.startsWith(label) && line.length>label.length && line[label.length] in " :：") {
+            line.substring(label.length+1).trim().takeIf(::isUsableValue)
+        } else if(line==label) {
+            val first=if(orientation==Orientation.VALUE_AFTER_LABEL)i+1 else i-1
+            listOf(first,2*i-first).firstNotNullOfOrNull { j -> lines.getOrNull(j)?.trim()?.takeIf(::isUsableValue) }
+        } else null
+    }.distinct()
+
     /**
      * 一行能不能当字段值。否定清单制：标签行、按钮行、日期行、图片资源行不行，
-     * 其余（含掩码账户名 `盖被吱 181******39`）都行——掩码正是我们要进备注的名字。
+     * 其余（含掩码账户名 `测试甲 130******00`）都行——掩码正是我们要进备注的名字。
      *
      * 日期守卫只拒**短行**（≤24 字）：真机时间戳 `2026-10-01 08:54:54` 是 19 字，
      * 而好医保的商品名 `2026.9月保费缴清-好医保·长期医疗…` 以日期开头却长 30+ 字

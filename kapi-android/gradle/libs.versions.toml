@@ -13,7 +13,7 @@ navigation = "2.9.6"
 datastore = "1.1.7"
 security = "1.1.0-alpha07"
 # ML Kit 端侧文字识别（bundled 变体：模型打进 APK，运行时不需要 Play 服务）
-mlkitTextRecognition = "16.0.0"
+mlkitTextRecognition = "16.0.1"
 work = "2.10.5"
 junit = "4.13.2"
 coreKtx = "1.17.0"

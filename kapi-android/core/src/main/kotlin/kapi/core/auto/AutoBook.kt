@@ -130,7 +130,7 @@ object AutoBook {
      *
      * ## 差别 2：不抹长数字
      *
-     * 抹长数字是为了让重绘稳定，对判据没有好处，还会把 `4500000486202609301360845789`
+     * 抹长数字是为了让重绘稳定，对判据没有好处，还会把 `示例单号`
      * 这种交易号变成 `#`，让"这一屏有没有交易号"这种问题永远问不出正确答案。
      *
      * 保留空白就够了：把连续空白压成**一个**空格，语义上等价于空白，但数字不会被粘住。
@@ -341,7 +341,7 @@ object AutoBook {
      *
      * ```
      * 23:16:29  新草稿 76708bd0: 1210000 EXPENSE   ← 余额宝内部划转
-     * 23:17:20  新草稿 8bb8b696: 1210000 INCOME    ← 收到盖被吱的转账
+     * 23:17:20  新草稿 draft-id: 1210000 INCOME    ← 收到测试甲的转账
      * 23:17:22  同源近重复 合并：并入 76708bd0，证据 2 条
      * ```
      *
@@ -374,14 +374,28 @@ object AutoBook {
     ): Boolean {
         // 交易号只在**两边都有**时可比：只有一边有说明那一屏没露出这个字段，
         // 拿"缺失"去比"有值"是比不出来的，不该因此就否掉本来成立的同号。
-        val idA = PaymentId.authoritative(rawTextA)?.value
-        val idB = PaymentId.authoritative(rawTextB)?.value
+        val idA = PaymentId.importIdentity(rawTextA.orEmpty())
+        val idB = PaymentId.importIdentity(rawTextB.orEmpty())
         if (idA != null && idB != null) return idA == idB
 
         val a = merchantA?.trim()?.takeIf { it.isNotEmpty() } ?: return false
         val b = merchantB?.trim()?.takeIf { it.isNotEmpty() } ?: return false
-        return a == b
+        if(a in setOf("计入收支","管理极速付款","账单","账单详情","交易详情","支付成功","付款成功","未知商户") || b in setOf("计入收支","管理极速付款","账单","账单详情","交易详情","支付成功","付款成功","未知商户")) return false
+        val ta=TransactionTime.resolve(rawTextA.orEmpty(),0);val tb=TransactionTime.resolve(rawTextB.orEmpty(),0)
+        if(ta.source==tb.source && ta.source in setOf("PAYMENT","CREATION") && ta.precision=="SECOND" && tb.precision=="SECOND" && ta.selectedAt!=tb.selectedAt) return false
+        if(a==b)return true
+        // Width/spacing of punctuation can differ between native labels and OCR.
+        // Alias only an exact dated second; no fuzzy names or same-day matching.
+        return !ta.requiresReview && !tb.requiresReview && ta.precision=="SECOND" && tb.precision=="SECOND" &&
+            ta.selectedAt==tb.selectedAt && sameReceiptCounterparty(a,b)
     }
+
+    fun receiptCounterpartyKey(value:String):String = value.trim().map {ch->
+        when(ch) {'，'->',';'（'->'(';'）'->')';'：'->':';'；'->';';else->ch}
+    }.joinToString("").replace(Regex("\\s*([,();:])\\s*"),"$1")
+
+    fun sameReceiptCounterparty(a:String?,b:String?):Boolean =
+        !a.isNullOrBlank() && !b.isNullOrBlank() && receiptCounterpartyKey(a)==receiptCounterpartyKey(b)
 
     // ---------------------------------------------------------------- 杂项
 

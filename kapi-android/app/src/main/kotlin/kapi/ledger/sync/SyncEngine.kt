@@ -1,6 +1,8 @@
 package kapi.ledger.sync
 
 import androidx.room.withTransaction
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kapi.core.sync.FieldVersion
 import kapi.core.sync.FieldVersions
 import kapi.core.sync.LamportClock
@@ -36,7 +38,12 @@ class SyncEngine(
     private val db: KapiDatabase,
     private val client: SyncClient,
     private val json: Json = Json { ignoreUnknownKeys = true },
+    private val space: SyncSpace = SyncSpace(db),
+    private val states: SyncStateAccess? = null,
 ) {
+
+    private val mutex = Mutex()
+    private val documents = ConfigSync(db)
 
     sealed interface SyncResult {
         data object NotPaired : SyncResult
@@ -45,10 +52,12 @@ class SyncEngine(
         data class Failed(val failure: SyncFailure) : SyncResult
     }
 
-    suspend fun sync(baseUrl: String, token: String, deviceId: String): SyncResult {
-        return try {
+    suspend fun sync(baseUrl: String, token: String, deviceId: String): SyncResult = mutex.withLock {
+        try {
+            documents.capture(deviceId)
             // ---- 1. 拉 ----
-            val state = db.syncStateDao().get() ?: SyncStateEntity()
+            val loaded = states?.read() ?: db.syncStateDao().get() ?: SyncStateEntity()
+            val state = if(states==null && loaded.baseUrl.isNotBlank() && loaded.baseUrl!=baseUrl) loaded.copy(cursor=0) else loaded
             var cursor = state.cursor
             var pulled = 0
             val clock = LamportClock(state.lamportCounter)
@@ -59,7 +68,7 @@ class SyncEngine(
                     cursor = page.cursor
                     break
                 }
-                applyRemote(page.changes.mapNotNull { it.snapshot })
+                applyRemote(localSnapshots(page.changes))
                 page.changes.forEach { clock.observe(it.snapshot?.lamport ?: 0) }
                 pulled += page.changes.size
                 val advanced = page.cursor > cursor
@@ -67,7 +76,7 @@ class SyncEngine(
                 if (!page.hasMore) break
                 // 服务端说有下一页却没推进游标，继续转下去就是死循环。
                 // 这是 WorkManager 里跑的同步，死循环等于后台一直烧电，用户看不出来。
-                if (!advanced) break
+                if (!advanced) throw SyncFailure.Protocol("NAS 同步游标没有推进，已保留本机数据")
             }
 
             // ---- 2. 抬 lamport，再推 ----
@@ -75,59 +84,135 @@ class SyncEngine(
             var pushed = 0
             var rejected = 0
 
-            val txnBatch = db.txnDao().pendingBatch()
-            if (txnBatch.isNotEmpty()) {
+            val processedTxn = mutableSetOf<String>()
+            while (true) {
+                val txnBatch = db.txnDao().pendingScopedBatch(space.prefix,200)
+                if (txnBatch.isEmpty()) break
                 // 行和它对应的 change 必须**成对**往下传。
                 // 早前是 rows.mapNotNull { buildOutboxChange(it) } 得到 changes，
                 // 提交时再用 `sent.withIndex()` 去 `changes[i]` 里取——
                 // 只要 mapNotNull 丢掉过任何一个（buildOutboxChange 在没有 pending 时返回 null），
                 // 下标就整体错位，**另一行的 pending 会被当成已推送清掉**，那笔账就此静默丢失。
+                val namespace = space.namespace()
                 val pairs = txnBatch.mapNotNull { entity ->
                     LocalMerge.buildOutboxChange(entity.toSyncedRow(), deviceId)
-                        ?.let { change -> entity to change }
+                        ?.let { change -> entity to (namespace?.remoteChange(change) ?: change) }
                 }
                 if (pairs.isNotEmpty()) {
+                    ensureProgress(pairs.map { it.second }, processedTxn)
                     val res = client.push(baseUrl, token, deviceId, pairs.map { it.second })
-                    pushed = res.applied.size
-                    rejected = res.rejected.size
+                    pushed += res.applied.size
+                    rejected += res.rejected.size
                     commitPush(pairs, res)
-                }
+                    requireAcknowledgements(pairs.map {it.second}, res)
+                } else throw SyncFailure.Protocol("待上传记录的同步状态异常，已保留本机数据，请导出诊断日志")
             }
 
             // 参考数据（分类/账户）走同一条 outbox 通道。必须一起推：
             // txn 里的 category_id 是指向它们的指针，只推账单不推分类，
             // 换一台手机连上来就全是「未分类」。
-            val refBatch = db.categoryDao().pendingBatch(500).map { it.toSyncedRow() } +
-                db.accountDao().pendingBatch(500).map { it.toSyncedRow() }
-            if (refBatch.isNotEmpty()) {
+            val processedRef = mutableSetOf<String>()
+            while (true) {
+                val refBatch = db.categoryDao().pendingScopedBatch(space.prefix,100).map { it.toSyncedRow() } +
+                    db.accountDao().pendingScopedBatch(space.prefix,100).map { it.toSyncedRow() }
+                if (refBatch.isEmpty()) break
+                val namespace=space.namespace()
                 val refPairs = refBatch.mapNotNull { row ->
-                    LocalMerge.buildOutboxChange(row, deviceId)?.let { change -> row to change }
+                    LocalMerge.buildOutboxChange(row, deviceId)?.let { change -> row to (namespace?.remoteChange(change) ?: change) }
                 }
                 if (refPairs.isNotEmpty()) {
+                    ensureProgress(refPairs.map {it.second}, processedRef)
                     val res = client.push(baseUrl, token, deviceId, refPairs.map { it.second })
                     rejected += res.rejected.size
+                    pushed += res.applied.size
                     commitRefPush(refPairs, res)
-                }
+                    requireAcknowledgements(refPairs.map {it.second}, res)
+                } else throw SyncFailure.Protocol("账户或分类的同步状态异常，已保留本机数据，请导出诊断日志")
             }
 
-            db.syncStateDao().put(
-                state.copy(
+            val processedDocs = mutableSetOf<String>()
+            while (true) {
+                val batch = db.syncDocumentDao().all().filter { it.pendingJson != "{}" && space.owns(it) }.take(200)
+                if (batch.isEmpty()) break
+                val namespace=space.namespace()
+                val pairs = batch.mapNotNull { doc -> LocalMerge.buildOutboxChange(doc.toSyncedRow(), deviceId)?.let { doc to (namespace?.remoteChange(it) ?: it) } }
+                if (pairs.isEmpty()) throw SyncFailure.Protocol("配置同步状态异常，待上传记录已保留")
+                ensureProgress(pairs.map {it.second}, processedDocs)
+                val res = client.push(baseUrl, token, deviceId, pairs.map { it.second })
+                pushed += res.applied.size
+                rejected += res.rejected.size
+                db.withTransaction {
+                    for ((doc, change) in pairs) {
+                        val current = db.syncDocumentDao().byId(doc.entity, doc.entityId) ?: continue
+                        val row = mergePushReceipt(current.toSyncedRow(), change, res)
+                        db.syncDocumentDao().put(row.toDocument())
+                    }
+                }
+                requireAcknowledgements(pairs.map {it.second}, res)
+            }
+            // Read the server's actual accepted values, including conflict decisions and our own writes.
+            while (true) {
+                val page = client.changes(baseUrl, token, cursor)
+                if (page.changes.isNotEmpty()) {
+                    applyRemote(localSnapshots(page.changes))
+                    page.changes.forEach {clock.observe(it.snapshot?.lamport ?: 0)}
+                    pulled += page.changes.size
+                }
+                val advanced = page.cursor > cursor
+                cursor = page.cursor
+                if (!page.hasMore) break
+                if (!advanced) throw SyncFailure.Protocol("NAS 同步游标没有推进，已保留本机数据")
+            }
+            db.withTransaction {
+            val latestState = states?.read() ?: db.syncStateDao().get() ?: state
+            saveState(
+                latestState.copy(
                     baseUrl = baseUrl,
                     deviceId = deviceId,
                     cursor = cursor,
-                    lamportCounter = clock.current,
+                    lamportCounter = maxOf(clock.current, latestState.lamportCounter),
                     lastSyncAt = System.currentTimeMillis(),
                     lastError = null,
                 )
             )
+            }
 
             if (rejected > 0) SyncResult.Rejected(rejected) else SyncResult.Success(pushed, pulled)
         } catch (f: SyncFailure) {
-            db.syncStateDao().get()?.let {
-                db.syncStateDao().put(it.copy(lastError = f.message))
-            }
+            failedState(f.detail)
             SyncResult.Failed(f)
+        } catch (f: IllegalArgumentException) {
+            kapi.ledger.diagnostics.DiagnosticLog.w("KapiSync","同步引用校验失败，已保留本机数据",f)
+            val failure=SyncFailure.Protocol("账本同步引用不完整，本机数据已保留，请核对账户、分类或导出诊断日志")
+            failedState(failure.detail)
+            SyncResult.Failed(failure)
         }
+    }
+
+    private suspend fun saveState(value: SyncStateEntity) {
+        if(states!=null) states.save(value) else db.syncStateDao().put(value)
+    }
+    private suspend fun failedState(detail:String) {
+        if(states!=null) states.fail(detail) else {
+            db.withTransaction { db.syncStateDao().get()?.let {
+                db.syncStateDao().put(it.copy(lastError = detail))
+            } }
+        }
+    }
+    private suspend fun localSnapshots(changes:List<LogEntryDto>):List<Snapshot> {
+        val namespace=space.namespace() ?: return changes.mapNotNull {it.snapshot}
+        return changes.mapNotNull {it.snapshot}.filter {it.entity !in setOf("investment_quote","recurring")}.map(namespace::localSnapshot)
+    }
+
+    private fun ensureProgress(changes: List<OutboxChange>, processed: MutableSet<String>) {
+        if (processed.size > 200_000 || changes.any {it.changeId in processed})
+            throw SyncFailure.Protocol("同步队列未能继续推进，已上传的内容已保存，其余记录仍保留在本机，请导出诊断日志")
+        processed.addAll(changes.map {it.changeId})
+    }
+
+    private fun requireAcknowledgements(changes: List<OutboxChange>, res: PushDto) {
+        if (changes.any {change -> change.changeId !in res.applied})
+            throw SyncFailure.Protocol("NAS 未确认部分上传记录，待上传数据已保留，请导出诊断日志")
     }
 
     /**
@@ -146,7 +231,10 @@ class SyncEngine(
     private suspend fun applyRemote(snapshots: List<Snapshot>) {
         if (snapshots.isEmpty()) return
         db.withTransaction {
-            val ledgerId = db.ledgerDao().firstActive()?.id ?: DEFAULT_LEDGER_ID
+            val latest = db.syncStateDao().get() ?: SyncStateEntity()
+            // A user edit can occur during the next HTTP call; it must see all observed remote clocks.
+            db.syncStateDao().put(latest.copy(lamportCounter=maxOf(latest.lamportCounter, snapshots.maxOf { it.lamport })))
+            val ledgerId = DEFAULT_LEDGER_ID
 
             val cats = ArrayList<CategoryEntity>()
             val accts = ArrayList<AccountEntity>()
@@ -163,6 +251,12 @@ class SyncEngine(
                             txnDao.upsertAll(listOf(snap.toNewEntity(ledgerId)))
                         } else {
                             txnDao.update(LocalMerge.applyRemote(existing.toSyncedRow(), snap).toEntity(existing))
+                        }
+                        if(space.id!=null) {
+                            val author=snap.values["family_created_by"]?.asPlainString()?.takeIf {it.isNotBlank()}
+                            if(author!=null) db.saveFamilyAuthor(snap.entityId,FamilyAuthor(
+                                author,snap.values["family_created_name"]?.asPlainString().orEmpty(),
+                                txnDao.byId(snap.entityId)?.ledgerId ?: kapi.core.sync.SyncNamespace(space.id).ledgerId))
                         }
                     }
 
@@ -187,9 +281,15 @@ class SyncEngine(
                             acctDao.update(merged.toAccount(existing))
                         }
                     }
+                    in ConfigSync.ENTITIES -> documents.apply(snap)
                     // 未知实体直接丢。服务端将来加了新表时旧版客户端不该崩，
                     // 少同步一类参考数据远好过整个同步流程失败。
                 }
+            }
+            for (snap in snapshots.filter { it.entity == ENTITY_TXN && "tags_json" in it.values }) {
+                val txn = txnDao.byId(snap.entityId) ?: continue
+                val tags = runCatching { json.decodeFromString<List<String>>(txn.tagsJson) }.getOrDefault(emptyList())
+                db.txnTagDao().setTags(txn.id, if (txn.deleted) emptyList() else tags)
             }
             if (cats.isNotEmpty()) catDao.upsertAll(cats)
             if (accts.isNotEmpty()) acctDao.upsertAll(accts)
@@ -200,19 +300,14 @@ class SyncEngine(
         pairs: List<Pair<TxnEntity, OutboxChange>>,
         res: PushDto,
     ) {
-        val rejectedByChange = res.rejected.associateBy { it.changeId }
 
         db.withTransaction {
             val dao = db.txnDao()
             for ((entity, change) in pairs) {
-                val row = entity.toSyncedRow()
-                val rejected = rejectedByChange[change.changeId]
-                val updated = if (rejected != null) {
-                    LocalMerge.applyPushRejection(row, change, rejected.fields)
-                } else {
-                    LocalMerge.applyPushSuccess(row, change)
-                }
-                dao.update(updated.toEntity(entity))
+                val current = dao.byId(entity.id) ?: continue
+                val row = current.toSyncedRow()
+                val updated = mergePushReceipt(row, change, res)
+                dao.update(updated.toEntity(current))
             }
         }
     }
@@ -227,18 +322,17 @@ class SyncEngine(
         pairs: List<Pair<SyncedRow, OutboxChange>>,
         res: PushDto,
     ) {
-        val rejectedByChange = res.rejected.associateBy { it.changeId }
         val catDao = db.categoryDao()
         val acctDao = db.accountDao()
 
         db.withTransaction {
-            for ((row, change) in pairs) {
-                val rejected = rejectedByChange[change.changeId]
-                val updated = if (rejected != null) {
-                    LocalMerge.applyPushRejection(row, change, rejected.fields)
-                } else {
-                    LocalMerge.applyPushSuccess(row, change)
-                }
+            for ((sentRow, change) in pairs) {
+                val row = when (sentRow.entity) {
+                    ENTITY_CATEGORY -> catDao.byId(sentRow.entityId)?.toSyncedRow()
+                    ENTITY_ACCOUNT -> acctDao.byId(sentRow.entityId)?.toSyncedRow()
+                    else -> null
+                } ?: continue
+                val updated = mergePushReceipt(row, change, res)
                 when (row.entity) {
                     ENTITY_CATEGORY -> {
                         val orig = catDao.byId(row.entityId) ?: continue
@@ -282,19 +376,20 @@ internal fun CategoryEntity.toSyncedRow(): SyncedRow = SyncedRow(
 )
 
 internal fun CategoryEntity.businessValues(): Map<String, String> = buildMap {
-    put("name", "\"$name\"")
-    put("kind", "\"$kind\"")
+    put("ledger_id", ledgerId.asJsonString())
+    put("name", name.asJsonString())
+    put("kind", kind.asJsonString())
     put("sort_order", sortOrder.toString())
-    parentId?.let { put("parent_id", "\"$it\"") }
-    icon?.let { put("icon", "\"$it\"") }
+    put("parent_id", parentId?.asJsonString() ?: "null")
+    put("icon", icon?.asJsonString() ?: "null")
 }
 
 private fun Snapshot.toCategoryEntity(ledgerId: String): CategoryEntity = CategoryEntity(
     id = entityId,
-    ledgerId = ledgerId,
-    parentId = values["parent_id"]?.asPlainString(),
+    ledgerId = values["ledger_id"]?.asPlainString()?.takeIf {it.isNotBlank()} ?: ledgerId,
+    parentId = values["parent_id"]?.asNullablePlainString(),
     name = values["name"]?.asPlainString() ?: entityId,
-    icon = values["icon"]?.asPlainString(),
+    icon = values["icon"]?.asNullablePlainString(),
     kind = values["kind"]?.asPlainString() ?: "EXPENSE",
     sortOrder = values["sort_order"].asLongOrNull()?.toInt() ?: 0,
     serverFvJson = fv.encodeFv(),
@@ -317,22 +412,31 @@ internal fun AccountEntity.toSyncedRow(): SyncedRow = SyncedRow(
 )
 
 internal fun AccountEntity.businessValues(): Map<String, String> = buildMap {
-    put("name", "\"$name\"")
-    put("kind", "\"$kind\"")
+    put("ledger_id", ledgerId.asJsonString())
+    put("ledger_scope_json", ledgerScopeJson.asJsonString())
+    put("include_net_assets", includeNetAssets.toString())
+    put("hidden", hidden.toString())
+    put("name", name.asJsonString())
+    put("kind", kind.asJsonString())
     put("balance_minor", balanceMinor.toString())
-    put("currency", "\"$currency\"")
+    put("balance_as_of", balanceAsOf?.toString() ?: "null")
+    put("currency", currency.asJsonString())
     put("sort_order", sortOrder.toString())
-    icon?.let { put("icon", "\"$it\"") }
+    put("icon", icon?.asJsonString() ?: "null")
 }
 
 private fun Snapshot.toAccountEntity(ledgerId: String): AccountEntity = AccountEntity(
     id = entityId,
-    ledgerId = ledgerId,
+    ledgerId = values["ledger_id"]?.asPlainString() ?: ledgerId,
+    ledgerScopeJson = values["ledger_scope_json"]?.asPlainString() ?: "[]",
+    includeNetAssets = values["include_net_assets"]?.toBooleanStrictOrNull() ?: true,
+    hidden = values["hidden"]?.toBooleanStrictOrNull() ?: false,
     name = values["name"]?.asPlainString() ?: entityId,
     kind = values["kind"]?.asPlainString() ?: "CASH",
     balanceMinor = values["balance_minor"].asLongOrNull() ?: 0L,
+    balanceAsOf = values["balance_as_of"].asLongOrNull(),
     currency = values["currency"]?.asPlainString() ?: "CNY",
-    icon = values["icon"]?.asPlainString(),
+    icon = values["icon"]?.asNullablePlainString(),
     sortOrder = values["sort_order"].asLongOrNull()?.toInt() ?: 0,
     serverFvJson = fv.encodeFv(),
     pendingJson = "{}",
@@ -362,11 +466,12 @@ private fun Snapshot.toAccountEntity(ledgerId: String): AccountEntity = AccountE
  * 也不是远端状态的第三种值。
  */
 internal fun SyncedRow.toCategory(original: CategoryEntity): CategoryEntity = original.copy(
+    ledgerId = values["ledger_id"]?.asPlainString()?.takeIf {it.isNotBlank()} ?: original.ledgerId,
     name = values["name"]?.asPlainString() ?: original.name,
     kind = values["kind"]?.asPlainString() ?: original.kind,
     sortOrder = values["sort_order"].asLongOrNull()?.toInt() ?: original.sortOrder,
-    parentId = values["parent_id"]?.asPlainString() ?: original.parentId,
-    icon = values["icon"]?.asPlainString() ?: original.icon,
+    parentId = if ("parent_id" in values) values["parent_id"]?.asNullablePlainString() else original.parentId,
+    icon = if ("icon" in values) values["icon"]?.asNullablePlainString() else original.icon,
     serverFvJson = serverFv.encodeFv(),
     pendingJson = pending.encodePending(),
     hasPending = pending.isNotEmpty(),
@@ -376,12 +481,17 @@ internal fun SyncedRow.toCategory(original: CategoryEntity): CategoryEntity = or
 )
 
 internal fun SyncedRow.toAccount(original: AccountEntity): AccountEntity = original.copy(
+    ledgerId = values["ledger_id"]?.asPlainString() ?: original.ledgerId,
+    ledgerScopeJson = values["ledger_scope_json"]?.asPlainString() ?: original.ledgerScopeJson,
+    includeNetAssets = values["include_net_assets"]?.toBooleanStrictOrNull() ?: original.includeNetAssets,
+    hidden = values["hidden"]?.toBooleanStrictOrNull() ?: original.hidden,
     name = values["name"]?.asPlainString() ?: original.name,
     kind = values["kind"]?.asPlainString() ?: original.kind,
     balanceMinor = values["balance_minor"].asLongOrNull() ?: original.balanceMinor,
+    balanceAsOf = if ("balance_as_of" in values) values["balance_as_of"].asLongOrNull() else original.balanceAsOf,
     currency = values["currency"]?.asPlainString() ?: original.currency,
     sortOrder = values["sort_order"].asLongOrNull()?.toInt() ?: original.sortOrder,
-    icon = values["icon"]?.asPlainString() ?: original.icon,
+    icon = if ("icon" in values) values["icon"]?.asNullablePlainString() else original.icon,
     serverFvJson = serverFv.encodeFv(),
     pendingJson = pending.encodePending(),
     hasPending = pending.isNotEmpty(),
@@ -423,44 +533,59 @@ internal fun TxnEntity.toSyncedRow(): SyncedRow = SyncedRow(
  * 字段集和编码方式，两边各写一份迟早会对不上，而对不上的表现是静默丢字段。
  */
 internal fun TxnEntity.businessValues(): Map<String, String> = buildMap {
+    put("ledger_id", ledgerId.asJsonString())
     put("amount_minor", amountMinor.toString())
-    put("direction", "\"$direction\"")
-    put("account_id", "\"$accountId\"")
-    categoryId?.let { put("category_id", "\"$it\"") }
-    toAccountId?.let { put("to_account_id", "\"$it\"") }
+    put("direction", direction.asJsonString())
+    put("account_id", accountId.asJsonString())
+    put("category_id", categoryId?.asJsonString() ?: "null")
+    put("to_account_id", toAccountId?.asJsonString() ?: "null")
+    put("shortcut_external_key", externalKey?.asJsonString() ?: "null")
+    put("time_evidence_json", timeEvidenceJson?.asJsonString() ?: "null")
+    put("currency_conversion_json",currencyConversionJson?.asJsonString() ?: "null")
+    put("exclude_from_budget", excludeFromBudget.toString())
+    put("refund_of_id", refundOfId?.asJsonString() ?: "null")
+    put("tags_json", tagsJson.asJsonString())
+    put("source", source.asJsonString())
+    put("confidence", confidence.toString())
     put("occurred_at", occurredAt.toString())
-    note?.let { put("note", it.asJsonString()) }
-    merchant?.let { put("merchant", it.asJsonString()) }
+    put("note", note?.asJsonString() ?: "null")
+    put("merchant", merchant?.asJsonString() ?: "null")
 }
 
 /**
  * 远端快照 → 一条全新的本地行。
  *
- * 服务端只存客户端推上去的字段，账本归属（ledgerId）不在其中，所以由调用方
- * 指定当前账本。识别来源记成 SYNC：这一笔是别的设备写的，本机没见过它被识别。
+ * 服务端只存客户端推上去的字段，新协议传递 ledger_id；旧快照缺字段时回到默认日常账本。识别来源记成 SYNC：这一笔是别的设备写的，本机没见过它被识别。
  */
 private fun Snapshot.toNewEntity(ledgerId: String): TxnEntity = TxnEntity(
     id = entityId,
-    ledgerId = ledgerId,
+    ledgerId = values["ledger_id"]?.asPlainString()?.takeIf {it.isNotBlank()} ?: ledgerId,
     amountMinor = values["amount_minor"].asLongOrNull() ?: 0L,
     direction = values["direction"]?.asPlainString() ?: "UNKNOWN",
     accountId = values["account_id"]?.asPlainString() ?: DEFAULT_ACCOUNT_ID,
-    toAccountId = values["to_account_id"]?.asPlainString(),
-    categoryId = values["category_id"]?.asPlainString(),
+    toAccountId = values["to_account_id"]?.asNullablePlainString(),
+    refundOfId = values["refund_of_id"]?.asNullablePlainString(),
+    externalKey = values["shortcut_external_key"]?.asNullablePlainString(),
+    timeEvidenceJson = values["time_evidence_json"]?.asNullablePlainString(),
+    currencyConversionJson = values["currency_conversion_json"]?.asNullablePlainString(),
+    excludeFromBudget = values["exclude_from_budget"]?.asPlainString()?.toBooleanStrictOrNull() ?: false,
+    tagsJson = values["tags_json"]?.asPlainString() ?: "[]",
+    categoryId = values["category_id"]?.asNullablePlainString(),
     occurredAt = values["occurred_at"].asLongOrNull() ?: 0L,
-    note = values["note"]?.asPlainString(),
-    merchant = values["merchant"]?.asPlainString(),
+    note = values["note"]?.asNullablePlainString(),
+    merchant = values["merchant"]?.asNullablePlainString(),
     serverFvJson = fv.encodeFv(),
     pendingJson = "{}",
     hasPending = false,
     delFvJson = delFv.encodeDelFv(),
     deleted = isDeleted(),
     lamport = lamport,
-    source = SOURCE_SYNC,
-    confidence = 0.0,
+    source = values["source"]?.asPlainString() ?: SOURCE_SYNC,
+    confidence = values["confidence"]?.asPlainString()?.toDoubleOrNull()?.coerceIn(0.0,1.0) ?: 0.0,
 )
 
 internal fun SyncedRow.toEntity(original: TxnEntity): TxnEntity = original.copy(
+    ledgerId = values["ledger_id"]?.asPlainString()?.takeIf {it.isNotBlank()} ?: original.ledgerId,
     // 走 asLongOrNull 而不是 toLongOrNull：经过服务端的值会带一层 JSON 引号，
     // 直接 toLongOrNull 会得到 null，金额就静默变成 0 或退回本地旧值。详见 asLongOrNull。
     amountMinor = values["amount_minor"].asLongOrNull() ?: original.amountMinor,
@@ -469,11 +594,19 @@ internal fun SyncedRow.toEntity(original: TxnEntity): TxnEntity = original.copy(
     // 「正负号表示收支」的那根支柱，错了就是把收入显示成支出。
     direction = values["direction"]?.asPlainString() ?: original.direction,
     accountId = values["account_id"]?.asPlainString() ?: original.accountId,
-    categoryId = values["category_id"]?.asPlainString() ?: original.categoryId,
-    toAccountId = values["to_account_id"]?.asPlainString() ?: original.toAccountId,
+    categoryId = if ("category_id" in values) values["category_id"]?.asNullablePlainString() else original.categoryId,
+    toAccountId = if ("to_account_id" in values) values["to_account_id"]?.asNullablePlainString() else original.toAccountId,
+    refundOfId = if ("refund_of_id" in values) values["refund_of_id"]?.asNullablePlainString() else original.refundOfId,
+    externalKey = if ("shortcut_external_key" in values) values["shortcut_external_key"]?.asNullablePlainString() else original.externalKey,
+    timeEvidenceJson = if ("time_evidence_json" in values) values["time_evidence_json"]?.asNullablePlainString() else original.timeEvidenceJson,
+    currencyConversionJson = if ("currency_conversion_json" in values) values["currency_conversion_json"]?.asNullablePlainString() else original.currencyConversionJson,
+    excludeFromBudget = values["exclude_from_budget"]?.asPlainString()?.toBooleanStrictOrNull() ?: original.excludeFromBudget,
+    tagsJson = values["tags_json"]?.asPlainString() ?: original.tagsJson,
     occurredAt = values["occurred_at"].asLongOrNull() ?: original.occurredAt,
-    note = values["note"]?.asPlainString() ?: original.note,
-    merchant = values["merchant"]?.asPlainString() ?: original.merchant,
+    source = values["source"]?.asPlainString() ?: original.source,
+    confidence = values["confidence"]?.asPlainString()?.toDoubleOrNull()?.coerceIn(0.0,1.0) ?: original.confidence,
+    note = if ("note" in values) values["note"]?.asNullablePlainString() else original.note,
+    merchant = if ("merchant" in values) values["merchant"]?.asNullablePlainString() else original.merchant,
     serverFvJson = serverFv.encodeFv(),
     // 注意接收者：encodePending 是 Map 的扩展函数，不是 SyncedRow 的。
     pendingJson = pending.encodePending(),
@@ -517,7 +650,7 @@ private val bridgeJson = Json {
     explicitNulls = false
 }
 
-private fun String.asJsonString(): String =
+internal fun String.asJsonString(): String =
     bridgeJson.encodeToString(JsonPrimitive(this))
 
 /**
@@ -542,7 +675,7 @@ private fun String.asJsonString(): String =
  * 接收者声明成可空，是因为它直接作用在 `map["key"]` 上——键不存在时不该崩，
  * 该由调用方决定回退成什么（`?: 0L` 还是 `?: original.amountMinor` 语义完全不同）。
  */
-private fun String?.asLongOrNull(): Long? {
+internal fun String?.asLongOrNull(): Long? {
     var s = this ?: return null
     // 正常只需要剥一层（Map<String,String> 序列化套上的那层）。
     // 循环上限 3 是为了容忍"已经编码过的文本又被编码一次"的上游，
@@ -560,41 +693,55 @@ private fun String?.asLongOrNull(): Long? {
     return runCatching { s.toBigDecimal().longValueExact() }.getOrNull()
 }
 
-private fun String.asPlainString(): String {
+internal fun String.asPlainString(): String {
     if (!startsWith("\"")) return this
     return runCatching {
         bridgeJson.parseToJsonElement(this).jsonPrimitive.content
     }.getOrDefault(this)
 }
 
-private fun String.decodeFv(): FieldVersions =
+internal fun String.decodeFv(): FieldVersions =
     runCatching {
         bridgeJson.decodeFromString<Map<String, FvEntry>>(this)
             .mapValues { (_, e) -> FieldVersion(e.l, e.d) }
     }.getOrDefault(emptyMap())
 
-private fun FieldVersions.encodeFv(): String = runCatching {
+internal fun FieldVersions.encodeFv(): String = runCatching {
     bridgeJson.encodeToString(mapValues { (_, v) -> FvEntry(v.lamport, v.device) })
 }.getOrDefault("{}")
 
-private fun String.decodePending(): Map<String, PendingField> =
+internal fun String.decodePending(): Map<String, PendingField> =
     runCatching {
         bridgeJson.decodeFromString<Map<String, PendingEntry>>(this)
             .mapValues { (_, e) -> PendingField(e.value, FieldVersion(e.l, e.d)) }
     }.getOrDefault(emptyMap())
 
-private fun Map<String, PendingField>.encodePending(): String = runCatching {
+internal fun Map<String, PendingField>.encodePending(): String = runCatching {
     bridgeJson.encodeToString(
         mapValues { (_, v) -> PendingEntry(v.value, v.stamp.lamport, v.stamp.device) }
     )
 }.getOrDefault("{}")
 
-private fun String.decodeDelFv(): FieldVersion =
+internal fun String.decodeDelFv(): FieldVersion =
     runCatching { bridgeJson.decodeFromString<FvEntry>(this) }
         .getOrNull()
         ?.let { FieldVersion(it.l, it.d) }
         ?: FieldVersion()
 
-private fun FieldVersion.encodeDelFv(): String =
+internal fun FieldVersion.encodeDelFv(): String =
     runCatching { bridgeJson.encodeToString(FvEntry(lamport, device)) }
         .getOrDefault("""{"l":0,"d":""}""")
+
+internal fun String.asNullablePlainString(): String? = asPlainString().takeUnless { it == "null" || it.isBlank() }
+
+/** Only an explicit server acknowledgement clears the sent versions; later edits are retained. */
+internal fun mergePushReceipt(row: SyncedRow, change: OutboxChange, res: PushDto): SyncedRow {
+    if (change.changeId !in res.applied) return row
+    val rejections = res.rejected.filter {it.changeId == change.changeId}
+    if (rejections.any {it.kind == "invalid"}) return row
+    val fields = rejections.flatMap {it.fields}.toSet()
+    val accepted = change.copy(fv = change.fv.filterKeys {it !in fields},
+        op = if (rejections.any {it.kind == "delete_rejected"}) LocalMerge.OP_UPSERT else change.op)
+    val merged = LocalMerge.applyPushSuccess(row, accepted)
+    return if (rejections.isEmpty()) merged else LocalMerge.applyPushRejection(merged, change, fields.toList())
+}

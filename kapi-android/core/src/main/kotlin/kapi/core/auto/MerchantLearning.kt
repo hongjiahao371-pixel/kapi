@@ -17,11 +17,8 @@ package kapi.core.auto
  *
  * ## 什么时候才敢学
  *
- * 三次是下限，而且要求**压倒性多数**。
- *
- * 只看次数不够：同一个商户下有 3 笔餐饮、2 笔购物，那说明这个人自己也犹豫，
- * 学出来的结论有一半是错的。要求多数至少 2 倍，是在说"**当用户自己的行为
- * 一致到不需要犹豫时，才当成一条规则**"。
+ * 同商户至少三次人工分类，并且首选分类占有效样本的 80% 以上。
+ * 综合支付平台不按商户学习，明确的用户规则仍然可以覆盖。
  *
  * 宁可晚学。晚学的代价是用户多手动点几次；早学的代价是他已经改掉的分类
  * 被自动改回去，而他不会知道为什么。
@@ -31,6 +28,36 @@ object MerchantLearning {
     /** 学到一条规则至少要这么多次。 */
     const val MIN_OCCURRENCES = 3
 
+    data class Sample(val merchant: String, val categoryId: String, val n: Int)
+
+    /** 两个入口共用同一组归一化、样本合并和商户过滤规则。 */
+    fun histograms(samples: List<Sample>): Map<String, List<Pair<String, Int>>> =
+        samples.filter { it.n > 0 }.mapNotNull { s -> key(s.merchant)?.let { it to s } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, rows) ->
+                rows.groupBy { it.categoryId }.map { (id, group) -> id to group.sumOf { it.n } }
+            }
+
+    /** 综合平台提供多种业务，不能把在京东买三次衣服学成「京东 = 服饰」。 */
+    fun key(merchant: String?): String? {
+        val m = normalize(merchant) ?: return null
+        if (m in listOf("加载中", "正在加载", "加载失败", "未知商户", "没读到商户", "（没读到商户）",
+                "退款", "收款", "付款", "支付成功", "交易成功") ||
+            m.startsWith("转账") || m.startsWith("等待对方")) return null
+        if (m.lowercase() in MULTI_PURPOSE_MERCHANTS) return null
+        return m
+    }
+
+    private val MULTI_PURPOSE_MERCHANTS = setOf(
+        "淘宝", "天猫", "京东", "拼多多", "美团", "饿了么", "小红书", "闲鱼",
+        "支付宝", "微信支付", "腾讯", "apple", "apple.com/bill",
+        "山姆", "山姆会员商店", "沃尔玛", "永辉", "盒马", "大润发", "华润万家",
+        "苏果", "全家", "罗森", "美宜佳", "7-11", "711",
+        "杭州淘宝通信技术有限公司", "深圳市腾讯计算机系统有限公司", "财付通支付科技有限公司",
+        // Old OCR/node-order failures are page labels, not a stable merchant identity.
+        "主页", "首页", "主页 交易详倩", "服务", "会员", "账单详情", "交易详情", "全部账单",
+    )
+
     /**
      * 商户名归一化。
      *
@@ -38,7 +65,7 @@ object MerchantLearning {
      * 不做去星号、不截断——`微雪**店` 和 `微雪数码` 是两家店，
      * 而把它们合并成一条会学到"微雪 = 数码"，然后把「微雪食品」也拖进去。
      *
-     * 宁可学得少。少学的代价是多手动点几���，学错的代价是把整条商户线拖错档。
+     * 宁可学得少。少学的代价是多手动点几次，学错的代价是把整条商户线拖错档。
      */
     fun normalize(merchant: String?): String? {
         val m = merchant?.trim()?.replace(WHITESPACE_RUN, " ") ?: return null
@@ -59,9 +86,9 @@ object MerchantLearning {
         val top = sorted.firstOrNull() ?: return null
         if (top.second < MIN_OCCURRENCES) return null
 
-        // 第二名不为 0 时要求压倒性多数，否则用户自己的行为就是矛盾的。
-        val second = sorted.getOrNull(1)?.second ?: 0
-        if (second > 0 && top.second < second * 2) return null
+        // 必须占全部有效样本至少 80%，3:1:1 只有 60%，不能当稳定习惯。
+        val total = sorted.sumOf { it.second.toLong() }
+        if (top.second.toLong() * 5 < total * 4) return null
 
         return top
     }

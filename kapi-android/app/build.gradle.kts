@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     // 不 apply org.jetbrains.kotlin.android —— AGP 9 自带 Kotlin 支持，
@@ -11,33 +13,81 @@ plugins {
 android {
     namespace = "kapi.ledger"
     compileSdk = 36
+    val legacySigningMigration = providers.gradleProperty("kapiLegacySigningMigration").orNull == "true"
 
     defaultConfig {
         applicationId = "kapi.ledger"
-        minSdk = 26          // Android 8.0：自适应图标、通知渠道、前台服务都齐了
+        minSdk = if (legacySigningMigration) 28 else 26
         targetSdk = 36
-        // versionCode 按天递增，而不是写死 1。
-        //
-        // 写死的后果是**每个构建出来的包在系统看来都是同一个版本**：
-        // 2026-09-30 用户看着手机上的 App 说"这不是最新包"，而我们从
-        // `dumpsys package` 只能读到 versionName=0.1.0 / versionCode=1 / lastUpdateTime，
-        // 三样都证明不了装的是哪一版——lastUpdateTime 只说明"什么时候装的"，
-        // 不说明"装的是哪一版"。最后只能去 dex 里搜特征串，而那一步人做不了。
-        //
-        // Unix 天数（约 20xxx）远大于任何手动递增的版本号，所以
-        // `adb install -r` 永远不会因为"版本降级"被拒，也不会出现同一天两次构建互相覆盖。
-        versionCode = (System.currentTimeMillis() / 86_400_000L).toInt()
-        versionName = "0.1.0"
+        // 明确标识本轮修复版，避免同一天不同构建无法从系统版本辨认。
+        versionCode = 2073287
+        versionName = "0.1.187"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Only set these after the vendor approves this exact package/signature/scenario.
+        // Identifiers are public configuration, never client_secret/API keys.
+        fun vendorValue(name: String): String {
+            val value = providers.gradleProperty(name).orNull.orEmpty()
+            require(value.matches(Regex("[A-Za-z0-9_.-]{0,80}"))) { "Invalid vendor identifier: $name" }
+            return value
+        }
+        val xiaomiAppId = vendorValue("kapiXiaomiLiveAppId")
+        val xiaomiBusiness = vendorValue("kapiXiaomiLiveBusiness")
+        val vivoScene = vendorValue("kapiVivoLiveScene")
+        val vendorApproved = providers.gradleProperty("kapiVendorLiveApproved").orNull == "true"
+        buildConfigField("boolean", "VENDOR_LIVE_APPROVED", vendorApproved.toString())
+        buildConfigField("String", "XIAOMI_LIVE_APP_ID", "\"$xiaomiAppId\"")
+        buildConfigField("String", "XIAOMI_LIVE_BUSINESS", "\"$xiaomiBusiness\"")
+        buildConfigField("String", "VIVO_LIVE_SCENE", "\"$vivoScene\"")
+        manifestPlaceholders["xiaomiLiveAppId"] = xiaomiAppId
+        manifestPlaceholders["xiaomiLiveDebug"] = "false"
+        val commerceUrl = providers.gradleProperty("kapiCommerceUrl").orNull.orEmpty().trimEnd('/')
+        require(commerceUrl.isEmpty() || URI(commerceUrl).let { it.scheme=="https" && !it.host.isNullOrBlank() && it.userInfo==null && it.rawQuery==null && it.fragment==null }) { "Commerce service must use HTTPS" }
+        val commerceEnabled = providers.gradleProperty("kapiPaymentsEnabled").orNull == "true"
+        require(!commerceEnabled || commerceUrl.isNotEmpty()) { "Purchase service is not configured" }
+        buildConfigField("String", "COMMERCE_URL", "\"$commerceUrl\"")
+        buildConfigField("boolean", "PAYMENTS_ENABLED", commerceEnabled.toString())
+        buildConfigField("String", "WECHAT_PAYMENT_APP_ID", "\"${vendorValue("kapiWechatPaymentAppId")}\"")
+        buildConfigField("String", "ALIPAY_PAYMENT_APP_ID", "\"${vendorValue("kapiAlipayPaymentAppId")}\"")
     }
 
+    // Allows the same isolated business checks to run against the minified distribution.
+    testBuildType = providers.gradleProperty("kapiTestBuildType").orElse("debug").get().also {
+        require(it in setOf("debug", "distribution")) { "Unsupported instrumentation build type" }
+    }
+
+    val productionKeystore = providers.environmentVariable("KAPI_RELEASE_KEYSTORE").orNull
+    if (productionKeystore != null) {
+        signingConfigs.create("production") {
+            storeFile = file(productionKeystore)
+            storePassword = providers.environmentVariable("KAPI_RELEASE_STORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("KAPI_RELEASE_KEY_ALIAS").get()
+            keyPassword = providers.environmentVariable("KAPI_RELEASE_KEY_PASSWORD").get()
+        }
+    }
     buildTypes {
         release {
+            if (legacySigningMigration) {
+                // Signed separately with the existing internal certificate's v3 lineage.
+                applicationIdSuffix = providers.gradleProperty("kapiDebugSuffix").orNull ?: ".debug"
+            } else if (productionKeystore != null) {
+                signingConfig = signingConfigs.getByName("production")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
+            manifestPlaceholders["xiaomiLiveDebug"] = "false"
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        // In-place internal distribution: same package/signature as existing testers,
+        // but actual release compiler/R8 settings. Keeps the diagnostic export feature.
+        create("distribution") {
+            initWith(getByName("release"))
+            applicationIdSuffix = (project.findProperty("kapiDebugSuffix") as String?) ?: ".debug"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            testProguardFile("test-proguard-rules.pro")
+        }
         debug {
+            manifestPlaceholders["xiaomiLiveDebug"] = "true"
             // 可用 -PkapiDebugSuffix=.glasstest 改成别的后缀，产出**并存包**。
             //
             // 起因：手机上已经有一个 kapi.ledger.debug，但签名用的是另一把
@@ -49,6 +99,43 @@ android {
                 (project.findProperty("kapiDebugSuffix") as String?) ?: ".debug"
         }
     }
+
+    if (project.findProperty("kapiDebugSuffix") == ".verify") {
+        sourceSets.getByName("debug").res.srcDir("src/verify/res")
+        sourceSets.getByName("distribution").res.srcDir("src/verify/res")
+    }
+    if (project.findProperty("kapiDebugSuffix") == ".familyverify") {
+        sourceSets.getByName("debug").res.srcDir("src/familyverify/res")
+        sourceSets.getByName("distribution").res.srcDir("src/familyverify/res")
+    }
+    if (project.findProperty("kapiDebugSuffix") == ".syncverify") {
+        sourceSets.getByName("debug").res.srcDir("src/syncverify/res")
+        sourceSets.getByName("distribution").res.srcDir("src/syncverify/res")
+    }
+    if (project.findProperty("kapiDebugSuffix") == ".proverify") {
+        sourceSets.getByName("debug").res.srcDir("src/proverify/res")
+        sourceSets.getByName("distribution").res.srcDir("src/proverify/res")
+    }
+    if (project.findProperty("kapiDebugSuffix") == ".recoveryverify") {
+        sourceSets.getByName("debug").res.srcDir("src/recoveryverify/res")
+        sourceSets.getByName("distribution").res.srcDir("src/recoveryverify/res")
+    }
+    if (project.findProperty("kapiDebugSuffix") == ".a11yverify") {
+        sourceSets.getByName("debug").res.srcDir("src/a11yverify/res")
+        sourceSets.getByName("distribution").res.srcDir("src/a11yverify/res")
+    }
+    if (project.findProperty("kapiDebugSuffix") == ".stockverify") {
+        sourceSets.getByName("debug").res.srcDir("src/stockverify/res")
+        sourceSets.getByName("distribution").res.srcDir("src/stockverify/res")
+        buildTypes.getByName("distribution").proguardFile("stock-verification-proguard.pro")
+    }
+    // Verification packages must not capture the user's daily payment pages after acceptance.
+    // A physical capture test must explicitly enable this component and disable it afterwards.
+    // A verification suffix must never disable the production release service.
+    defaultConfig.manifestPlaceholders["paymentCaptureEnabled"] = "true"
+    val testCaptureEnabled = (project.findProperty("kapiDebugSuffix") in listOf(null,".debug")).toString()
+    buildTypes.getByName("debug").manifestPlaceholders["paymentCaptureEnabled"] = testCaptureEnabled
+    buildTypes.getByName("distribution").manifestPlaceholders["paymentCaptureEnabled"] = testCaptureEnabled
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -69,6 +156,8 @@ android {
         // 而 g.ps1 的产物校验会拦住旧包，所以失败是"响亮"的，不会静默交出旧包。
         buildConfig = true
     }
+
+    sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
 
     packaging {
         resources.excludes += setOf(
@@ -94,8 +183,13 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
     // 端侧中文 OCR（bundled 变体，模型在 APK 里，离线可用）
     implementation(libs.mlkit.text.recognition.chinese)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation(libs.kotlinx.serialization.json)
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation(libs.okhttp)
+    implementation("com.tencent.mm.opensdk:wechat-sdk-android:6.8.40")
+    implementation("com.alipay.sdk:alipaysdk-android:15.8.42@aar")
+    implementation("androidx.browser:browser:1.10.0")
 
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
@@ -112,6 +206,8 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons)
+    // 与现有 Compose 1.9.4 匹配；底栏采样单份内容。
+    implementation("dev.chrisbanes.haze:haze:1.7.1")
     implementation(libs.navigation.compose)
 
     implementation(libs.datastore.preferences)
@@ -128,4 +224,6 @@ dependencies {
     androidTestImplementation(libs.androidx.test.rules)
     androidTestImplementation(libs.room.testing)
     androidTestImplementation(libs.work.testing)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
 }

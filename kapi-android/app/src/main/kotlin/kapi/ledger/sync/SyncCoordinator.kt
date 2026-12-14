@@ -1,6 +1,6 @@
 package kapi.ledger.sync
 
-import android.util.Log
+import kapi.ledger.diagnostics.DiagnosticLog as Log
 import kapi.ledger.AppContainer
 import kapi.ledger.TokenStore
 import kapi.ledger.data.KapiDatabase
@@ -16,21 +16,27 @@ class SyncCoordinator(
     private val db: KapiDatabase,
     private val client: SyncClient,
     private val tokens: TokenStore,
+    private val context:android.content.Context?=null,
+    private val familyLinks:FamilyLinks?=null,
+    private val familyConnector:FamilyConnector?=null,
+    private val selectedLedger:()->String={"L1"},
 ) {
+    private val syncMutex=kotlinx.coroutines.sync.Mutex()
+    private val sharedEngines=mutableMapOf<String,SyncEngine>()
 
     sealed interface PairOutcome {
         data class Paired(val rowsOnServer: Int) : PairOutcome
         data class Failed(val message: String) : PairOutcome
     }
 
-    val isPaired: Boolean get() = tokens.isPaired
+    val isPaired: Boolean get() = tokens.isPaired || familyLinks?.state?.value?.pendingPersonal!=null
 
     /**
      * 本机设备 id。没配 NAS 时也要有一个稳定的值——Lamport 戳的平局裁决靠它，
      * 用随机值的话每次冷启动同一台设备会以不同身份写入合并戳。
      */
     val deviceId: String
-        get() = tokens.deviceId.ifBlank {
+        get() = familyLinks?.deviceFor(selectedLedger()) ?: tokens.deviceId.ifBlank {
             LOCAL_DEVICE_ID.also { tokens.deviceId = it }
         }
 
@@ -70,9 +76,9 @@ class SyncCoordinator(
             // 错误文案必须指向用户接下来该干的事。
             val health = client.health(url)
             val paired = client.pair(url, pairCode.trim(), DEFAULT_DEVICE_NAME)
-            tokens.baseUrl = url
-            tokens.token = paired.token
-            tokens.deviceId = paired.deviceId
+            val profile=familyConnector?.validatedReconnection(url,paired.token)
+            tokens.installConnection(url,paired.deviceId,paired.token)
+            if(profile!=null)familyLinks?.save(profile)
             PairOutcome.Paired(health.rows)
         } catch (f: SyncFailure) {
             Log.w(TAG, "配对失败 (SyncFailure): $url", f)
@@ -90,9 +96,36 @@ class SyncCoordinator(
     }
 
     /** 立即同步。没配 NAS 时返回 NotPaired，不报错——那是正常状态。 */
-    suspend fun syncNow(): SyncEngine.SyncResult = engine.sync(
-        tokens.baseUrl, tokens.token, deviceId,
-    )
+    suspend fun syncNow(): SyncEngine.SyncResult {
+        syncMutex.lock()
+        try {
+            familyConnector?.finishPendingJoin()
+            if(!tokens.isPaired) return SyncEngine.SyncResult.NotPaired
+            val results=mutableListOf(engine.sync(tokens.baseUrl,tokens.token,tokens.deviceId))
+            for(link in familyLinks?.active().orEmpty()) {
+                val appContext=context ?: break
+                val shared=sharedEngines.getOrPut(link.namespaceId) {
+                    SyncEngine(db,client,space=SyncSpace(db,link.namespaceId),states=SharedSyncState(appContext,db,link.namespaceId))
+                }
+                results+=shared.sync(link.baseUrl,link.token,link.deviceId)
+            }
+            results.filterIsInstance<SyncEngine.SyncResult.Failed>().firstOrNull()?.let {failed ->
+                db.syncStateDao().get()?.let {state ->db.syncStateDao().put(state.copy(lastError=failed.failure.detail))}
+                return failed
+            }
+            val rejected=results.filterIsInstance<SyncEngine.SyncResult.Rejected>().sumOf {it.count}
+            if(rejected>0)return SyncEngine.SyncResult.Rejected(rejected)
+            val success=results.filterIsInstance<SyncEngine.SyncResult.Success>()
+            return SyncEngine.SyncResult.Success(success.sumOf {it.pushed},success.sumOf {it.pulled})
+        } catch(cancelled:kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch(failure:SyncFailure) {
+            return SyncEngine.SyncResult.Failed(failure)
+        } catch(failure:Exception) {
+            Log.w(TAG,"同步未完成，原有数据已保留",failure)
+            return SyncEngine.SyncResult.Failed(SyncFailure.Protocol("同步未完成，本机账本已保留，请导出诊断日志"))
+        } finally {syncMutex.unlock()}
+    }
 
     fun disconnect() {
         tokens.clear()

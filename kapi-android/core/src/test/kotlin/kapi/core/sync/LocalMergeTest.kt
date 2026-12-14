@@ -275,4 +275,28 @@ class LocalMergeTest {
         assertTrue(FieldVersion(10, "tablet") > FieldVersion(10, "phone"))
         assertTrue(FieldVersion(11, "phone") > FieldVersion(10, "tablet"))
     }
+
+    @org.junit.Test fun lateAcknowledgementKeepsANewerEditPending() {
+        val clock=LamportClock()
+        var row=SyncedRow("txn","late")
+        row=LocalMerge.applyLocalEdit(row,"note","first",clock,"device","")
+        val sent=LocalMerge.buildOutboxChange(row,"device")!!
+        row=LocalMerge.applyLocalEdit(row,"note","second",clock,"device","")
+        val ack=LocalMerge.applyPushSuccess(row,sent)
+        org.junit.Assert.assertEquals("second",ack.values["note"])
+        org.junit.Assert.assertTrue(ack.hasPending)
+        org.junit.Assert.assertEquals(2L,ack.pending["note"]!!.stamp.lamport)
+    }
+    @org.junit.Test fun acknowledgedDeleteCarriesItsStampAndNewContentCanRestoreIt() {
+        val clock=LamportClock()
+        var row=LocalMerge.applyLocalEdit(SyncedRow("txn","gone"),"note","first",clock,"device","")
+        row=LocalMerge.applyLocalEdit(row,DELETED_FIELD,"true",clock,"device","")
+        val sent=LocalMerge.buildOutboxChange(row,"device")!!
+        row=LocalMerge.applyPushSuccess(row,sent)
+        org.junit.Assert.assertTrue(row.deleted)
+        org.junit.Assert.assertEquals(sent.lamport,row.delFv.lamport)
+        row=LocalMerge.applyLocalEdit(row,"note","restored",clock,"device","")
+        org.junit.Assert.assertFalse(row.deleted)
+        org.junit.Assert.assertEquals("upsert",LocalMerge.buildOutboxChange(row,"device")!!.op)
+    }
 }

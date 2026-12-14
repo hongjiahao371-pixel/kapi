@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import kapi.ledger.diagnostics.DiagnosticLog as Log
 import androidx.work.Configuration
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -19,21 +19,22 @@ import java.util.concurrent.TimeUnit
 
 class KapiApp : Application(), Configuration.Provider {
 
+    lateinit var privacy: kapi.ledger.privacy.PrivacyStore
+        private set
+    private var consentServicesStarted = false
+    private var healthCallbacksRegistered = false
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        privacy = kapi.ledger.privacy.PrivacyStore(this)
+        kapi.ledger.privacy.PrivacyAccess.install(this, privacy)
+    }
+
     lateinit var container: AppContainer
         private set
 
-    // WorkManager 的配置来源。
-    //
-    // 实现这个接口的作用不是「自定义配置」，而是**把启动顺序依赖从 manifest 里
-    // 解耦出来**：只要 Application 是 Configuration.Provider，哪怕
-    // androidx.startup 的 InitializationProvider 因为任何原因没跑（被 manifest
-    // 合并摘掉、厂商 ROM 改了点初始化顺序、以后真要改成按需初始化），
-    // WorkManager.getInstance() 自己会按需初始化，不再抛
-    // IllegalStateException。历史上就是在这里闪退过一次：
-    // 「摘掉默认 initializer + onCreate 里裸调 getInstance」= 每次开 App 必崩。
-    // 两条路（manifest 自动初始化 / 按需初始化）都成立，才叫稳。
-    // 注意：2.10 的 Configuration.Provider 已经是 Kotlin 接口，成员是 val
-    // 不是 getXxx() 函数——写成 override fun 会直接编译失败。
+    // WorkManager initializes on first getInstance() with this configuration.
+    // Its default Startup initializer is removed in the manifest; other initializers
+    // remain, so lifecycle/profile support is unaffected.
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setMinimumLoggingLevel(
@@ -49,6 +50,48 @@ class KapiApp : Application(), Configuration.Provider {
         super.onCreate()
 
         container = AppContainer(this)
+        if (privacy.mode.value == kapi.ledger.privacy.PrivacyMode.ACCEPTED) startConsentedServices()
+    }
+
+    fun acceptPrivacy() {
+        privacy.accept()
+        container.purchases.onPrivacyChanged()
+        startConsentedServices()
+        kapi.ledger.auto.KapiAccessibilityService.instance?.onPrivacyAccepted()
+    }
+
+    fun useLocalOnly() {
+        privacy.useLocalOnly()
+        container.purchases.onPrivacyChanged()
+        kapi.ledger.privacy.PrivacyAccess.pauseOptionalSdkWork()
+        consentServicesStarted = false
+        kapi.ledger.auto.KapiAccessibilityService.instance?.pauseForLedgerUi()
+        kapi.ledger.auto.ReceiptLiveNotification.cancel(this)
+        stopService(android.content.Intent(this, kapi.ledger.auto.BillOverlayService::class.java))
+        kapi.ledger.llm.OcrRecognizer.releaseOnMemoryPressure()
+        kapi.ledger.diagnostics.DiagnosticLog.pause()
+        val wm = WorkManager.getInstance(this)
+        listOf(SYNC_PERIODIC, SYNC_ONCE, "kapi-reminders", "kapi-reminders-open").forEach { wm.cancelUniqueWork(it) }
+    }
+
+    private fun startConsentedServices() {
+        if (consentServicesStarted || !kapi.ledger.privacy.PrivacyAccess.allowed) return
+        consentServicesStarted = true
+        runCatching { kapi.ledger.diagnostics.DiagnosticLog.initialize(this) }
+        container.autoServiceHealth.started()
+        kapi.ledger.diagnostics.DiagnosticLog.recordHealth(this)
+        if (!healthCallbacksRegistered) {
+        healthCallbacksRegistered = true
+        registerActivityLifecycleCallbacks(object:ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity:android.app.Activity) {if(kapi.ledger.privacy.PrivacyAccess.allowed) kapi.ledger.diagnostics.DiagnosticLog.recordHealth(this@KapiApp)}
+            override fun onActivityCreated(activity:android.app.Activity,state:android.os.Bundle?) {}
+            override fun onActivityStarted(activity:android.app.Activity) {}
+            override fun onActivityPaused(activity:android.app.Activity) {}
+            override fun onActivityStopped(activity:android.app.Activity) {}
+            override fun onActivitySaveInstanceState(activity:android.app.Activity,state:android.os.Bundle) {}
+            override fun onActivityDestroyed(activity:android.app.Activity) {}
+        })
+        }
 
         // 同步调度失败**绝不能**让 App 起不来。
         //
@@ -73,7 +116,14 @@ class KapiApp : Application(), Configuration.Provider {
         }
     }
 
+    override fun onTrimMemory(level:Int) {
+        super.onTrimMemory(level)
+        if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+            kapi.ledger.llm.OcrRecognizer.releaseOnMemoryPressure()
+    }
+
     private fun scheduleSync() {
+        if (!kapi.ledger.privacy.PrivacyAccess.allowed) return
         val wm = WorkManager.getInstance(this)
 
         // ---- 同步调度 ----
@@ -90,6 +140,10 @@ class KapiApp : Application(), Configuration.Provider {
             .setRequiredNetworkType(NetworkType.UNMETERED)
             .build()
 
+        wm.enqueueUniquePeriodicWork("kapi-reminders", ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<kapi.ledger.data.ReminderWorker>(24, TimeUnit.HOURS).build())
+        wm.enqueueUniqueWork("kapi-reminders-open", ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<kapi.ledger.data.ReminderWorker>().build())
         wm.enqueueUniquePeriodicWork(
             SYNC_PERIODIC,
             ExistingPeriodicWorkPolicy.KEEP,

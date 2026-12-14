@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">咔皮账单</string>
+    <string name="app_name">归账</string>
 
     <string name="nav_today">今天</string>
     <string name="nav_month">本月</string>
@@ -40,8 +40,8 @@
 
     <!-- 自动记账。系统设置里服务的名字和说明。
          通知栏那条已于 2026-10-01 删除，只剩无障碍读屏一个服务。 -->
-    <string name="auto_a11y_label">咔皮账单 · 读支付页面</string>
-    <string name="auto_a11y_description">读取微信、支付宝、银行等 App 支付成功页面上的文字，用来记一笔。\n\n只读不写：不会点击任何按钮、不会滑动屏幕、不会替你在任何 App 里操作。识别在手机本地完成，文字不发给任何人。\n\n识别到的东西默认进「待确认」，你点一下才进账本。</string>
+    <string name="auto_a11y_label">归账 · 读支付页面</string>
+    <string name="auto_a11y_description">读取微信、支付宝、银行等 App 支付页面上的文字，用来记一笔。微信、支付宝支付或账单页面文字不全时，会临时截图并在本机识别，截图不保存、不上传。\n\n只读不写：不会点击任何按钮、不会滑动屏幕、不会替你在任何 App 里操作。\n\n截图兜底结果须核对后入账。</string>
 
     <string name="auto_title">自动记账</string>
     <string name="auto_off">关</string>

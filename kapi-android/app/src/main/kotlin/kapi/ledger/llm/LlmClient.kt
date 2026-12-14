@@ -1,7 +1,8 @@
 package kapi.ledger.llm
 
-import android.util.Log
+import kapi.ledger.diagnostics.DiagnosticLog as Log
 import kapi.core.llm.LlmConfig
+import kapi.core.llm.VisionApi
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -36,6 +37,7 @@ import kotlin.coroutines.resumeWithException
  */
 sealed class LlmFailure : Exception() {
     abstract val detail: String
+    override val message: String get() = detail
 
     /** 地址不对 / 网络不通。 */
     data class Unreachable(override val detail: String) : LlmFailure()
@@ -55,12 +57,15 @@ sealed class LlmFailure : Exception() {
 
 class LlmClient(
     private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true },
-    private val http: OkHttpClient = OkHttpClient.Builder()
+    private val http: OkHttpClient = OkHttpClient.Builder().addInterceptor(kapi.ledger.privacy.PrivacyAccess.interceptor)
         .connectTimeout(10, TimeUnit.SECONDS)
         // 大模型看图动辄十几秒，读取超时必须给得比同步宽松得多，否则正常识别会被
         // 自己的超时打断，而用户看到的只是"失败"。
         .readTimeout(90, TimeUnit.SECONDS)
         .writeTimeout(90, TimeUnit.SECONDS)
+        .callTimeout(100, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build(),
 ) {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
@@ -78,75 +83,67 @@ class LlmClient(
         categoryHints: List<String>,
     ): String {
         if (!config.isConfigured) {
-            throw LlmFailure.Unreachable("还没填大模型配置，去设置里填 baseUrl 和模型名")
+            throw LlmFailure.Unreachable("还没填写云端识别配置，请到设置填写接口地址和模型名。")
         }
-        if (!config.supportsVision) {
-            throw LlmFailure.Unsupported("这个模型标了不支持图片，截图识别用不了")
-        }
-        val payload = buildJsonObject {
-            put("model", config.model)
-            put("temperature", 0)
-            // 推理模型（MiniMax M3 等）的思考会消耗输出预算：不给 max_tokens 时
-            // 默认值太小，<think> 写满就截断，正式 JSON 一个字都没出。
-            // 4000 够「思考 + JSON」；再说提取器对截断回复也只是降级不崩溃。
-            put("max_tokens", 4000)
-            put(
-                "messages",
-                buildJsonArray {
-                    add(buildJsonObject {
-                        put("role", "system")
-                        put("content", SYSTEM_PROMPT)
-                    })
-                    add(buildJsonObject {
-                        put("role", "user")
-                        // user 的 content 是「文本 + 图片」的**数组**，不是字符串。
-                        // 这一层写错的话端点会回 400，而用户只看到"识别失败"。
-                        put(
-                            "content",
-                            buildJsonArray {
-                                add(buildJsonObject {
-                                    put("type", "text")
-                                    put("text", userPrompt(categoryHints))
-                                })
-                                add(buildJsonObject {
-                                    put("type", "image_url")
-                                    put("image_url", buildJsonObject {
-                                        put("url", "data:$mimeType;base64,$imageBase64")
-                                    })
-                                })
-                            },
-                        )
-                    })
-                },
-            )
-        }
-        return post(config, payload.toString())
+        return execute(config, SYSTEM_PROMPT, userPrompt(categoryHints), imageBase64, mimeType, 4000)
     }
 
-    /**
-     * 连通性探测。发一个最小的纯文本请求——不传图，这样不支持视觉的模型也能测。
-     *
-     * 用它区分"Key 错了"和"端点地址错了"：401/403 是 Key，其它 4xx 更可能是
-     * baseUrl 少写了 /v1。这两种错误用户要做的完全不同，不能都报"连接失败"。
-     */
+    suspend fun recognizeReverseRepos(config:LlmConfig,imageBase64:String,mimeType:String):List<kapi.core.investment.ReverseRepoParser.Candidate> {
+        require(config.isConfigured) {"请先配置云端接口地址、模型和 API Key"}
+        return kapi.core.investment.ReverseRepoVision.parse(execute(config,"仅返回可核对的人民币逆回购JSON。",kapi.core.investment.ReverseRepoVision.PROMPT,imageBase64,mimeType,6000))
+    }
+    suspend fun recognizeHoldings(config:LlmConfig,imageBase64:String,mimeType:String):List<kapi.core.investment.HoldingScreenshotParser.Candidate> {
+        if(!config.isConfigured) throw LlmFailure.Unreachable("请先配置云端接口地址、模型和 API Key")
+        val raw=execute(config,kapi.core.investment.HoldingVision.SYSTEM,kapi.core.investment.HoldingVision.PROMPT,imageBase64,mimeType,6000)
+        return try {kapi.core.investment.HoldingVision.parse(raw)} catch(e:Exception) {
+            throw LlmFailure.Protocol("云端没有返回可核对的人民币基金字段，当前结果已保留。请重新选择截图或更换识图模型。")
+        }
+    }
+
+    /** Optional import advice uses the same text protocols/configuration as ping. */
+    suspend fun analyzeImport(config:LlmConfig,batch:kapi.core.io.AiImportAnalysis.Batch):List<kapi.core.io.AiImportAnalysis.Suggestion> {
+        if(!config.isConfigured) throw LlmFailure.Unreachable("请先配置 AI 接口地址和模型名")
+        val raw=execute(config,kapi.core.io.AiImportAnalysis.SYSTEM,kapi.core.io.AiImportAnalysis.prompt(batch),null,"image/jpeg",6000)
+        return try {kapi.core.io.AiImportAnalysis.parse(raw,batch)} catch(_:Exception) {
+            throw LlmFailure.Protocol("AI 分类建议格式无效或与账单不符。本地识别结果已保留，可重试或继续本地导入。")
+        }
+    }
+
+    suspend fun analyzeImportFields(config:LlmConfig,table:kapi.core.io.SmartBillParser.Table):Map<kapi.core.io.SmartBillParser.Field,Int> {
+        val raw=execute(config,kapi.core.io.ImportFieldAI.SYSTEM,kapi.core.io.ImportFieldAI.prompt(table),null,"image/jpeg",2000)
+        return kapi.core.io.ImportFieldAI.parse(raw,table)
+    }
+
+    /** Text reachability is separate from the image capability test. */
     suspend fun ping(config: LlmConfig): String {
-        if (!config.isConfigured) {
-            throw LlmFailure.Unreachable("baseUrl 和模型名都要填")
+        if (!config.isConfigured) throw LlmFailure.Unreachable("接口地址和模型名都要填")
+        return execute(config, "", "Reply with pong", null, "image/jpeg", 128)
+    }
+
+    /** 用本机生成的测试账单验证图片通路，不读取用户相册或账本。 */
+    suspend fun probeVision(config: LlmConfig): String {
+        val encoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val bitmap = android.graphics.Bitmap.createBitmap(720, 900, android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = android.graphics.Canvas(bitmap)
+                canvas.drawColor(android.graphics.Color.WHITE)
+                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.BLACK; textSize = 48f
+                }
+                listOf("TEST STORE", "Payment successful", "Paid CNY 12.34", "2026-10-10 12:30:00")
+                    .forEachIndexed { index, line -> canvas.drawText(line, 40f, 100f + index * 140f, paint) }
+                java.io.ByteArrayOutputStream().use { out ->
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
+                    android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+                }
+            } finally { bitmap.recycle() }
         }
-        val body = buildJsonObject {
-            put("model", config.model)
-            put("max_tokens", 8)
-            put(
-                "messages",
-                buildJsonArray {
-                    add(buildJsonObject {
-                        put("role", "user")
-                        put("content", "ping")
-                    })
-                },
-            )
+        val raw = recognizeScreenshot(config, encoded, "image/jpeg", emptyList())
+        val draft = kapi.core.llm.TransactionExtractor.extract(raw).best
+        if (draft?.amountMinor != 1234L || draft.direction != kapi.core.llm.Direction.EXPENSE) {
+            throw LlmFailure.Protocol("接口已返回，但未正确读出测试图的支出 ¥12.34。请检查模型是否支持图片，或更换模型。")
         }
-        return post(config, body.toString())
+        return "识图通过：读出测试账单支出 ¥12.34"
     }
 
     // -----------------------------------------------------------------------
@@ -161,101 +158,71 @@ class LlmClient(
         append("只输出 JSON，不要任何解释文字。")
     }
 
-    private suspend fun post(config: LlmConfig, body: String): String {
-        val request = Request.Builder()
-            .url(config.chatCompletionsUrl())
-            .post(body.toRequestBody(JSON_MEDIA))
-            .header("Content-Type", "application/json")
-            .apply {
-                // 部分端点（本地 Ollama / LM Studio）不校验 Authorization，非空即可。
-                if (config.apiKey.isNotBlank()) {
-                    header("Authorization", "Bearer ${config.apiKey}")
-                }
-            }
-            .build()
+    private data class HttpReply(val status: Int, val text: String)
 
+    private suspend fun execute(config: LlmConfig, system: String, prompt: String,
+                                image: String?, mime: String, maxTokens: Int): String {
+        fun wire(completionTokens: Boolean = false) = try {
+            VisionApi.request(config, system, prompt, image, mime, maxTokens, completionTokens)
+        } catch (_: Exception) { throw LlmFailure.Unsupported("接口地址格式不正确。请填写服务商的 API 基础地址或完整接口地址，模型名需单独填写。") }
+        val initial = wire()
+        var reply = post(config, initial)
+        if (VisionApi.needsCompletionTokens(reply.status, reply.text, initial.endpoint.protocol)) {
+            reply = post(config, wire(completionTokens = true))
+        }
+        Log.i(TAG, "云端接口 protocol=${initial.endpoint.protocol} HTTP=${reply.status}，返回字符数=${reply.text.length}")
+        val safe = scrub(reply.text, config.apiKey).take(200)
+        when (reply.status) {
+            401, 403 -> throw LlmFailure.Auth("Key 或模型权限被拒绝（HTTP ${reply.status}）。检查 Key、服务地区、模型权限及账户状态。")
+            404 -> throw LlmFailure.Unsupported("接口或模型不存在（HTTP 404）。检查服务商的 API 接入地址与模型名。")
+            429 -> throw LlmFailure.Protocol("接口额度不足或被限流（HTTP 429），请检查额度或稍后重试。")
+            400, 422 -> throw LlmFailure.Unsupported("接口拒绝请求（HTTP ${reply.status}）。请检查模型能力、参数及接口格式。服务端：$safe")
+            in 300..399 -> throw LlmFailure.Unsupported("接口发生重定向（HTTP ${reply.status}）。请填写最终 API 地址后重试。")
+        }
+        if (reply.status !in 200..299) throw LlmFailure.Protocol("服务端返回 ${reply.status}：$safe")
+        return VisionApi.readContent(reply.text, initial.endpoint.protocol)?.let { scrub(it, config.apiKey) }
+            ?: throw LlmFailure.Protocol("回复里没有可读的识别结果（可能被拦截或输出被截断），请检查模型配置。")
+    }
+
+    private suspend fun post(config: LlmConfig, wire: VisionApi.WireRequest): HttpReply {
+        val request = try {
+            Request.Builder().url(wire.endpoint.url)
+                .post(wire.body.toString().toRequestBody(JSON_MEDIA))
+                .apply { wire.headers.forEach { (name, value) -> header(name, value) } }.build()
+        } catch (_: Exception) { throw LlmFailure.Unsupported("接口地址或 API Key 格式不正确，请检查是否包含换行等多余字符。") }
         return suspendCancellableCoroutine { cont ->
             val call = http.newCall(request)
             cont.invokeOnCancellation { call.cancel() }
+            fun fail(e: IOException) {
+                if (!cont.isActive) return
+                val timeout = e is java.io.InterruptedIOException
+                val failure = if (timeout) LlmFailure.Timeout("模型响应超时，请稍后重试或换一个更快的模型。")
+                else LlmFailure.Unreachable("连不上 ${safeHost(config.baseUrl)} 或回复中断。请检查网络和接口地址。（${e.javaClass.simpleName}）")
+                // No exception stack: network exception messages may include URL query credentials.
+                Log.e(TAG, "request failed: ${e.javaClass.simpleName}")
+                cont.resumeWithException(failure)
+            }
             call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (cont.isCancelled) return
-                    val failure = if (e is java.net.SocketTimeoutException) {
-                        LlmFailure.Timeout("模型响应超时。可以调大超时，或换一个更快的模型")
-                    } else {
-                        LlmFailure.Unreachable(
-                            "连不上 ${safeHost(config.baseUrl)}。检查地址、端口，" +
-                                "以及手机和它是否在同一个网络。（${e.javaClass.simpleName}）"
-                        )
-                    }
-                    // 消息里绝不带 key：异常经常被原样打进日志。
-                    Log.e(TAG, "onFailure host=${safeHost(config.baseUrl)}: ${e.javaClass.name}", e)
-                    cont.resumeWithException(failure)
-                }
-
+                override fun onFailure(call: Call, e: IOException) = fail(e)
                 override fun onResponse(call: Call, response: Response) {
-                    if (cont.isCancelled) {
-                        response.close()
-                        return
-                    }
-                    response.use { r ->
-                        val text = r.body?.string().orEmpty()
-                        when {
-                            r.code == 401 || r.code == 403 -> cont.resumeWithException(
-                                LlmFailure.Auth(
-                                    "Key 被拒了（HTTP ${r.code}）。检查 API Key 有没有复制全、" +
-                                        "有没有多余空格，以及是不是欠费了"
-                                )
-                            )
-
-                            r.code == 404 -> cont.resumeWithException(
-                                LlmFailure.Unsupported(
-                                    "端点没这个接口。baseUrl 一般要写到 /v1 这一层，" +
-                                        "比如 https://api.deepseek.com/v1"
-                                )
-                            )
-
-                            r.code == 429 -> cont.resumeWithException(
-                                LlmFailure.Protocol("被限流了，等一会儿再试")
-                            )
-
-                            r.code == 400 -> cont.resumeWithException(
-                                LlmFailure.Unsupported(
-                                    "端点拒绝了这个请求（HTTP 400）。多半是模型名填错，" +
-                                        "或者这个模型不支持图片。" +
-                                        "服务端原话：${scrub(text, config.apiKey)}"
-                                )
-                            )
-
-                            !r.isSuccessful -> cont.resumeWithException(
-                                LlmFailure.Protocol("服务端返回 ${r.code}：${scrub(text, config.apiKey).take(200)}")
-                            )
-
-                            else -> {
-                                val content = readContent(text)
-                                if (content == null) {
-                                    cont.resumeWithException(
-                                        LlmFailure.Protocol("回复里没有可读内容：${scrub(text, config.apiKey).take(200)}")
-                                    )
-                                } else {
-                                    cont.resume(content)
-                                }
+                    if (!cont.isActive) { response.close(); return }
+                    try {
+                        response.use { r ->
+                            val body = r.body
+                            val source = body?.source()
+                            val limit = 2L * 1024 * 1024
+                            if ((body?.contentLength() ?: 0) > limit || source?.request(limit + 1) == true) {
+                                if (cont.isActive) cont.resumeWithException(LlmFailure.Protocol("接口回复过大，请检查是否填写了正确的模型接口。"))
+                            } else {
+                                val text = source?.readUtf8().orEmpty()
+                                if (cont.isActive) cont.resume(HttpReply(r.code, text))
                             }
                         }
-                    }
+                    } catch (e: IOException) { fail(e) }
                 }
             })
         }
     }
-
-    /** OpenAI 兼容响应里真正要的是 `choices[0].message.content`。 */
-    private fun readContent(raw: String): String? = runCatching {
-        val root = json.parseToJsonElement(raw) as? JsonObject ?: return null
-        val choices = root["choices"] as? JsonArray ?: return null
-        val first = choices.firstOrNull() as? JsonObject ?: return null
-        val message = first["message"] as? JsonObject ?: return null
-        (message["content"] as? JsonPrimitive)?.contentOrNull
-    }.getOrNull()
 
     /** 只留主机名。异常和日志里出现完整 URL 就可能带出内网结构，key 更不能出现。 */
     private fun safeHost(baseUrl: String): String = runCatching {
@@ -264,7 +231,7 @@ class LlmClient(
 
     /** 万一服务端把 key 回显在错误里，抹掉再往上抛。 */
     private fun scrub(text: String, apiKey: String): String =
-        if (apiKey.isBlank()) text else text.replace(apiKey, "***")
+        if (apiKey.isBlank()) text else text.replace(apiKey.trim(), "***")
 
     private companion object {
         const val TAG = "LlmClient"
@@ -276,7 +243,7 @@ private val SYSTEM_PROMPT = """
 
 严格要求：
 1. 只输出一个 JSON 对象，不要 markdown 围栏，不要任何解释文字。
-2. 金额字段 amount 用「元」为单位的数字，不要带货币符号，不要带千分位逗号，不要带正负号。
+2. 金额字段 amount 用原币主单位的数字，不要带货币符号、千分位或正负号。必须提供 currency（ISO 币种，如 CNY、USD、HKD、JPY）；只有 ¥/￥ 或 $ 而没有明确币种文字时，currency 必须用 UNKNOWN，不能按手机地区猜；₩/￦为KRW，฿为THB，円为JPY。币种不明用 UNKNOWN。若同时有人民币实际扣款和外币标价，amount/currency 使用人民币实际扣款/CNY，不自行换汇。
 3. direction 只能是 EXPENSE 或 INCOME 两个值，用英文大写。
 4. 拿不准的字段就省略，不要编。宁可少给字段，也不要给错的。
 5. confidence 是 0 到 1 之间的小数，表示你对这一笔的把握程度。金额看不清就给 0.2 以下。

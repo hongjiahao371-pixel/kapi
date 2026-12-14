@@ -1,7 +1,15 @@
 package kapi.ledger.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import kapi.ledger.auto.ReceiptFieldReview
+import kapi.core.auto.ReceiptEvidence
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -56,10 +64,13 @@ import kapi.ledger.data.AutoDraftEntity
 import kapi.ledger.data.KapiDatabase
 import kapi.ledger.data.LedgerRepository
 import kapi.ledger.sync.LocalEditWriter
+import androidx.room.withTransaction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -95,85 +106,122 @@ class DraftsViewModel(
      * 在这里手拼 JSON 迟早对不上，而对不上的表现是"同步一次金额就变成 0"，
      * 不报错、只在跨端那一跳才现形。
      */
-    fun confirm(draft: AutoDraftEntity) {
+    private val _feedback = MutableStateFlow<String?>(null)
+    val feedback: StateFlow<String?> = _feedback
+    private val _feedbackIsError = MutableStateFlow(false)
+    val feedbackIsError: StateFlow<Boolean> = _feedbackIsError
+
+    private fun failureReason(error: Exception): String {
+        kapi.ledger.diagnostics.DiagnosticLog.e("DraftConfirmation", "待确认操作失败", error)
+        return if (error is IllegalArgumentException) error.message ?: "请核对账单后重试"
+            else "保存暂时失败，请稍后重试"
+    }
+
+    private fun action(block: suspend () -> Unit) {
+        if (_busy.value) return
+        _busy.value = true
+        _feedback.value = null
+        _feedbackIsError.value = false
         viewModelScope.launch {
-            _busy.value = true
-            runCatching {
-                val txn = editor.createTransaction(
-                    amountMinor = draft.amountMinor,
-                    direction = draft.direction,
-                    // 兜底是 **A1（现金）**，不是 ledgerId。这两个常量都是
-                    // 字符串、看���去一样，填错不会报错，只会让每一笔记到
-                    // "我的账本"这个不存在的账户上，而账户表里根本没有它。
-                    accountId = draft.accountId ?: FALLBACK_ACCOUNT_ID,
-                    occurredAt = draft.occurredAt,
-                    ledgerId = draft.ledgerId,
-                    deviceId = deviceId(),
-                    note = draft.note,
-                    merchant = draft.merchant,
-                    source = LocalEditWriter.SOURCE_LOCAL_FALLBACK,
-                    confidence = draft.confidence,
-                )
-                // 草稿转正后把单号戳/重复卡会话从草稿 id 改挂到账目 id——
-                // 不迁的话草稿一删、90 天单号判重就死了，隔天重开同一详情页重记。
-                autoBookStore?.retagDraftToTxn(draft.id, txn.id)
-                db.autoDraftDao().delete(draft.id)
-            }
-            _busy.value = false
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _feedbackIsError.value = true; _feedback.value = "操作未完成：${failureReason(e)}。未入账的草稿仍保留。" }
+            finally { _busy.value = false }
         }
     }
 
-    fun discard(draft: AutoDraftEntity) {
-        viewModelScope.launch { db.autoDraftDao().delete(draft.id) }
+    fun confirm(draft: AutoDraftEntity) = action { confirmNow(draft) }
+    fun confirmReviewed(draft:AutoDraftEntity, merchant:String?, time:Long) = action {
+        confirmNow(draft, Reviewed(merchant?.trim(), time))
     }
+    private data class Reviewed(val merchant:String?,val time:Long)
 
-    fun confirmAll() {
-        viewModelScope.launch {
-            _busy.value = true
-            // 逐笔而不是批量：每一笔都是一次独立的数据库事务，中途失败时
-            // 前面几笔已经落库、后面几笔还在队列里，用户重进页面继续点就行。
-            // 批量提交看着快，但失败就是全灭。
-            for (d in state.value) confirmNow(d)
-            _busy.value = false
+    fun resolveCurrency(draft:AutoDraftEntity,fx:kapi.core.llm.CurrencyConversion)=action {
+        db.withTransaction {val fresh=db.autoDraftDao().byId(draft.id) ?: return@withTransaction
+            require(fresh.currencyConversionJson==null) {"币种已核对，请重新打开"}
+            db.autoDraftDao().upsert(fresh.copy(amountMinor=fx.baseAmountMinor,currencyConversionJson=fx.validate().encode()))}
+    }
+    fun discard(draft: AutoDraftEntity) = action { db.autoDraftDao().delete(draft.id) }
+
+    fun confirmAll() = action {
+        var saved = 0; var failed = 0; var reason: String? = null
+        // Read the current queue even when its screen observer has not subscribed yet.
+        for (draft in db.autoDraftDao().observeAll().first()) {
+            try {
+                require(draft.likelyDuplicateOf == null && !kapi.core.auto.PaymentLink.needsReview(draft.rawText)) {
+                    "疑似重复账单需逐笔核对"
+                }
+                if (confirmNow(draft)) saved++
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failed++; if (reason == null) reason = failureReason(e) }
         }
+        _feedbackIsError.value = failed > 0
+        _feedback.value = if (failed > 0) "已入账 $saved 笔，$failed 笔仍待确认：${reason ?: "请核对后重试"}。" else "已入账 $saved 笔。"
     }
 
-    fun discardAll() {
-        viewModelScope.launch {
-            val ids = state.value.map { it.id }
-            if (ids.isNotEmpty()) db.autoDraftDao().deleteAll(ids)
-        }
+    fun discardAll() = action {
+        val ids = db.autoDraftDao().observeAll().first().map { it.id }
+        if (ids.isNotEmpty()) db.autoDraftDao().deleteAll(ids)
     }
 
-    private suspend fun confirmNow(draft: AutoDraftEntity) {
-        runCatching {
-            // 自动分类。商户名优先，判不出来时看账单原文里的商品标题
-            // （支付宝那笔 `微雪**店 / ESP32-P4开发板` 就是靠后者判成数码的）。
-            // 判不出来就是 null，进「未分类」——**不猜**，猜错会污染历史统计而用户不知道。
-            val categoryId = AutoCategory.resolve(
+    private suspend fun confirmNow(draft: AutoDraftEntity, reviewed:Reviewed?=null): Boolean {
+        var savedId:String?=null
+        val written=db.withTransaction {
+                val current = db.autoDraftDao().byId(draft.id) ?: return@withTransaction false
+                val assessment = ReceiptFieldReview.assessment(current)
+                val fresh = if (reviewed == null) current else {
+                    require(current == draft) {"账单信息已变化，请重新核对"}
+                    val review = requireNotNull(assessment) {"识别信息已变化，请重新核对"}
+                    require(review.requiresReview && ReceiptEvidence.Field.CURRENCY !in review.reviewFields &&
+                        current.amountMinor > 0 && reviewed.time in 946684800000L..4133980799000L) {"请核对金额、币种和时间"}
+                    val name = if (ReceiptEvidence.Field.MERCHANT in review.reviewFields) {
+                        require(!reviewed.merchant.isNullOrBlank() && reviewed.merchant.length <= 100 &&
+                            !kapi.core.auto.MerchantName.isInterfaceLabel(reviewed.merchant)) {"请填写实际商户或交易对方"}
+                        reviewed.merchant
+                    } else current.merchant
+                    current.copy(merchant=name, occurredAt=if(ReceiptEvidence.Field.PAYMENT_TIME in review.reviewFields) reviewed.time else current.occurredAt)
+                }
+                require(kapi.core.auto.ReceiptSettlement.problem(fresh.rawText.orEmpty())==null) {"这条识别未通过交易核对，请移除草稿；需要时可手动记账"}
+                require(reviewed!=null || assessment?.requiresReview!=true) {kapi.ledger.auto.ReceiptFieldReview.message(fresh)+"。请先编辑并核对，不能批量或直接入账"}
+                require(!kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(fresh.originPackage) || fresh.accountId!=null) {"请选择实际付款账户，不能按支付通道猜账户"}
+                require(fresh.currencyConversionJson!=null || kapi.core.auto.ForeignReceipt.review(fresh.rawText.orEmpty())==null) {"请先核对币种和人民币金额"}
+                // 自动分类。商户名优先，判不出来时看账单原文里的商品标题
+                // （支付宝那笔 `微雪**店 / ESP32-P4开发板` 就是靠后者判成数码的）。
+                // 判不出来就是 null，进「未分类」——**不猜**，猜错会污染历史统计而用户不知道。
+                val conflict=reviewed!=null && assessment?.fact(ReceiptEvidence.Field.MERCHANT)?.confidence==ReceiptEvidence.Confidence.CONFLICT
+                val categoryId = AutoCategory.resolve(
                 db = db,
-                ledgerId = draft.ledgerId,
-                merchant = draft.merchant,
-                rawText = draft.rawText,
-                direction = draft.direction,
-            )
-            val txn = editor.createTransaction(
-                amountMinor = draft.amountMinor,
-                direction = draft.direction,
-                accountId = draft.accountId ?: FALLBACK_ACCOUNT_ID,
-                occurredAt = draft.occurredAt,
-                ledgerId = draft.ledgerId,
+                ledgerId = fresh.ledgerId,
+                merchant = fresh.merchant,
+                rawText = if(conflict)null else fresh.rawText,
+                direction = fresh.direction, accountId=fresh.accountId,
+                )
+                val txn = editor.createTransaction(
+                amountMinor = fresh.amountMinor,
+                direction = fresh.direction,
+                accountId = fresh.accountId ?: FALLBACK_ACCOUNT_ID,
+                occurredAt = fresh.occurredAt,
+                ledgerId = fresh.ledgerId,
                 deviceId = deviceId(),
-                note = draft.note,
-                merchant = draft.merchant,
+                note = fresh.note,
+                merchant = fresh.merchant,
                 categoryId = categoryId,
                 source = LocalEditWriter.SOURCE_LOCAL_FALLBACK,
-                confidence = draft.confidence,
-            )
-            // 同 confirm()：单号戳/会话锚从草稿 id 改挂到账目 id。
-            autoBookStore?.retagDraftToTxn(draft.id, txn.id)
-            db.autoDraftDao().delete(draft.id)
+                confidence = fresh.confidence,
+                timeEvidenceJson=if(reviewed!=null && ReceiptEvidence.Field.PAYMENT_TIME in assessment?.reviewFields.orEmpty())
+                    kapi.core.auto.TransactionTime.encode(kapi.core.auto.TransactionTime.Evidence(fresh.occurredAt,"USER",capturedAt=fresh.createdAt)) else null,
+                externalKey = kapi.core.auto.PaymentId.importIdentity(fresh.rawText.orEmpty()),
+                captureText=fresh.rawText,capturedAt=fresh.createdAt, restoreDeletedId=fresh.restoreTxnId,
+                currencyConversionJson=fresh.currencyConversionJson,
+                )
+                // 同 confirm()：单号戳/会话锚从草稿 id 改挂到账目 id。
+                autoBookStore?.retagDraftToTxn(fresh.id, txn.id)
+                db.autoDraftDao().delete(fresh.id)
+                savedId=txn.id
+                true
         }
+        if(written)savedId?.let {autoBookStore?.receiptSession?.confirmed(draft.id,it)}
+        return written
     }
 
     companion object {
@@ -208,6 +256,7 @@ fun DraftsScreen(
     listState: LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues,
     onOpenAutoSettings: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val factory = remember(container) {
@@ -218,76 +267,48 @@ fun DraftsScreen(
     }
     val vm: DraftsViewModel = viewModel(factory = factory)
     val drafts by vm.state.collectAsState()
+    var reviewing by remember { mutableStateOf<AutoDraftEntity?>(null) }
+    var currencyDraft by remember {mutableStateOf<AutoDraftEntity?>(null)}
+    val busy by vm.busy.collectAsState()
+    val feedback by vm.feedback.collectAsState()
+    val feedbackError by vm.feedbackIsError.collectAsState()
 
-    // 空态在开口之前必须先知道"此刻会不会捕捉到东西"。读的是**系统真实状态**，
-    // 判据和设置页同一套（AutoPermissions.read）。
-    //
-    // 这里**必须持续重读，不能只采一次**，两个原因都是实测撞到的：
-    //  1. 监听服务是**异步绑定**的。用户跳去系统设置打开开关再回来，ON_RESUME 触发
-    //     的那一瞬间 connected 还是 false，采到的是错的——而它不会再变，于是这一屏
-    //     会一直停在"暂时没在跑"，直到用户下次切页面。2026-10-01 真机复现过。
-    //  2. 系统会在内存紧张时主动断开监听，而 App 还在前台。这之后采样值就失真了。
-    //
-    // 1.5 秒一次不构成负担：Settings.Secure 读的是内存里的 map，不落盘、不跨进程。
-    val context = LocalContext.current
-    var perm by remember { mutableStateOf(AutoPermissions.read(context)) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            perm = AutoPermissions.read(context)
-            delay(1_500)
-        }
-    }
+    val perm by rememberAutoPermissions()
     val ready = captureOn(perm, container.autoBookStore)
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + 16.dp,
-            start = 16.dp,
-            end = 16.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "待确认",
-                    style = androidx.compose.material3.MaterialTheme.typography.displaySmall,
-                    color = Ink,
-                )
-                Spacer(Modifier.width(8.dp))
-                if (drafts.isNotEmpty()) {
-                    Text(
-                        "${drafts.size}",
-                        style = MoneyMedium,
-                        color = Brand,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(BrandSoft)
-                            .padding(horizontal = 9.dp, vertical = 2.dp),
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                if (drafts.isNotEmpty()) {
-                    MiniAction("全部记下", Brand, enabled = true) { vm.confirmAll() }
+    Column(modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding())) {
+        PageHeader("待确认", onBack)
+        LazyColumn(
+            state = listState, modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(top = 8.dp,
+                bottom = contentPadding.calculateBottomPadding() + 16.dp, start = 20.dp, end = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            feedback?.let { message -> item { Notice(message, warn = feedbackError) } }
+            if (drafts.isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${drafts.size} 笔待确认", style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                        color = InkSoft, modifier = Modifier.weight(1f))
+                    MiniAction(if (busy) "处理中…" else "全部记下", Brand, enabled = !busy) { vm.confirmAll() }
                     Spacer(Modifier.width(8.dp))
-                    MiniAction("忽略", InkSoft, enabled = true) { vm.discardAll() }
+                    MiniAction("忽略", InkSoft, enabled = !busy) { vm.discardAll() }
                 }
             }
-        }
 
         if (drafts.isEmpty()) {
-            item { DraftsEmptyState(ready, onOpenAutoSettings) }
+            item { DraftsEmptyState(ready, perm, container.autoBookStore.accessibilityEnabled, onOpenAutoSettings) }
         } else {
             items(drafts, key = { it.id }) { d ->
                 DraftCard(
                     draft = d,
-                    onConfirm = { vm.confirm(d) },
+                    enabled = !busy,
+                    onConfirm = {
+                        when {
+                            d.currencyConversionJson==null && kapi.core.auto.ForeignReceipt.review(d.rawText.orEmpty())!=null -> currencyDraft=d
+                            ReceiptFieldReview.needsReview(d) -> reviewing=d
+                            else -> vm.confirm(d)
+                        }
+                    },
                     onDiscard = { vm.discard(d) },
                 )
             }
@@ -301,6 +322,55 @@ fun DraftsScreen(
             }
         }
     }
+    }
+    reviewing?.let { d ->
+        ReviewDraftDialog(d, onDismiss={reviewing=null}) {name,time ->
+            reviewing=null
+            vm.confirmReviewed(d,name,time)
+        }
+    }
+    currencyDraft?.let {d->
+        val input=kapi.core.auto.ForeignReceipt.review(d.rawText.orEmpty())
+        CurrencyConversionSheet(null,d.occurredAt,input?.currency,input?.amount.orEmpty(),{currencyDraft=null}) {fx->
+            if(fx!=null)vm.resolveCurrency(d,fx);currencyDraft=null
+        }
+    }
+}
+
+@Composable
+internal fun ReviewDraftDialog(draft:AutoDraftEntity,onDismiss:()->Unit,onSave:(String?,Long)->Unit) {
+    val review=remember(draft){ReceiptFieldReview.assessment(draft)} ?: return
+    val needsName=ReceiptEvidence.Field.MERCHANT in review.reviewFields
+    val needsTime=ReceiptEvidence.Field.PAYMENT_TIME in review.reviewFields
+    var name by remember(draft){mutableStateOf(draft.merchant.orEmpty())}
+    val format=remember { DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss",java.util.Locale.ROOT)
+        .withResolverStyle(java.time.format.ResolverStyle.STRICT) }
+    var time by remember(draft){mutableStateOf(Instant.ofEpochMilli(draft.occurredAt).atZone(ZoneId.systemDefault()).format(format))}
+    val stamp=if(!needsTime)draft.occurredAt else runCatching {
+        java.time.LocalDateTime.parse(time.trim(),format).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }.getOrNull()?.takeIf {it in 946684800000L..4133980799000L}
+    val validName=!needsName || (name.isNotBlank() && !kapi.core.auto.MerchantName.isInterfaceLabel(name.trim()))
+    AlertDialog(onDismissRequest=onDismiss,title={Text("核对后入账")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text((if(draft.direction=="INCOME")"收入 ¥" else "支出 ¥")+Money.toYuanDisplay(draft.amountMinor),style=MoneyLarge)
+            Text(review.reviewMessage.orEmpty())
+            if(needsName) OutlinedTextField(name,{name=it.take(100)},singleLine=true,label={Text("商户或交易对方")})
+            else Text(name)
+            if(needsTime) {
+                Text(when(review.time?.source) {
+                    "CREATION" -> "仅识别到创建时间，请核对实际交易时间。"
+                    "READ_TIME" -> "下方为识别时间，请核对实际交易时间。"
+                    else -> "交易时间不完整，请核对日期和时间。"
+                })
+                OutlinedTextField(time,{time=it},singleLine=true,label={Text("交易时间")},isError=stamp==null,
+                    supportingText={Text("格式为 2026-12-14 09:30:00")})
+            }
+            if(draft.likelyDuplicateOf!=null || kapi.core.auto.PaymentLink.needsReview(draft.rawText))
+                Notice("可能与已有账单重复，请核对后再记。",warn=true)
+        }
+    },confirmButton={
+        TextButton(enabled=validName && stamp!=null,onClick={stamp?.let {onSave(name,it)}}){Text("已核对，确认入账")}
+    },dismissButton={TextButton(onClick=onDismiss){Text("取消")}})
 }
 
 /**
@@ -330,6 +400,8 @@ private fun captureOn(perm: AutoPermissionState, store: AutoBookStore?): Boolean
 @Composable
 private fun DraftsEmptyState(
     on: Boolean,
+    permission: AutoPermissionState,
+    enabled: Boolean,
     onOpenAutoSettings: () -> Unit,
 ) {
     SurfaceCard(modifier = Modifier.fillMaxWidth()) {
@@ -361,7 +433,7 @@ private fun DraftsEmptyState(
                 return@Column
             }
 
-            // ---- 没通：说清楚要开的是什么，别只丢一个开关名字 ----
+            // 与设置页共用授权/连接判断，断连或查询失败不再被说成未授权。
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     Icons.Outlined.Visibility, null,
@@ -369,20 +441,20 @@ private fun DraftsEmptyState(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "还没开启",
+                    if (!enabled) "自动记账已暂停" else permission.label,
                     style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
                     color = Ink,
                 )
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "打开「读支付页面」之后，微信、支付宝、银行 App 的付款成功页面上，" +
-                    "读到的金额和商户会列在这里。识别在手机本地完成，不联网、不花额度。",
+                if (!enabled) "你已在归账内暂停读屏。可在自动记账设置中恢复，系统授权会保留。"
+                else permission.explain(),
                 style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                 color = InkSoft,
             )
             Spacer(Modifier.height(14.dp))
-            MiniAction("去开自动记账", Brand, enabled = true, onOpenAutoSettings)
+            MiniAction("查看自动记账设置", Brand, enabled = true, onOpenAutoSettings)
         }
     }
 }
@@ -390,6 +462,7 @@ private fun DraftsEmptyState(
 @Composable
 private fun DraftCard(
     draft: AutoDraftEntity,
+    enabled: Boolean,
     onConfirm: () -> Unit,
     onDiscard: () -> Unit,
 ) {
@@ -398,13 +471,17 @@ private fun DraftCard(
     val amountColor = if (income) IncomeGreen else ExpenseRed
     val sources = draft.sources.split(',').map { it.trim() }.filter { it.isNotEmpty() }
     val multi = sources.size > 1 || draft.evidenceCount > 1
+    val settlementProblem=kapi.core.auto.ReceiptSettlement.problem(draft.rawText.orEmpty())
+    val fieldReview=remember(draft){ReceiptFieldReview.message(draft)}
 
     SurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        (if (income) "+" else "-") + Money.toYuanDisplay(draft.amountMinor),
+                        if(settlementProblem!=null)"未通过交易核对"
+                        else if(draft.amountMinor<=0)kapi.core.auto.ForeignReceipt.review(draft.rawText.orEmpty())?.let {(it.currency ?: "币种待确认")+" "+it.amount} ?: "金额待核对"
+                        else (if (income) "+" else "-") + Money.toYuanDisplay(draft.amountMinor),
                         style = MoneyLarge,
                         color = amountColor,
                     )
@@ -431,10 +508,12 @@ private fun DraftCard(
 
             // 两条来源都提到了这一笔。必须写出来：用户知道"这是同一笔被读了两次"
             // 才不会奇怪地数成两杯咖啡。
+            if(settlementProblem!=null) {Spacer(Modifier.height(8.dp));Notice(settlementProblem+"。可移除这条草稿，不会删除已入账账单。",warn=true)}
+            if(fieldReview!=null) {Spacer(Modifier.height(8.dp));Notice(fieldReview+"。请编辑核对后保存。",warn=true)}
             if (multi) {
                 Spacer(Modifier.height(10.dp))
                 Notice(
-                    "通知和读屏都提到了这笔，已按同一笔合并" +
+                    "多次识别到这笔，已合并为一条待确认记录" +
                         if (draft.evidenceCount > 1) "（捕获 ${draft.evidenceCount} 次）" else ""
                 )
             }
@@ -443,7 +522,9 @@ private fun DraftCard(
             // 另一条通路随后收成草稿的情况是真实存在的，照点"记下"就会重复。
             if (draft.likelyDuplicateOf != null) {
                 Spacer(Modifier.height(8.dp))
-                Notice("账本里已经有一笔金额、时间都接近的。确认前先翻一下账本。", warn = true)
+                Notice(if (kapi.core.auto.PaymentLink.needsReview(draft.rawText))
+                    "微信已识别同金额付款；若是同一次消费，请保留微信记录并丢弃这条。"
+                    else "账本里已经有一笔金额、时间都接近的。确认前先翻一下账本。", warn = true)
             }
 
             if (!draft.rawText.isNullOrBlank()) {
@@ -481,7 +562,7 @@ private fun DraftCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color.Black.copy(alpha = 0.04f))
+                            .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .36f))
                             .padding(12.dp),
                     )
                 }
@@ -489,8 +570,8 @@ private fun DraftCard(
 
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MiniAction("记下", BrandDeep, enabled = true, onClick = onConfirm)
-                MiniAction("忽略", InkSoft, enabled = true, onClick = onDiscard)
+                MiniAction(if(settlementProblem!=null)"不可入账" else if(draft.amountMinor<=0)"核对币种" else if(fieldReview!=null)"核对后入账" else "记下", BrandDeep, enabled = enabled && settlementProblem==null, onClick = onConfirm)
+                MiniAction("忽略", InkSoft, enabled = enabled, onClick = onDiscard)
             }
         }
     }

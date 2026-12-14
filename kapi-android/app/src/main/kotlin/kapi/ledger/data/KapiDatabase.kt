@@ -1,5 +1,6 @@
 package kapi.ledger.data
 
+import kapi.ledger.auto.MerchantLearningControlDao
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Insert
@@ -11,15 +12,6 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 /**
- * 聚合行：`categoryId` + 出现次数。
- *
- * 顶层而不是嵌在 DAO 接口里——Room 的注解处理器对接口内嵌的 POJO 处理得
- * 不太稳，而这个类型是 [TxnDao.categoryHistogramFor] 的返回类型，
- * 自学习全靠它。
- */
-data class CategoryCount(val categoryId: String, val n: Int)
-
-/**
  * 商户 × 分类 × 次数的聚合行：分类规则页的数据源。
  *
  * 一行 = "某商户名（原文）被归到某分类一次"。规则页拿全量行在内存里按
@@ -27,17 +19,29 @@ data class CategoryCount(val categoryId: String, val n: Int)
  * SQL 里做不了归一化（那是 Kotlin 逻辑），所以粒度放在原文级。
  */
 data class MerchantCategoryRow(val merchant: String, val categoryId: String, val n: Int)
+data class MerchantLearningSampleRow(val id: String, val merchant: String, val categoryId: String, val direction: String)
+data class RecentCategorySampleRow(val id:String,val merchant:String,val categoryId:String,val direction:String,val occurredAt:Long,val amountMinor:Long,val externalKey:String?)
 
 /**
  * 当日自动记账汇总：笔数 + 支出合计（分）。
  *
  * 顶部简约条（[kapi.ledger.auto.BillOverlayService] 简约模式）底部那行
- * "今天已记录 N 次，共支出 ¥X" 的数据源。POJO 放顶层，理由同 [CategoryCount]。
+ * "今天已记录 N 次，共支出 ¥X" 的数据源。POJO 保持顶层，供 Room 聚合查询使用。
  */
 data class DayAutoSummary(val n: Int, val total: Long)
 
 @Dao
 interface TxnDao {
+    @Query("SELECT * FROM txn WHERE ledgerId=:ledger AND merchant=:merchant AND occurredAt=:at AND direction=:direction AND deleted=0 LIMIT 8")
+    suspend fun foreignIdentityCandidates(ledger:String,merchant:String,at:Long,direction:String):List<TxnEntity>
+    @Query("SELECT * FROM txn WHERE ledgerId=:ledger AND merchant=:merchant AND direction=:direction AND deleted=0 AND currencyConversionJson IS NOT NULL AND occurredAt BETWEEN :from AND :until ORDER BY occurredAt DESC LIMIT 32")
+    suspend fun recentCurrencyCandidates(ledger:String,merchant:String,direction:String,from:Long,until:Long):List<TxnEntity>
+    @Query("SELECT * FROM txn ORDER BY occurredAt")
+    suspend fun allIncludingDeleted(): List<TxnEntity>
+
+    @Query("SELECT * FROM txn WHERE deleted = 0 ORDER BY occurredAt")
+    fun observeAllActive(): Flow<List<TxnEntity>>
+
     /** 清空全部账单用：只取存活的 id，逐行走 softDelete 保持同步记账一致。 */
     @Query("SELECT id FROM txn WHERE deleted = 0")
     suspend fun aliveIds(): List<String>
@@ -47,6 +51,9 @@ interface TxnDao {
 
     @Query("SELECT * FROM txn WHERE id = :id")
     suspend fun byId(id: String): TxnEntity?
+
+    @Query("SELECT * FROM txn WHERE externalKey = :key AND direction = :direction LIMIT 1")
+    suspend fun byExternalKey(key:String,direction:String): TxnEntity?
 
     /**
      * 今天自动记了多少笔、支出合计多少。
@@ -63,33 +70,26 @@ interface TxnDao {
     )
     suspend fun daySummary(source: String, from: Long, to: Long): DayAutoSummary?
 
-    /**
-     * 「这个商户的账都被归到哪几档，各多少次」——自学习的数据来源。
-     *
-     * 直接从 `txn` 表聚合，不另建影子表：`merchant` + `categoryId` 本来就在行里，
-     * 抄一份出去就要多一处同步（账目被改、被删都得跟着撤），而两处一漂移，
-     * 表现就是"我明明改过了，它还按老的分类"。
-     *
-     * `merchant = :merchant` 是**精确匹配**：见 [kapi.core.auto.MerchantLearning.normalize]
-     * 对归一化的取舍。宁可学得少。
-     */
+    /** 人工样本按原商户名聚合，归一化在 Kotlin 中处理；排除无效分类和自转账。 */
     @Query(
-        "SELECT categoryId, COUNT(*) AS n FROM txn " +
-            "WHERE deleted = 0 AND categoryId IS NOT NULL AND merchant = :merchant " +
-            "GROUP BY categoryId ORDER BY n DESC"
+        "SELECT t.merchant, t.categoryId, COUNT(*) AS n FROM txn t " +
+            "JOIN category c ON c.id = t.categoryId " +
+            "WHERE t.deleted = 0 AND t.merchant IS NOT NULL AND t.merchant != '' " +
+            "AND t.ledgerId = :ledgerId AND t.direction = :direction AND t.source = 'MANUAL' " +
+            "AND t.toAccountId IS NULL AND c.deleted = 0 " +
+            "AND c.ledgerId = t.ledgerId AND c.kind = t.direction " +
+            "GROUP BY t.merchant, t.categoryId"
     )
-    suspend fun categoryHistogramFor(merchant: String): List<CategoryCount>
+    suspend fun merchantCategoryHistogram(ledgerId: String, direction: String): List<MerchantCategoryRow>
 
-    /**
-     * 全量「商户 × 分类」直方图（原文级粒度），分类规则页用。
-     * 只要有意义的行：商户和分类都非空的、没删的。
-     */
-    @Query(
-        "SELECT merchant, categoryId, COUNT(*) AS n FROM txn " +
-            "WHERE deleted = 0 AND merchant IS NOT NULL AND merchant != '' " +
-            "AND categoryId IS NOT NULL GROUP BY merchant, categoryId"
-    )
-    suspend fun merchantCategoryHistogram(): List<MerchantCategoryRow>
+    @Query("SELECT t.id, t.merchant, t.categoryId, t.direction FROM txn t JOIN category c ON c.id = t.categoryId WHERE t.deleted = 0 AND t.ledgerId = :ledgerId AND t.source = 'MANUAL' AND t.merchant IS NOT NULL AND t.toAccountId IS NULL AND c.deleted = 0 AND c.ledgerId = t.ledgerId AND c.kind = t.direction")
+    suspend fun manualCategorySamples(ledgerId: String): List<MerchantLearningSampleRow>
+
+    @Query("SELECT t.id,t.merchant,t.categoryId,t.direction,t.occurredAt,t.amountMinor,t.externalKey FROM txn t JOIN category c ON c.id=t.categoryId WHERE t.deleted=0 AND t.ledgerId=:ledgerId AND t.source='MANUAL' AND t.merchant IS NOT NULL AND t.toAccountId IS NULL AND t.refundOfId IS NULL AND c.deleted=0 AND c.ledgerId=t.ledgerId AND c.kind=t.direction")
+    suspend fun manualLearningTransactions(ledgerId:String):List<RecentCategorySampleRow>
+
+    @Query("SELECT id, merchant, IFNULL(categoryId, '') AS categoryId, direction FROM txn WHERE ledgerId = :ledgerId AND direction = :direction AND merchant IS NOT NULL")
+    suspend fun merchantLearningHistory(ledgerId: String, direction: String): List<MerchantLearningSampleRow>
 
     /**
      * 同步取一段区间，用于"账本里有没有一笔很像的"这种一次性判断。
@@ -132,6 +132,9 @@ interface TxnDao {
         to: Long,
     ): TxnEntity?
 
+    @Query("SELECT * FROM txn WHERE ledgerId=:ledger AND deleted=0 AND amountMinor=:amount AND direction=:dir AND merchant=:merchant AND occurredAt>=:from AND occurredAt<:to ORDER BY occurredAt DESC LIMIT 1")
+    suspend fun sameMerchantAmountInLedgerDay(ledger:String,merchant:String,amount:Long,dir:String,from:Long,to:Long):TxnEntity?
+
     /** 同额同向且时间落在区间内。自动记账用来标"这笔可能已经记过了"。 */
     @Query(
         "SELECT * FROM txn WHERE deleted = 0 AND amountMinor = :amount AND direction = :dir " +
@@ -149,7 +152,21 @@ interface TxnDao {
     @Query("SELECT * FROM txn WHERE hasPending = 1 ORDER BY lamport ASC LIMIT :limit")
     suspend fun pendingBatch(limit: Int = 200): List<TxnEntity>
 
-    @Query("SELECT COUNT(*) FROM txn WHERE hasPending = 1")
+    @Query("SELECT * FROM txn")
+    suspend fun allForFamilyRebind(): List<TxnEntity>
+
+
+    @Query("SELECT * FROM txn WHERE hasPending = 1 AND ((:prefix = '' AND ledgerId NOT LIKE 'family:%' AND id NOT LIKE 'family:%') OR (:prefix != '' AND ledgerId LIKE :prefix || '%')) ORDER BY lamport ASC LIMIT :limit")
+    suspend fun pendingScopedBatch(prefix: String, limit: Int): List<TxnEntity>
+
+    @Query("SELECT id FROM txn WHERE ledgerId LIKE :prefix || '%'")
+    suspend fun scopedIds(prefix: String): List<String>
+
+
+    @Query("SELECT (SELECT COUNT(*) FROM txn WHERE hasPending = 1) + " +
+        "(SELECT COUNT(*) FROM category WHERE hasPending = 1) + " +
+        "(SELECT COUNT(*) FROM account WHERE hasPending = 1) + " +
+        "(SELECT COUNT(*) FROM sync_document WHERE pendingJson != '{}')")
     fun observePendingCount(): Flow<Int>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -187,6 +204,15 @@ interface CategoryDao {
     )
     suspend fun byName(ledgerId: String, kind: String, name: String): CategoryEntity?
 
+    /** 自动分类按完整路径找有效分类，同名子类不能跨父类命中。 */
+    @Query(
+        "SELECT * FROM category WHERE ledgerId = :ledgerId AND kind = :kind AND deleted = 0 " +
+            "AND name = :name COLLATE NOCASE " +
+            "AND ((:parentId IS NULL AND parentId IS NULL) OR parentId = :parentId) " +
+            "ORDER BY sortOrder, id LIMIT 1"
+    )
+    suspend fun byPath(ledgerId: String, kind: String, name: String, parentId: String?): CategoryEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(rows: List<CategoryEntity>)
 
@@ -196,6 +222,13 @@ interface CategoryDao {
 
     @Query("SELECT * FROM category WHERE hasPending = 1 LIMIT :limit")
     suspend fun pendingBatch(limit: Int = 200): List<CategoryEntity>
+
+    @Query("SELECT * FROM category WHERE hasPending = 1 AND ((:prefix = '' AND ledgerId NOT LIKE 'family:%' AND id NOT LIKE 'family:%') OR (:prefix != '' AND ledgerId LIKE :prefix || '%')) ORDER BY lamport ASC LIMIT :limit")
+    suspend fun pendingScopedBatch(prefix: String, limit: Int): List<CategoryEntity>
+
+    @Query("SELECT id FROM category WHERE ledgerId LIKE :prefix || '%'")
+    suspend fun scopedIds(prefix: String): List<String>
+
 
     /** 供「首次铺数据后标记待推送」用：需要看到 serverFvJson 才能判断推过没有。 */
     @Query("SELECT * FROM category")
@@ -220,6 +253,13 @@ interface AccountDao {
     @Query("SELECT * FROM account WHERE hasPending = 1 LIMIT :limit")
     suspend fun pendingBatch(limit: Int = 200): List<AccountEntity>
 
+    @Query("SELECT * FROM account WHERE hasPending = 1 AND ((:prefix = '' AND ledgerId NOT LIKE 'family:%' AND id NOT LIKE 'family:%') OR (:prefix != '' AND ledgerId LIKE :prefix || '%')) ORDER BY lamport ASC LIMIT :limit")
+    suspend fun pendingScopedBatch(prefix: String, limit: Int): List<AccountEntity>
+
+    @Query("SELECT id FROM account WHERE ledgerId LIKE :prefix || '%'")
+    suspend fun scopedIds(prefix: String): List<String>
+
+
     /** 同 CategoryDao.allForPush。 */
     @Query("SELECT * FROM account")
     suspend fun allForPush(): List<AccountEntity>
@@ -227,6 +267,8 @@ interface AccountDao {
 
 @Dao
 interface CategoryRuleDao {
+    @Query("SELECT * FROM category_rule ORDER BY id") suspend fun all(): List<CategoryRuleEntity>
+
 
     @Query("SELECT * FROM category_rule WHERE ledgerId = :ledgerId ORDER BY createdAt ASC")
     fun observeForLedger(ledgerId: String): Flow<List<CategoryRuleEntity>>
@@ -244,6 +286,9 @@ interface CategoryRuleDao {
 /** 账单标签（设备本地，见 [TxnTagEntity]）。 */
 @Dao
 interface TxnTagDao {
+    @Query("SELECT * FROM txn_tag ORDER BY txnId, tag")
+    suspend fun all(): List<TxnTagEntity>
+
 
     @Query("SELECT * FROM txn_tag")
     fun observeAll(): Flow<List<TxnTagEntity>>
@@ -276,6 +321,9 @@ interface TxnTagDao {
 
 @Dao
 interface BudgetDao {
+    @Query("SELECT * FROM budget ORDER BY id")
+    suspend fun all(): List<BudgetEntity>
+
 
     @Query("SELECT * FROM budget WHERE ledgerId = :ledgerId AND month = :month")
     fun observeForMonth(ledgerId: String, month: String): Flow<List<BudgetEntity>>
@@ -289,6 +337,9 @@ interface BudgetDao {
 
 @Dao
 interface LedgerDao {
+    @Query("SELECT * FROM ledger ORDER BY id")
+    suspend fun all(): List<LedgerEntity>
+
     @Query("SELECT * FROM ledger WHERE deleted = 0")
     fun observeAll(): Flow<List<LedgerEntity>>
 
@@ -316,6 +367,11 @@ interface SyncStateDao {
 
 @Dao
 interface AutoDraftDao {
+    @Query("SELECT * FROM auto_draft WHERE ledgerId=:ledger AND merchant=:merchant AND occurredAt=:at AND direction=:direction LIMIT 8")
+    suspend fun foreignIdentityCandidates(ledger:String,merchant:String,at:Long,direction:String):List<AutoDraftEntity>
+    @Query("SELECT * FROM auto_draft WHERE restoreTxnId = :txnId ORDER BY createdAt DESC LIMIT 1")
+    suspend fun newestForRestore(txnId: String): AutoDraftEntity?
+
     @Query("SELECT * FROM auto_draft WHERE id = :id LIMIT 1")
     suspend fun byId(id: String): AutoDraftEntity?
 
@@ -373,6 +429,23 @@ interface AutoDraftDao {
     suspend fun count(): Int
 }
 
+@Dao
+interface SyncDocumentDao {
+    @Query("SELECT * FROM sync_document WHERE entity = :entity") fun observe(entity:String): Flow<List<SyncDocumentEntity>>
+    @Query("SELECT * FROM sync_document") suspend fun all(): List<SyncDocumentEntity>
+    @Query("SELECT * FROM sync_document WHERE entity = :entity AND entityId = :id")
+    suspend fun byId(entity: String, id: String): SyncDocumentEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun put(row: SyncDocumentEntity)
+}
+
+@Dao
+interface RecurringDao {
+    @Query("SELECT * FROM recurring ORDER BY nextDate, title") fun observeAll(): Flow<List<RecurringEntity>>
+    @Query("SELECT * FROM recurring ORDER BY id") suspend fun all(): List<RecurringEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun put(row: RecurringEntity)
+    @Query("DELETE FROM recurring WHERE id = :id") suspend fun delete(id: String)
+}
+
 @Database(
     entities = [
         TxnEntity::class,
@@ -384,10 +457,14 @@ interface AutoDraftDao {
         BudgetEntity::class,
         CategoryRuleEntity::class,
         TxnTagEntity::class,
+        SyncDocumentEntity::class,
+        RecurringEntity::class,
+        ImportBatchEntity::class,
+        MerchantLearningControlEntity::class,
     ],
     // **故意保留 1**。旧 schema 文件要留着：上线后想写迁移测试就来不及了，
     // 那时候每条用户手机上都已经有数据，删掉旧版本等于把迁移的参照物一起删了。
-    version = 5,
+    version = 12,
     exportSchema = true,
 )
 abstract class KapiDatabase : RoomDatabase() {
@@ -400,6 +477,10 @@ abstract class KapiDatabase : RoomDatabase() {
     abstract fun budgetDao(): BudgetDao
     abstract fun categoryRuleDao(): CategoryRuleDao
     abstract fun txnTagDao(): TxnTagDao
+    abstract fun syncDocumentDao(): SyncDocumentDao
+    abstract fun recurringDao(): RecurringDao
+    abstract fun importBatchDao(): ImportBatchDao
+    abstract fun merchantLearningControlDao(): MerchantLearningControlDao
 
     companion object {
         const val NAME = "kapi.db"

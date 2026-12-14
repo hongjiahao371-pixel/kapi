@@ -1,6 +1,6 @@
 package kapi.ledger.ui
 
-import android.util.Log
+import kapi.ledger.diagnostics.DiagnosticLog as Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +56,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import kapi.core.llm.LlmConfig
 import kapi.ledger.llm.LlmClient
 import kapi.ledger.llm.LlmFailure
@@ -102,11 +107,11 @@ fun LlmSettingsScreen(
     var baseUrl by remember { mutableStateOf(saved.baseUrl) }
     var apiKey by remember { mutableStateOf(saved.apiKey) }
     var model by remember { mutableStateOf(saved.model) }
-    var supportsVision by remember { mutableStateOf(saved.supportsVision) }
+    var cloudOnly by remember { mutableStateOf(saved.cloudOnlyScreenshots) }
     var revealKey by remember { mutableStateOf(false) }
     var probe by remember { mutableStateOf<ProbeState>(ProbeState.Idle) }
 
-    val draft = LlmConfig(baseUrl, apiKey, model, supportsVision)
+    val draft = saved.copy(baseUrl = baseUrl, apiKey = apiKey, model = model, cloudOnlyScreenshots = cloudOnly)
     // 三态而不是两态。没配置 ≠ 本地端点：LlmConfig.isLocalEndpoint() 在空地址上
     // 返回 false，空配置要是直接走「非本机」分支，一个 key 都没填的新用户
     // 就会看到红色的"截图会发到这个地址"告警——他压根没填地址。
@@ -119,29 +124,17 @@ fun LlmSettingsScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(Paper)
             .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
     ) {
-        // ---- 顶栏 ----
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onDone) { Icon(Icons.Filled.Close, contentDescription = "返回", tint = Ink) }
-            Text(
-                "大模型识别",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = Ink,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        PageHeader("大模型识别", onDone)
 
         Column(
             Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 16.dp)
         ) {
             // ---- 数据去向：这页最重要的一块 ----
             //
@@ -162,8 +155,7 @@ fun LlmSettingsScreen(
                     onClick = {
                         baseUrl = p.baseUrl
                         if (model.isBlank() || PRESETS.any { it.model == model || it.visionModel == model }) {
-                            model = p.model
-                            supportsVision = p.visionModel.isNotBlank()
+                            model = p.visionModel.ifBlank { p.model }
                         }
                         probe = ProbeState.Idle
                     },
@@ -183,7 +175,7 @@ fun LlmSettingsScreen(
                 value = model,
                 onChange = { model = it; probe = ProbeState.Idle },
                 label = "模型名",
-                placeholder = "deepseek-chat",
+                placeholder = "服务商提供的视觉模型名称",
             )
             Spacer(Modifier.height(10.dp))
             LlmField(
@@ -203,71 +195,88 @@ fun LlmSettingsScreen(
             )
 
             Spacer(Modifier.height(14.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("这个模型能看图", style = MaterialTheme.typography.bodyLarge, color = Ink)
-                    Text(
-                        if (supportsVision) "截图识别可用" else "只能用文字识别，截图功能会关掉",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = InkFaint,
-                    )
+            Text("只需填写接口地址、模型名和 API Key。支持 OpenAI 兼容接口、Responses、Claude Messages 和 Gemini generateContent；请使用支持图片的模型。",
+                style = MaterialTheme.typography.bodySmall, color = InkSoft)
+            Text("可填服务商的 API 基础地址或完整识图接口；特殊签名、额外请求头等接口暂不支持。保存后点击‘测试识图’确认。",
+                style = MaterialTheme.typography.bodySmall, color = InkFaint)
+
+            Spacer(Modifier.height(16.dp))
+            SettingsPanel(spacing = 10.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("仅使用云端模型识别", style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f))
+                    Switch(checked = cloudOnly, onCheckedChange = { cloudOnly = it },
+                        modifier = Modifier.semantics { contentDescription = "仅使用云端模型识别开关" })
                 }
-                Switch(
-                    checked = supportsVision,
-                    onCheckedChange = { supportsVision = it },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = Brand,
-                    ),
-                )
+                Text(if (cloudOnly) "账单和持仓截图直接发送到上方配置的 AI 接口，跳过端侧 OCR。需要网络，调用可能产生费用；失败会提示原因，结果仍需核对后保存。"
+                    else "账单截图先在本机识别，读不出金额时使用已配置的云端接口；持仓截图可在核对时手动选择云端。",
+                    style = MaterialTheme.typography.bodySmall, color = InkSoft)
+                Text("点击下方“保存”后生效。自动读屏记账和文件导入使用各自的识别设置。",
+                    style = MaterialTheme.typography.bodySmall, color = InkFaint)
             }
 
             // ---- 探测 ----
             Spacer(Modifier.height(18.dp))
             when (val p = probe) {
-                is ProbeState.Ok -> ProbeBanner(true, "连上了，模型回了：${p.reply.take(40)}")
+                is ProbeState.Ok -> ProbeBanner(true, p.reply)
                 is ProbeState.Err -> ProbeBanner(false, p.detail)
                 else -> Unit
             }
             if (probe is ProbeState.Ok || probe is ProbeState.Err) Spacer(Modifier.height(10.dp))
 
-            Button(
+            AppSecondaryButton(
                 onClick = {
                     persist()
                     probe = ProbeState.Busy
                     scope.launch {
                         probe = try {
-                            ProbeState.Ok(client.ping(draft))
+                            ProbeState.Ok("文字连接通过：${client.ping(draft).take(40)}；可继续测试识图")
                         } catch (e: LlmFailure) {
-                            // 读 detail 不读 message：message 可能是 null。
+                            // 保留接口返回的具体失败原因。
                             Log.e("LlmSettings", "ping failed: ${e.javaClass.name}", e)
                             ProbeState.Err(e.detail)
                         } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
                             Log.e("LlmSettings", "ping failed: ${e.javaClass.name}", e)
                             ProbeState.Err("出错了：${e.javaClass.simpleName}")
                         }
                     }
                 },
                 enabled = draft.isConfigured && probe !is ProbeState.Busy,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (draft.isConfigured) BrandDeep else InkFaint.copy(alpha = 0.30f),
-                ),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text(if (probe is ProbeState.Busy) "测试中…" else "测试连接") }
 
+            Spacer(Modifier.height(8.dp))
+            AppSecondaryButton(
+                onClick = {
+                    persist()
+                    probe = ProbeState.Busy
+                    scope.launch {
+                        probe = try { ProbeState.Ok(client.probeVision(draft)) }
+                        catch (e: LlmFailure) { ProbeState.Err(e.detail) }
+                        catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            ProbeState.Err("识图测试失败：${e.javaClass.simpleName}")
+                        }
+                    }
+                },
+                enabled = draft.isConfigured && probe !is ProbeState.Busy,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("测试识图") }
+            Text("仅发送生成的测试图，不读取你的截图或账本；会消耗少量接口额度。",
+                style = MaterialTheme.typography.bodySmall, color = InkFaint)
+
             Spacer(Modifier.height(10.dp))
-            Button(
+            AppPrimaryButton(
                 onClick = { persist(); onDone() },
                 enabled = draft.isConfigured,
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (draft.isConfigured) Brand else InkFaint.copy(alpha = 0.30f),
                 ),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text("保存") }
 
             if (saved.isConfigured) {
@@ -319,7 +328,7 @@ private fun DataFlowCard(isLocal: Boolean, isPlaintextCloud: Boolean, configured
         else -> "端点在云端"
     }
     val body = when {
-        !configured -> "填完之后截图识别才会启用。在此之前通知栏文本走本地规则识别，不联网。"
+        !configured -> "端侧截图识别无需配置，也不联网。填写云端服务后可测试识图，识别困难时使用云端。"
         isLocal -> "截图不经过任何第三方。你在 NAS 上跑的模型就是你的模型。"
         isPlaintextCloud ->
             "账单仍然只同步到你的 NAS，但**截图会发到这个地址**，" +
@@ -329,69 +338,20 @@ private fun DataFlowCard(isLocal: Boolean, isPlaintextCloud: Boolean, configured
                 "介意的话，可以在 NAS 上跑一个本地端点填进来。"
     }
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = Surface,
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp)) }
-                Spacer(Modifier.width(12.dp))
-                Text(title, style = MaterialTheme.typography.titleMedium, color = Ink)
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                body.replace("**", ""),
-                style = MaterialTheme.typography.bodyMedium,
-                color = InkSoft,
-            )
+    SettingsPanel(spacing = 10.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = accent, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Ink)
         }
+        Text(body.replace("**", ""), style = MaterialTheme.typography.bodySmall, color = InkSoft)
     }
 }
 
 @Composable
 private fun PresetRow(preset: Preset, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(bottom = 8.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Surface)
-            .then(
-                if (selected) Modifier.border(1.5.dp, Brand, RoundedCornerShape(12.dp))
-                else Modifier
-            )
-            .glassClickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    preset.label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = Ink,
-                )
-                if (selected) {
-                    Spacer(Modifier.width(6.dp))
-                    Icon(
-                        Icons.Filled.CheckCircle,
-                        contentDescription = null,
-                        tint = Brand,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-            }
-            Text(preset.hint, style = MaterialTheme.typography.bodySmall, color = InkFaint)
-        }
+    Box(Modifier.padding(bottom = 8.dp)) {
+        SettingsChoiceRow(preset.label, preset.hint, selected, onClick)
     }
 }
 
@@ -401,7 +361,7 @@ private fun ProbeBanner(ok: Boolean, text: String) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.medium)
             .background(accent.copy(alpha = 0.10f))
             .padding(12.dp),
         verticalAlignment = Alignment.Top,
@@ -426,7 +386,7 @@ private fun LlmField(
     visual: VisualTransformation = VisualTransformation.None,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    OutlinedTextField(
+    FormField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
@@ -434,11 +394,7 @@ private fun LlmField(
         singleLine = true,
         visualTransformation = visual,
         trailingIcon = trailing,
-        shape = RoundedCornerShape(12.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = Brand,
-            unfocusedBorderColor = Hairline,
-        ),
+        shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth(),
     )
 }

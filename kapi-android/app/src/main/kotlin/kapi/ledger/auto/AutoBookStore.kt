@@ -2,7 +2,7 @@ package kapi.ledger.auto
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.util.Log
+import kapi.ledger.diagnostics.DiagnosticLog as Log
 import kapi.core.auto.AutoBook
 
 /**
@@ -22,6 +22,7 @@ import kapi.core.auto.AutoBook
  * 去重的判据全部在 [AutoBook] 里，那边有单测钉死。这边只负责存取。
  */
 class AutoBookStore(context: Context) {
+    val receiptSession = kapi.core.auto.ReceiptSession()
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("kapi_auto", Context.MODE_PRIVATE)
@@ -63,6 +64,11 @@ class AutoBookStore(context: Context) {
     var accessibilityEnabled: Boolean
         get() = prefs.getBoolean(KEY_A11Y, true)
         set(v) = prefs.edit().putBoolean(KEY_A11Y, v).apply()
+
+    /** Wallet screenshots are local and transient; default preserves the read-first route. */
+    var preferWalletScreenshot: Boolean
+        get() = prefs.getBoolean(KEY_WALLET_SCREENSHOT, false)
+        set(v) = prefs.edit().putBoolean(KEY_WALLET_SCREENSHOT, v).apply()
 
     /**
      * 高置信度直接入账，不进待确认。
@@ -184,11 +190,31 @@ class AutoBookStore(context: Context) {
         }
     }
 
+    /** 关联元数据和普通交易号一起持久化、转挂和删除，不保存屏幕原文。 */
+    fun commerceLinks(): List<Pair<String, SeenTxn>> = synchronized(lock) {
+        idStamps.filterKeys { it.startsWith(kapi.core.auto.CommercePaymentLink.PREFIX) }.mapNotNull { (key,raw) ->
+            val at=raw.substringBefore(':').toLongOrNull() ?: return@mapNotNull null
+            val id=raw.substringAfter(':', "").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            key to SeenTxn(at,id)
+        }
+    }
+
     /** 真正产出记录之后落交易号戳（90 天硬去重窗口），并记下它产生的账目 id。 */
+    private val draftRedirects = linkedMapOf<String,String>()
+
+    fun hasOtherCommerceOrder(key: String, targetId: String): Boolean = synchronized(lock) {
+        idStamps.any { (k,v) -> k != key && (k.startsWith("JD_ORDER:") || k.startsWith("TAOBAO_ORDER:") || k.startsWith("PDD_ORDER:")) && v.substringAfter(':') == targetId }
+    }
+
+    fun hasOtherWalletPayment(key: String, targetId: String): Boolean = synchronized(lock) {
+        val kind=key.substringBefore(':') + ":"
+        idStamps.any { (k,v) -> k != key && k.startsWith(kind) && v.substringAfter(':') == targetId }
+    }
+
     fun markTxnIdSeen(txnKey: String, now: Long, txnId: String?) {
         if (txnKey.isEmpty()) return
         synchronized(lock) {
-            idStamps[txnKey] = "$now:" + (txnId ?: "")
+            idStamps[txnKey] = "$now:" + (draftRedirects[txnId] ?: txnId ?: "")
             purgeIdsLocked(now)
             persistLocked()
         }
@@ -212,6 +238,9 @@ class AutoBookStore(context: Context) {
     /** 草稿转成账目（确认/自动入账/再记一次）后，把单号戳和会话锚一起改挂到新 id。 */
     fun retagDraftToTxn(draftId: String, txnId: String) {
         synchronized(lock) {
+            // 回跳关联与确认可能并发；迟到的编号戳也必须指向已入账的那笔。
+            draftRedirects[draftId] = txnId
+            if (draftRedirects.size > 128) draftRedirects.remove(draftRedirects.keys.first())
             for ((k, v) in idStamps) {
                 if (v.substringAfter(':', "") == draftId) {
                     idStamps[k] = "${v.substringBefore(':')}:$txnId"
@@ -299,6 +328,7 @@ class AutoBookStore(context: Context) {
         synchronized(lock) {
             idStamps.clear()
             stamps.clear()
+            draftRedirects.clear()
             persistLocked()
         }
         synchronized(dupSessionIds) { dupSessionIds.clear() }
@@ -409,6 +439,7 @@ class AutoBookStore(context: Context) {
     companion object {
         private const val TAG = "AutoBookStore"
         private const val KEY_A11Y = "a11y_enabled"
+        private const val KEY_WALLET_SCREENSHOT = "prefer_wallet_screenshot"
         private const val KEY_AUTO_POST = "auto_post_high_conf"
         private const val KEY_THRESHOLD = "auto_post_threshold"
         private const val KEY_WINDOW = "dedupe_window_ms"
@@ -421,6 +452,7 @@ class AutoBookStore(context: Context) {
 
         /** 弹窗偏好取值：底部详细确认窗（原形态）。 */
         const val POPUP_DETAILED = "detailed"
+        const val POPUP_CAPSULE = "capsule"
 
         /** 弹窗偏好取值：顶部简约条 + 自动入账（咔皮默认形态）。 */
         const val POPUP_MINIMAL = "minimal"
@@ -458,6 +490,10 @@ class AutoBookStore(context: Context) {
          * 但写错还会让人以为"银行这条路已经试过了、不行"。
          */
         val DEFAULT_PACKAGES: Set<String> = setOf(
+            "com.jingdong.app.mall",
+            "com.taobao.taobao",
+            "com.xunmeng.pinduoduo",
+            "com.sankuai.meituan",                     // 仅由 MeituanOrder 已支付订单专门入口放行
             "com.tencent.mm",                          // 微信
             "com.eg.android.AlipayGphone",             // 支付宝
             "com.unionpay",                            // 云闪付
@@ -475,22 +511,9 @@ class AutoBookStore(context: Context) {
             "com.pingan",                              // 平安
         )
 
-        /**
-         * **默认不监听**的电商 App（2026-10-04，按友商定案）。
-         *
-         * 钱迹对电商的取舍是直接不做（淘宝主动屏蔽无障碍回调，做不了）——
-         * 电商浏览页是读屏误报的重灾区（商品价满屏都是），而电商的支付几乎
-         * 都经微信/支付宝收银台（在监听名单里）或落成微信支付服务通知，
-         * 这笔账并不会丢。用户实测在购物界面被凭空记账（2026-10-04），把
-         * 这一组从默认名单里摘出来：**不读，就没有误报**。
-         *
-         * 保留 [PACKAGE_LABELS] 条目——待确认页展示来源、以及将来若给用户
-         * 开「手动加监听」入口，名字还得用。
-         */
+        /** 默认不监听的其他平台；京东、淘宝由严格订单门和本机 OCR 专门处理。 */
         val OPTIN_PACKAGES: Set<String> = setOf(
-            "com.taobao.taobao",                       // 淘宝
             "com.jd.jrapp",                            // 京东
-            "com.sankuai.meituan",                     // 美团
             "com.sankuai.meituan.takeoutnew",          // 美团外卖
         )
 
@@ -511,7 +534,9 @@ class AutoBookStore(context: Context) {
             "com.cib.mobile" to "兴业银行",
             "com.pingan" to "平安",
             "com.taobao.taobao" to "淘宝",
-            "com.jd.jrapp" to "京东",
+            "com.xunmeng.pinduoduo" to "拼多多",
+            "com.jd.jrapp" to "京东金融",
+            "com.jingdong.app.mall" to "京东",
             "com.sankuai.meituan" to "美团",
             "com.sankuai.meituan.takeoutnew" to "美团外卖",
         )

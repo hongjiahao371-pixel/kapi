@@ -69,4 +69,6 @@ data class OutboxChange(
     val fv: FieldVersions = emptyMap(),
     val lamport: Long,
     val origin: String,
+    /** Local acknowledgement identity; never sent to the NAS. Pairing may change origin. */
+    @kotlinx.serialization.Transient val localDeleteStamp: FieldVersion? = null,
 )

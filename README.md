@@ -1,5 +1,8 @@
 # 归账
 
+> **Android 0.1.187 源码分支** · [打开 Android 工程、界面源码和构建说明](kapi-android/README.md)
+> 下方 APK 和 NAS 链接保留已公开的发布版本。
+
 安卓可以独立安装，NAS 是可选项。当前安卓正式版为 **0.1.184**，Pro 可从 App 内购买。NAS 当前版本为 **0.5.10**，内置同版 Android APK。
 
 - [直接下载 Android 0.1.184 正式 APK](https://github.com/hongjiahao371-pixel/kapi/releases/download/android-v0.1.184/guizhang-android-0.1.184.apk)

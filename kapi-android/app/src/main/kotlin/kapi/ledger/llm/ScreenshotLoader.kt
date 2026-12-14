@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
-import android.util.Log
+import kapi.ledger.diagnostics.DiagnosticLog as Log
 import java.io.ByteArrayOutputStream
 
 /**
@@ -27,7 +27,8 @@ object ScreenshotLoader {
 
     class LoadFailed(msg: String, cause: Throwable? = null) : Exception(msg, cause)
 
-    fun load(context: Context, uri: Uri): Prepared {
+    fun load(context: Context, uri: Uri, maxEdge:Int=MAX_EDGE): Prepared {
+        require(maxEdge in 640..2400) {"截图尺寸设置无效"}
         val resolver = context.contentResolver
         Log.i(TAG, "开始读图 uri=$uri authority=${runCatching { uri.authority }.getOrNull()}")
 
@@ -48,7 +49,7 @@ object ScreenshotLoader {
         // 第二遍：按算好的采样率真解码。
         val opts = BitmapFactory.Options().apply {
             inSampleSize = calculateInSampleSize(
-                bounds.outWidth, bounds.outHeight, MAX_EDGE, MAX_EDGE
+                bounds.outWidth, bounds.outHeight, maxEdge, maxEdge
             )
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
@@ -61,11 +62,11 @@ object ScreenshotLoader {
         } ?: throw LoadFailed("这张图解不开，换一张试试")
 
         val scaled = try {
-            if (decoded.width <= MAX_EDGE && decoded.height <= MAX_EDGE) {
+            if (decoded.width <= maxEdge && decoded.height <= maxEdge) {
                 decoded
             } else {
                 // inSampleSize 只能取 2 的幂，长边仍可能超限，再精确缩一次。
-                val ratio = MAX_EDGE.toFloat() / maxOf(decoded.width, decoded.height)
+                val ratio = maxEdge.toFloat() / maxOf(decoded.width, decoded.height)
                 val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
                 val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
                 Bitmap.createScaledBitmap(decoded, w, h, true).also { decoded.recycle() }

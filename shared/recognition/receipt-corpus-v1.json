@@ -1,0 +1,318 @@
+{
+  "schema": 1,
+  "version": "2026-11-03-r1",
+  "privacy": "Synthetic names and IDs. No customer screenshot pixels or private wallet data.",
+  "cases": [
+    {
+      "id": "wechat-merchant",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "READY",
+      "amountMinor": 2050,
+      "direction": "EXPENSE"
+    },
+    {
+      "id": "wechat-large-signed",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n商户全称 样本咖啡店\n-12,345.67\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "READY",
+      "amountMinor": 1234567,
+      "direction": "EXPENSE"
+    },
+    {
+      "id": "wechat-missing-merchant",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n-20.50\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REVIEW",
+      "amountMinor": 2050,
+      "direction": "EXPENSE",
+      "reviewFields": [
+        "MERCHANT"
+      ]
+    },
+    {
+      "id": "wechat-unclear-date",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付成功\n支付时间 日期未读清\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REVIEW",
+      "amountMinor": 2050,
+      "direction": "EXPENSE",
+      "reviewFields": [
+        "PAYMENT_TIME"
+      ]
+    },
+    {
+      "id": "wechat-status-支付失败",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付失败\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "wechat-status-待付款",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 待付款\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "wechat-status-交易关闭",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 交易关闭\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "wechat-status-支付戌功",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付戌功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "wechat-two-payments",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001\n另一笔\n-33.00",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "wechat-chat-quote",
+      "platform": "com.tencent.mm",
+      "text": "聊天记录\n交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "wechat-list",
+      "platform": "com.tencent.mm",
+      "text": "账单列表\n交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "wechat-loading",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n加载中",
+      "verdict": "WAIT"
+    },
+    {
+      "id": "wechat-bare-price",
+      "platform": "com.tencent.mm",
+      "text": "商品详情\n样本咖啡店\n¥20.50\n立即购买",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "wechat-currency-ambiguous",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n商户全称 样本咖啡店\n$12.34\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REVIEW",
+      "amountMinor": 0,
+      "direction": "EXPENSE",
+      "reviewFields": [
+        "CURRENCY"
+      ]
+    },
+    {
+      "id": "wechat-jpy",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n商户全称 样本咖啡店\n-JPY 1000\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REVIEW",
+      "amountMinor": 0,
+      "direction": "EXPENSE",
+      "reviewFields": [
+        "CURRENCY"
+      ]
+    },
+    {
+      "id": "alipay-merchant",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "READY",
+      "amountMinor": 2050,
+      "direction": "EXPENSE"
+    },
+    {
+      "id": "alipay-large-signed",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "交易详情\n商户全称 样本咖啡店\n-12,345.67\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "READY",
+      "amountMinor": 1234567,
+      "direction": "EXPENSE"
+    },
+    {
+      "id": "alipay-missing-merchant",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "交易详情\n-20.50\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REVIEW",
+      "amountMinor": 2050,
+      "direction": "EXPENSE",
+      "reviewFields": [
+        "MERCHANT"
+      ]
+    },
+    {
+      "id": "alipay-unclear-date",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付成功\n支付时间 日期未读清\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REVIEW",
+      "amountMinor": 2050,
+      "direction": "EXPENSE",
+      "reviewFields": [
+        "PAYMENT_TIME"
+      ]
+    },
+    {
+      "id": "alipay-status-支付失败",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付失败\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "alipay-status-待付款",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 待付款\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "alipay-status-交易关闭",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 交易关闭\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "alipay-status-支付戌功",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付戌功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "alipay-two-payments",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001\n另一笔\n-33.00",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "alipay-chat-quote",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "聊天记录\n交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "alipay-list",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "账单列表\n交易详情\n商户全称 样本咖啡店\n-20.50\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "alipay-loading",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "交易详情\n加载中",
+      "verdict": "WAIT"
+    },
+    {
+      "id": "alipay-bare-price",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "商品详情\n样本咖啡店\n¥20.50\n立即购买",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "alipay-currency-ambiguous",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "交易详情\n商户全称 样本咖啡店\n$12.34\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REVIEW",
+      "amountMinor": 0,
+      "direction": "EXPENSE",
+      "reviewFields": [
+        "CURRENCY"
+      ]
+    },
+    {
+      "id": "alipay-jpy",
+      "platform": "com.eg.android.AlipayGphone",
+      "text": "交易详情\n商户全称 样本咖啡店\n-JPY 1000\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001",
+      "verdict": "REVIEW",
+      "amountMinor": 0,
+      "direction": "EXPENSE",
+      "reviewFields": [
+        "CURRENCY"
+      ]
+    },
+    {
+      "id": "wechat-crossborder-cny",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n商户全称 拼多多\n-302.00\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001\n标价 45.16美元\n汇率 1美元=6.687200人民币",
+      "verdict": "READY",
+      "amountMinor": 30200,
+      "direction": "EXPENSE"
+    },
+    {
+      "id": "wechat-crossborder-date-review",
+      "platform": "com.tencent.mm",
+      "text": "交易详情\n商户全称 拼多多\n-302.00\n当前状态 支付成功\n支付时间 日期未读清\n支付方式 零钱\n交易单号 4500000000202611030000000001\n标价 45.16美元\n汇率 1美元=6.687200人民币",
+      "verdict": "REVIEW",
+      "amountMinor": 30200,
+      "direction": "EXPENSE",
+      "reviewFields": [
+        "PAYMENT_TIME"
+      ]
+    },
+    {
+      "id": "wechat-peer-outgoing",
+      "platform": "com.tencent.mm",
+      "text": "转账-转给测试朋友\n-30.00\n当前状态 等待对方确认收款\n转账说明 微信转账\n转账时间 2026-11-03 15:02:08\n转账单号 1000050001202611030000000000001",
+      "verdict": "READY",
+      "amountMinor": 3000,
+      "direction": "EXPENSE"
+    },
+    {
+      "id": "wechat-peer-credited",
+      "platform": "com.tencent.mm",
+      "text": "转账-来自测试朋友\n+200.00\n当前状态 已存入零钱\n转账说明 微信转账\n转账时间 2026年11月03日15:01:00\n收款时间 2026年11月03日15:02:08\n转账单号 1000050001202611030000000000002",
+      "verdict": "READY",
+      "amountMinor": 20000,
+      "direction": "INCOME"
+    },
+    {
+      "id": "wechat-redpacket-outgoing",
+      "platform": "com.tencent.mm",
+      "text": "微信红包-发出群红包\n-1.00\n当前状态 支付成功\n红包详情 查看\n支付时间 2026年11月03日15:02:08\n支付方式 零钱\n交易单号 1000039901261103000000000000001",
+      "verdict": "READY",
+      "amountMinor": 100,
+      "direction": "EXPENSE"
+    },
+    {
+      "id": "wechat-merchant-payout",
+      "platform": "com.tencent.mm",
+      "text": "商家转账-来自测试平台\n+1.00\n付款商家 测试科技有限公司\n收款方式 零钱\n转账时间 2026年11月03日15:02:08\n付款单号 1200129637529261103010000000000000000001\n付款备注 平台活动奖励",
+      "verdict": "READY",
+      "amountMinor": 100,
+      "direction": "INCOME"
+    },
+    {
+      "id": "wechat-identified-titleless-cross-border",
+      "platform": "com.tencent.mm",
+      "text": "商户全称 拼多多\n-302.00\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001\n标价 45.16美元\n汇率 1美元=6.687200人民币",
+      "verdict": "READY",
+      "amountMinor": 30200,
+      "direction": "EXPENSE"
+    },
+    {
+      "id": "wechat-titleless-cross-border-chat",
+      "platform": "com.tencent.mm",
+      "text": "聊天记录\n商户全称 拼多多\n-302.00\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001\n标价 45.16美元\n汇率 1美元=6.687200人民币",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "wechat-titleless-cross-border-no-time",
+      "platform": "com.tencent.mm",
+      "text": "商户全称 拼多多\n-302.00\n当前状态 支付成功\n支付时间 日期未读清\n支付方式 零钱\n交易单号 4500000000202611030000000001\n标价 45.16美元\n汇率 1美元=6.687200人民币",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "wechat-titleless-cross-border-no-provider",
+      "platform": "com.tencent.mm",
+      "text": "商户全称 拼多多\n-302.00\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n商户单号 4500000000202611030000000001\n标价 45.16美元\n汇率 1美元=6.687200人民币",
+      "verdict": "REJECT"
+    },
+    {
+      "id": "wechat-titleless-quoted-product",
+      "platform": "com.tencent.mm",
+      "text": "商品详情\n商户全称 拼多多\n-302.00\n当前状态 支付成功\n支付时间 2026-11-03 15:02:08\n支付方式 零钱\n交易单号 4500000000202611030000000001\n标价 45.16美元\n汇率 1美元=6.687200人民币",
+      "verdict": "REJECT"
+    }
+  ]
+}
