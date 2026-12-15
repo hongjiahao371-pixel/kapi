@@ -177,6 +177,7 @@ func TestClientSignedEnvelopes(t *testing.T) {
 	s := server(load(dir, pub))
 	check(s, "/android/release.json", 200, raw)
 	check(s, "/android/legacy-release.json", 404, nil)
+	check(s, "/android/legacy-apk", 404, nil)
 	// A valid production release cannot stand in for a migration release.
 	os.WriteFile(filepath.Join(dir, "legacy-release.json"), raw, 0600)
 	check(server(load(dir, pub)), "/android/legacy-release.json", 404, nil)

@@ -126,7 +126,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/android/", h.page)
 	mux.HandleFunc("/android/apk", h.download)
 	mux.HandleFunc("/android/release.json", h.signed)
-	if h.legacy != nil {
+	if h.legacy != nil && h.legacy.manifest != nil {
 		mux.HandleFunc("/android/legacy-release.json", h.legacy.signed)
 		mux.HandleFunc("/android/legacy-apk", h.legacy.download)
 	}

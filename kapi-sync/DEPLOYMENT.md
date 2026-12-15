@@ -4,7 +4,7 @@
 
 ## 拉取镜像部署
 
-公开镜像托管于 [GitHub Container Registry](https://github.com/hongjiahao371-pixel/kapi/pkgs/container/kapi-nas)。当前支持 `linux/amd64`（x86-64 NAS），新部署和升级使用 `0.5.15`，镜像内置归账 Android 0.1.209。
+公开镜像托管于 [GitHub Container Registry](https://github.com/hongjiahao371-pixel/kapi/pkgs/container/kapi-nas)。当前支持 `linux/amd64`（x86-64 NAS），新部署和升级使用 `0.5.15`，镜像内置归账 Android 0.1.210。
 
 也可从 [Docker Hub](https://hub.docker.com/r/jvsheng/guizhang/tags) 拉取。在随附 Compose 对应的 `.env` 中设置 `KAPI_IMAGE=jvsheng/guizhang:0.5.15`，或在下方最小配置中直接替换 `image`。
 
@@ -72,4 +72,4 @@ HTTP 8787 暂时保留旧设备兼容，尚未迁移设备仍是明文。双端�
 
 ## 从源码构建
 
-从 Android 0.1.209 Release 下载 APK、`release.json` 和 `SHA256SUMS` 到 `kapi-sync/android-release/`。通过校验后，从仓库根目录执行 `docker build -t kapi-sync:0.5.15 kapi-sync`。部署时可在 `.env` 设置 `KAPI_IMAGE=kapi-sync:0.5.15`。依赖官方 Go、Gradle/JDK 与 Temurin 基础镜像；读取器仅在导入时启动，不常驻运行。独立构建入口包含源文件摘要与第三方许可。当前发布的现成镜像只验收 linux/amd64；不要将可交叉编译等同于 ARM NAS 真机验收。
+从 Android 0.1.210 Release 下载 APK、`release.json` 和 `SHA256SUMS` 到 `kapi-sync/android-release/`。通过校验后，从仓库根目录执行 `docker build -t kapi-sync:0.5.15 kapi-sync`。部署时可在 `.env` 设置 `KAPI_IMAGE=kapi-sync:0.5.15`。依赖官方 Go、Gradle/JDK 与 Temurin 基础镜像；读取器仅在导入时启动，不常驻运行。独立构建入口包含源文件摘要与第三方许可。当前发布的现成镜像只验收 linux/amd64；不要将可交叉编译等同于 ARM NAS 真机验收。

@@ -1,8 +1,8 @@
 # 归账 NAS 0.5.15
 
-通过 NAS 下载 Android 0.1.209 正式版。已配对手机可直接核验签名更新清单，优先从同一台 NAS 下载对应安装包。旧内测用户请先保留原应用，联系发行者获取迁移包。
+通过 NAS 下载 Android 0.1.210 正式版。已配对手机可直接核验签名更新清单，优先从同一台 NAS 下载对应安装包。旧内测用户请先保留原应用，联系发行者获取迁移包。
 
-镜像 `ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.15` 支持 `linux/amd64`，在「连接与备份 → 下载安卓 App」和 `/android/` 提供 Android 0.1.209。NAS 会在开放下载前核验发布者签名和 APK 的 SHA-256。安装包和 [GitHub Android Release](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.209) 一致。
+镜像 `ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.15` 支持 `linux/amd64`，在「连接与备份 → 下载安卓 App」和 `/android/` 提供 Android 0.1.210。NAS 会在开放下载前核验发布者签名和 APK 的 SHA-256。安装包和 [GitHub Android Release](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.210) 一致。
 
 本次更新内置 APK、下载配置及镜像版本。同步协议、家庭成员权限、账本数据结构及挂载目录保持不变。
 

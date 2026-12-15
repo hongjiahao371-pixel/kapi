@@ -5,7 +5,7 @@ on:
       android_tag:
         description: Publisher-signed Android release attachment
         required: true
-        default: android-v0.1.209
+        default: android-v0.1.210
 permissions:
   contents: read
   packages: write
@@ -37,10 +37,10 @@ jobs:
           ANDROID_TAG: ${{ inputs.android_tag }}
         run: |
           [[ "$ANDROID_TAG" =~ ^android-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release download "$ANDROID_TAG" -R "$GITHUB_REPOSITORY" -D kapi-sync/android-release -p 'guizhang-android-0.1.209.apk' -p release.json -p SHA256SUMS
+          gh release download "$ANDROID_TAG" -R "$GITHUB_REPOSITORY" -D kapi-sync/android-release -p 'guizhang-android-0.1.210.apk' -p release.json -p SHA256SUMS
           (cd kapi-sync/android-release && sha256sum -c SHA256SUMS)
-          test "$ANDROID_TAG" = "android-v0.1.209"
-          echo '254c637ea306764c5af3079fa7be1ac65facae0eaed705befaf9925a80a9c15d  kapi-sync/android-release/guizhang-android-0.1.209.apk' | sha256sum -c -
+          test "$ANDROID_TAG" = "android-v0.1.210"
+          echo '14471aa6840046e42eb85e4d289d6734594643bbe63b80126350bfede2bc81bb  kapi-sync/android-release/guizhang-android-0.1.210.apk' | sha256sum -c -
       - name: Build complete NAS image
         run: docker build --build-arg VERSION=0.5.15 --build-arg SOURCE_REVISION=${{ github.sha }} -t ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.15 kapi-sync
       - name: Verify container download, authentication and empty-install restart
