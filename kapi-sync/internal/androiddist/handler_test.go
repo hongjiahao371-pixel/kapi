@@ -162,3 +162,35 @@ func TestOnlyReadMethodsAndNoArbitraryFileAccess(t *testing.T) {
 		t.Fatal("fixed artifact only")
 	}
 }
+
+func TestClientSignedEnvelopes(t *testing.T) {
+	dir, pub, apk, m, key := fixture(t)
+	raw, _ := os.ReadFile(filepath.Join(dir, "release.json"))
+	check := func(s http.Handler, path string, code int, want []byte) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != code || (want != nil && !bytes.Equal(w.Body.Bytes(), want)) {
+			t.Fatalf("bad response %s %d", path, w.Code)
+		}
+	}
+	s := server(load(dir, pub))
+	check(s, "/android/release.json", 200, raw)
+	check(s, "/android/legacy-release.json", 404, nil)
+	// A valid production release cannot stand in for a migration release.
+	os.WriteFile(filepath.Join(dir, "legacy-release.json"), raw, 0600)
+	check(server(load(dir, pub)), "/android/legacy-release.json", 404, nil)
+	m.Package = "kapi.ledger.debug"
+	m.Filename = "guizhang-android-" + m.Version + "-Upgrade.apk"
+	m.GitHubURL = GitHubReleases + "/download/android-v" + m.Version + "/" + m.Filename
+	sign(t, dir, m, key)
+	legacy, _ := os.ReadFile(filepath.Join(dir, "release.json"))
+	os.WriteFile(filepath.Join(dir, "legacy-release.json"), legacy, 0600)
+	os.WriteFile(filepath.Join(dir, m.Filename), apk, 0600)
+	s = server(load(dir, pub))
+	check(s, "/android/release.json", 404, nil)
+	check(s, "/android/legacy-release.json", 200, legacy)
+	check(s, "/android/legacy-apk", 200, apk)
+	os.WriteFile(filepath.Join(dir, m.Filename), []byte("invalid"), 0600)
+	check(server(load(dir, pub)), "/android/legacy-release.json", 404, nil)
+}

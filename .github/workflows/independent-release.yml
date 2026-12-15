@@ -5,7 +5,7 @@ on:
       android_tag:
         description: Publisher-signed Android release attachment
         required: true
-        default: android-v0.1.202
+        default: android-v0.1.209
 permissions:
   contents: read
   packages: write
@@ -37,24 +37,26 @@ jobs:
           ANDROID_TAG: ${{ inputs.android_tag }}
         run: |
           [[ "$ANDROID_TAG" =~ ^android-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release download "$ANDROID_TAG" -R "$GITHUB_REPOSITORY" -D kapi-sync/android-release -p '*.apk' -p release.json -p SHA256SUMS
+          gh release download "$ANDROID_TAG" -R "$GITHUB_REPOSITORY" -D kapi-sync/android-release -p 'guizhang-android-0.1.209.apk' -p release.json -p SHA256SUMS
           (cd kapi-sync/android-release && sha256sum -c SHA256SUMS)
-          test "$ANDROID_TAG" = "android-v0.1.202"
-          echo 'a23feab205104847474e23e008216b35cc8d2d65ce4499461ba1332b29ae84b1  kapi-sync/android-release/guizhang-android-0.1.202.apk' | sha256sum -c -
+          test "$ANDROID_TAG" = "android-v0.1.209"
+          echo '254c637ea306764c5af3079fa7be1ac65facae0eaed705befaf9925a80a9c15d  kapi-sync/android-release/guizhang-android-0.1.209.apk' | sha256sum -c -
       - name: Build complete NAS image
-        run: docker build --build-arg VERSION=0.5.14 --build-arg SOURCE_REVISION=${{ github.sha }} -t ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.14 kapi-sync
+        run: docker build --build-arg VERSION=0.5.15 --build-arg SOURCE_REVISION=${{ github.sha }} -t ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.15 kapi-sync
       - name: Verify container download, authentication and empty-install restart
         run: |
           mkdir -p /tmp/guizhang-acceptance
-          docker run -d --name nas-ci -p 127.0.0.1:18787:8787 -v /tmp/guizhang-acceptance:/data ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.14
+          docker run -d --name nas-ci -p 127.0.0.1:18787:8787 -v /tmp/guizhang-acceptance:/data ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.15
           trap 'docker rm -f nas-ci >/dev/null' EXIT
           for n in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:18787/v1/health > /tmp/health.json; then break; fi
             sleep 1
           done
-          python3 -c 'import json; j=json.load(open("/tmp/health.json")); assert j["ok"] and j["server_version"]=="0.5.14" and j["rows"]==0'
+          python3 -c 'import json; j=json.load(open("/tmp/health.json")); assert j["ok"] and j["server_version"]=="0.5.15" and j["rows"]==0'
           curl -fsS http://127.0.0.1:18787/v1/android/release > /tmp/android.json
           python3 -c 'import json; j=json.load(open("/tmp/android.json")); assert j["available"] is True; print(j)'
+          curl -fsS http://127.0.0.1:18787/android/release.json | cmp - kapi-sync/android-release/release.json
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18787/android/legacy-apk)" = 404
           curl -fsS http://127.0.0.1:18787/android/apk -o /tmp/downloaded.apk
           python3 -c 'import json,hashlib; j=json.load(open("kapi-sync/android-release/release.json"))["payload"]; assert hashlib.sha256(open("/tmp/downloaded.apk","rb").read()).hexdigest()==j["sha256"]'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18787/v1/changes)" = 401
@@ -67,16 +69,16 @@ jobs:
           python3 -c 'import json; assert json.load(open("/tmp/restart.json"))["rows"]==0'
       - name: Export a deployable offline image
         run: |
-          docker save ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.14 | gzip -1 > guizhang-nas-0.5.14-linux-amd64.tar.gz
-          sha256sum guizhang-nas-0.5.14-linux-amd64.tar.gz > NAS-SHA256SUMS
-          docker inspect ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.14 --format '{{json .Id}}' > image-id.json
+          docker save ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.15 | gzip -1 > guizhang-nas-0.5.15-linux-amd64.tar.gz
+          sha256sum guizhang-nas-0.5.15-linux-amd64.tar.gz > NAS-SHA256SUMS
+          docker inspect ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.15 --format '{{json .Id}}' > image-id.json
       - uses: actions/upload-artifact@v4
         with:
-          name: guizhang-nas-0.5.14
+          name: guizhang-nas-0.5.15
           retention-days: 3
           compression-level: 0
           path: |
-            guizhang-nas-0.5.14-linux-amd64.tar.gz
+            guizhang-nas-0.5.15-linux-amd64.tar.gz
             NAS-SHA256SUMS
             image-id.json
       - name: Publish tested immutable version tag
@@ -84,7 +86,7 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          image=ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.14
+          image=ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.15
           if docker manifest inspect "$image" > /tmp/remote-manifest.json 2>/dev/null; then
             remote=$(python3 -c 'import json; print(json.load(open("/tmp/remote-manifest.json")).get("config",{}).get("digest",""))')
             local=$(docker inspect "$image" --format '{{.Id}}')
