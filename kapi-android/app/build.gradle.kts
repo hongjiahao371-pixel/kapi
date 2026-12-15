@@ -23,7 +23,7 @@ android {
         val beta = providers.gradleProperty("kapiBeta").orNull?.toInt()
         require(beta == null || (!legacySigningMigration && beta in 1..99))
         // Reserve 99 increasing preview codes below each stable release.
-        val patch = 209
+        val patch = 210
         versionCode = 2073308 + (patch - 209) * 100 + (beta ?: 100)
         versionName = "0.1." + patch + (beta?.let { "-beta." + it } ?: "")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

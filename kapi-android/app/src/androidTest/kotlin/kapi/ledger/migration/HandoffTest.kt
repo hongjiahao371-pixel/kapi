@@ -55,6 +55,37 @@ class HandoffTest {
         ui.close()
     }
 
+    @Test fun historicalColumnOrder() = runBlocking {
+        val from = Room.inMemoryDatabaseBuilder(ctx, KapiDatabase::class.java).build()
+        val to = Room.inMemoryDatabaseBuilder(ctx, KapiDatabase::class.java).build()
+        try {
+            val original = TxnEntity("historical","home",4200,"EXPENSE","C",occurredAt=545,
+                externalKey="reference",refundOfId="original",note="memo",deleted=true)
+            from.txnDao().upsertAll(listOf(original))
+            val db = from.openHelper.writableDatabase
+            val fields = db.query("SELECT * FROM txn LIMIT 0").use { it.columnNames.toList() }
+            val appended = listOf("refundOfId", "externalKey")
+            val projection = (fields - appended + appended).joinToString(",")
+            check(projection != fields.joinToString(","))
+            db.execSQL("CREATE TABLE reordered AS SELECT $projection FROM txn")
+            db.execSQL("DROP TABLE txn")
+            db.execSQL("ALTER TABLE reordered RENAME TO txn")
+            val buffer = ByteArrayOutputStream()
+            LedgerWire.export(from, DataOutputStream(buffer))
+            val bytes = buffer.toByteArray()
+            val invalid = bytes.clone()
+            val offset = String(bytes, Charsets.ISO_8859_1).indexOf("refundOfId,externalKey")
+            check(offset >= 0)
+            invalid[offset] = 'X'.code.toByte()
+            check(runCatching { LedgerWire.restore(to,DataInputStream(invalid.inputStream())) }.isFailure)
+            LedgerWire.restore(to,DataInputStream(bytes.inputStream()))
+            check(to.txnDao().byId(original.id) == original)
+        } finally {
+            from.close()
+            to.close()
+        }
+    }
+
     @Test fun invitationAndLegacyGift() {
         val pair=KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
         val publicKey=Base64.getEncoder().encodeToString(pair.public.encoded)

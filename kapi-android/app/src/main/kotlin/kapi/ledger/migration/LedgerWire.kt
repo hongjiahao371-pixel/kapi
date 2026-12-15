@@ -36,13 +36,15 @@ internal object LedgerWire {
             " 条\n流水金额合计（不抵扣收支）¥" +
             java.math.BigDecimal.valueOf(stat("SELECT coalesce(sum(amountMinor),0) FROM txn WHERE deleted=0"),2).toPlainString()
     }
-    private fun write(db: SupportSQLiteDatabase, stream: OutputStream): ByteArray {
+    private fun write(db: SupportSQLiteDatabase, stream: OutputStream,
+                      wireOrder: Map<String, String> = emptyMap()): ByteArray {
         val hash = MessageDigest.getInstance("SHA-256")
         val out = DataOutputStream(DigestOutputStream(stream,hash))
         out.writeInt(db.version)
         for (table in tables(db)) {
             out.writeUTF(table)
-            db.query("SELECT * FROM $table ORDER BY rowid").use { c ->
+            val projection = wireOrder[table] ?: "*"
+            db.query("SELECT $projection FROM $table ORDER BY rowid").use { c ->
                 out.writeUTF(c.columnNames.joinToString(","))
                 while (c.moveToNext()) {
                     out.writeBoolean(true)
@@ -73,13 +75,24 @@ internal object LedgerWire {
         val sql = db.openHelper.writableDatabase
         require(sql.version == input.readInt())
         sql.execSQL("PRAGMA defer_foreign_keys=ON")
+        val projections = mutableMapOf<String, String>()
         for (table in tables(sql)) {
             require(table == input.readUTF())
             val columns = sql.query("SELECT * FROM $table LIMIT 0").use { it.columnNames }
-            require(columns.joinToString(",") == input.readUTF())
+            // ALTER TABLE appends fields. A fresh Room schema can put them in
+            // a different order. Only use identifiers from the local schema.
+            val incoming = input.readUTF().split(',')
+            require(incoming.size == columns.size && incoming.toSet() == columns.toSet()) {
+                "migration_schema"
+            }
+            val projection = incoming.joinToString(",") { name ->
+                val local = columns.single { it == name }
+                "`" + local.replace("`", "``") + "`"
+            }
+            projections[table] = projection
             require(sql.query("SELECT 1 FROM $table LIMIT 1").use { !it.moveToFirst() })
             val placeholders = columns.joinToString(",") { "?" }
-            sql.compileStatement("INSERT INTO $table VALUES ($placeholders)").use { stmt ->
+            sql.compileStatement("INSERT INTO $table ($projection) VALUES ($placeholders)").use { stmt ->
                 while (input.readBoolean()) {
                     for(i in 1..columns.size) when(input.readUnsignedByte()) {
                         Cursor.FIELD_TYPE_NULL -> stmt.bindNull(i)
@@ -100,7 +113,7 @@ internal object LedgerWire {
             override fun write(b: Int) {}
             override fun write(b: ByteArray, off:Int, len:Int) {}
         }
-        require(MessageDigest.isEqual(input.blob(), write(sql,discard)))
+        require(MessageDigest.isEqual(input.blob(), write(sql,discard,projections))) { "migration_digest" }
         require(input.read() == -1)
         report
     }

@@ -42,8 +42,16 @@ internal class Handoff(private val app:KapiApp) {
         message.value = ""
         scope.launch {
             try { lock.withLock { body() } }
-            catch (_:Exception) {
-                message.value = "未完成迁移。请保留两个应用，检查剩余空间并重试。原账本未删除。"
+            catch (e:Exception) {
+                val reason = when {
+                    e.message == "migration_schema" -> "新旧账本字段不一致，请检查两个版本。"
+                    e.message == "migration_digest" -> "迁入数据与原账本校验不一致。"
+                    e is android.database.sqlite.SQLiteFullException -> "设备空间不足。"
+                    e is SecurityException -> "请允许两个归账应用在本机互相访问。"
+                    e is IOException -> "传输中断，请打开旧版确认迁移状态。"
+                    else -> "迁移尚未完成，请重试。"
+                }
+                message.value = reason + "请保留两个应用，原账本未删除。"
             } finally { busy.value = false }
         }
     }
