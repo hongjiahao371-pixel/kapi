@@ -10,6 +10,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,26 +29,8 @@ import androidx.compose.ui.unit.sp
 internal fun PageHeader(title: String, onBack: (() -> Unit)? = null,
     close: Boolean = false, backDescription: String = "返回", modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null) {
-    if(onBack==null && trailing==null) {
-        Row(modifier.fillMaxWidth().height(72.dp).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text(title,style=MaterialTheme.typography.headlineMedium,fontSize=28.sp,
-                fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,color=Ink,
-                maxLines=1,overflow=TextOverflow.Ellipsis)
-        }
-        return
-    }
-    Row(modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        if (onBack == null) Spacer(Modifier.width(48.dp))
-        else AppIconButton(onClick = onBack) {
-            Icon(if (close) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = backDescription, tint = Ink)
-        }
-        Text(title, style = MaterialTheme.typography.titleLarge, color = Ink,
-            modifier = Modifier.weight(1f), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (trailing == null) Spacer(Modifier.width(48.dp))
-        else Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { trailing() }
-    }
+    KapiScreenTitle(title = title, onBack = onBack, close = close, backLabel = backDescription,
+        modifier = modifier) { trailing?.invoke() }
 }
 
 @Composable
@@ -53,7 +38,7 @@ internal fun DetailPage(title: String, onBack: () -> Unit, modifier: Modifier = 
     content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         PageHeader(title, onBack)
-        Column(Modifier.weight(1f).padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 16.dp),
+        Column(Modifier.weight(1f).padding(horizontal = KapiPageMargin).padding(top = 4.dp, bottom = 16.dp),
             content = content)
     }
 }
@@ -63,7 +48,7 @@ internal fun DetailPage(title: String, onBack: () -> Unit, modifier: Modifier = 
 internal fun SettingsPanel(modifier: Modifier = Modifier,
     spacing: androidx.compose.ui.unit.Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit) {
-    SurfaceCard(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
+    KapiPanel(modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(spacing), content = content)
     }
 }
@@ -93,8 +78,19 @@ internal fun SettingsChoiceRow(title: String, subtitle: String, selected: Boolea
 @Composable
 internal fun ExpandableHelp(title: String, content: @Composable () -> Unit) {
     var expanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    AppTextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp)) {
-        Text(if (expanded) "$title · 收起" else "$title  ›", style = MaterialTheme.typography.bodySmall)
+    val reduced = LocalKapiReducedMotion.current
+    val angle by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f,
+        tween(if (reduced) 0 else 220), label = "disclosure")
+    AppTextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        Icon(Icons.Filled.ExpandMore, if (expanded) "收起" else "展开",
+            Modifier.size(19.dp).graphicsLayer { rotationZ = angle })
     }
-    androidx.compose.animation.AnimatedVisibility(expanded) { Column { content() } }
+    androidx.compose.animation.AnimatedVisibility(expanded,
+        enter = androidx.compose.animation.expandVertically(tween(if (reduced) 0 else 240), expandFrom = Alignment.Top) +
+            androidx.compose.animation.fadeIn(tween(if (reduced) 0 else 180)),
+        exit = androidx.compose.animation.shrinkVertically(tween(if (reduced) 0 else 190), shrinkTowards = Alignment.Top) +
+            androidx.compose.animation.fadeOut(tween(if (reduced) 0 else 125))) {
+        Column(Modifier.fillMaxWidth().padding(bottom=8.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) { content() }
+    }
 }

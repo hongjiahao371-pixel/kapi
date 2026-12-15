@@ -40,7 +40,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.ripple.RippleAlpha
@@ -83,9 +82,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -127,7 +124,7 @@ internal fun kapiVisual(): KapiVisual = if (LocalKapiDark.current) KapiVisual(
     activeFill = Color(0xFFDDE9FD), dark = false,
 )
 
-private val LocalKapiReducedMotion = staticCompositionLocalOf { false }
+internal val LocalKapiReducedMotion = staticCompositionLocalOf { false }
 
 @Composable
 internal fun KapiMotionPolicy(content: @Composable () -> Unit) {
@@ -158,10 +155,17 @@ internal fun Modifier.kapiPanelSurface(prominent: Boolean = false, floating: Boo
     val v = kapiVisual()
     val shape = if (prominent || floating) KapiMajorShape else KapiPanelShape
     val drop = if (floating) 7.dp else if (prominent) 3.dp else 0.dp
+    val highlight = if (v.dark) Color(0xFF293D58) else Color(0xFFE8F1FF)
+    val face = when {
+        prominent -> Brush.linearGradient(listOf(highlight, v.surface, v.surface))
+        floating -> Brush.verticalGradient(listOf(v.surface, androidx.compose.ui.graphics.lerp(v.surface, highlight, .32f)))
+        else -> null
+    }
     return this.shadow(drop, shape, ambientColor = Color(0x2A19395E), spotColor = Color(0x3B19395E))
-        .clip(shape).background(v.surface)
-        .border(if (floating) 1.dp else .8.dp,
-            Brush.verticalGradient(listOf(if (v.dark) v.line else Color.White, v.line)), shape)
+        .clip(shape).then(if (face == null) Modifier.background(v.surface) else Modifier.background(face))
+        .border(if (floating || prominent) 1.dp else .6.dp,
+            Brush.verticalGradient(listOf(if (v.dark) v.line else Color.White,
+                v.line.copy(alpha = if (floating) .86f else .46f))), shape)
 }
 
 @Composable
@@ -211,7 +215,7 @@ internal fun KapiScreenTitle(
         Column(Modifier.weight(1f).then(titleAction), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.headlineMedium.copy(
-                fontSize = if (large) 21.sp else 26.sp, fontWeight = FontWeight.SemiBold),
+                fontSize = if (large) 21.sp else if (onBack != null) 22.sp else 26.sp, fontWeight = FontWeight.SemiBold),
                 color = v.ink, maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false).semantics { heading() })
                 if (onTitleClick != null) {
@@ -242,7 +246,7 @@ private val KapiGaussianLight = run {
 }
 
 /** Give pale controls headroom for the translucent white spot without a beveled rim. */
-private fun kapiMatteFace(face: Color) = lerp(face, Color(0xFFD6E0EA), .53f)
+private fun kapiMatteFace(face: Color) = lerp(face, Color(0xFFD6E0EA), .23f)
 
 /** Press feedback never owns activation; the existing Compose semantics and clicks do. */
 @Composable
@@ -472,24 +476,10 @@ internal fun KapiSegments(
     val reduced = LocalKapiReducedMotion.current
     val tint = if (v.dark) v.activeFill else v.surface
     val density = LocalDensity.current
-    val rowHeight = if (density.fontScale >= 1.55f) 61.dp else 50.dp
-    val type = MaterialTheme.typography.labelLarge
+    val rowHeight = if (density.fontScale >= 1.55f) 61.dp else 48.dp
+    val type = if (labels.size >= 4) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelLarge
     val normal = type.copy(fontWeight = FontWeight.Medium)
     val selectedType = type.copy(fontWeight = FontWeight.SemiBold)
-    val showDecorativeCheck = density.fontScale < 1.8f
-    val measurer = rememberTextMeasurer()
-    // Measured once for the current text styles and font scale, not during the animation.
-    val labelWidths = remember(labels, normal, selectedType, measurer, showDecorativeCheck) {
-        if (!showDecorativeCheck) emptyList() else labels.map { label ->
-            val input = AnnotatedString(label)
-            maxOf(
-                measurer.measure(input, style = normal, softWrap = false, maxLines = 1).size.width,
-                measurer.measure(input, style = selectedType, softWrap = false, maxLines = 1).size.width,
-            )
-        }
-    }
-    val checkSize = 15.dp
-    val checkGap = 4.dp
     val segmentShape = RoundedCornerShape(20.dp)
     KapiNativeIndication {
         BoxWithConstraints(modifier.fillMaxWidth().height(rowHeight).clip(KapiPrimaryActionShape)
@@ -501,7 +491,7 @@ internal fun KapiSegments(
             if (selectedIndex in labels.indices) {
                 Box(Modifier.offset(x = position).width(interval).fillMaxHeight().padding(3.dp)
                     .shadow(1.2.dp, segmentShape, ambientColor = Color(0x46163360), spotColor = Color(0x46163360))
-                    .clip(segmentShape).background(if (v.dark) tint else kapiMatteFace(tint))
+                    .clip(segmentShape).background(tint)
                     .border(.75.dp, if (v.dark) v.line else v.line.copy(alpha = .82f), segmentShape))
             }
             Row(Modifier.fillMaxSize().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -513,20 +503,8 @@ internal fun KapiSegments(
                         .selectable(selected = active, onClick = { onSelect(index) }, enabled = enabled,
                             role = Role.Tab, interactionSource = source, indication = ripple()),
                         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        // Keep text on the cell's centerline in both states. Omit the
-                        // decorative check (not the selected state) when it would cost a line.
-                        val keepCheckSpace = showDecorativeCheck && with(density) {
-                            labelWidths[index] + ((checkSize + checkGap) * 2 + 2.dp).roundToPx() <= interval.roundToPx()
-                        }
-                        if (keepCheckSpace) {
-                            Box(Modifier.size(checkSize), contentAlignment = Alignment.Center) {
-                                if (active) Icon(Icons.Filled.Check, contentDescription = null, tint = v.accent)
-                            }
-                            Spacer(Modifier.width(checkGap))
-                        }
                         Text(label, style = if (active) selectedType else normal, textAlign = TextAlign.Center,
                             color = if (!active) v.secondary else if (v.dark) v.ink else v.accent, maxLines = 2)
-                        if (keepCheckSpace) Spacer(Modifier.width(checkSize + checkGap))
                     }
                 }
             }
@@ -566,7 +544,7 @@ internal fun KapiVisualRow(
         onClick = onClick, color = Color.Transparent, shape = KapiActionShape, interactionSource = source,
         modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).kapiControlFeedback(source),
     ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
             leading?.invoke()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

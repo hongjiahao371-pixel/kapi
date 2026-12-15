@@ -94,8 +94,8 @@ class LedgerDeletionUiTest {
 
     @Test fun singleDeletionStillWorksThroughEditDialog() = runBlocking {
         tap("删除验证1")
-        awaitText("删除")
-        tap("删除")
+        awaitText("删除这笔账单")
+        tap("删除这笔账单")
         awaitText("删除这笔？")
         tap("删除")
         awaitCondition { container.db.txnDao().byId(ids[0])?.deleted == true }

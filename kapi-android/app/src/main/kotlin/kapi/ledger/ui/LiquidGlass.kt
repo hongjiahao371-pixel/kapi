@@ -124,7 +124,7 @@ fun LiquidBackground(
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(modifier.fillMaxSize().drawWithCache {
-        val base = if (dark) Color(0xFF12151B) else Color(0xFFF4F5F7)
+        val base = if (dark) Color(0xFF111620) else Color(0xFFEEF2F9)
         val warm = Brush.radialGradient(
             listOf(Color(0xFFEAE5DF).copy(alpha = if (dark) 0.03f else 0.12f), Color.Transparent),
             center = Offset(-size.width * 0.12f, size.height * 0.22f), radius = size.width * 0.90f,
@@ -147,7 +147,7 @@ fun SurfaceCard(
 ) {
     Box(
         modifier.clip(shape)
-            .background(if (dark) Color(0xFF282D35).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.90f)),
+            .background(if (dark) Color(0xFF1F2836) else Color(0xFFFCFDFF)),
         content = content,
     )
 }
@@ -189,7 +189,7 @@ fun Modifier.glassClickable(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        if (pressed && enabled) pressedScale else 1f,
+        if (pressed && enabled && !LocalKapiReducedMotion.current) pressedScale else 1f,
         spring(dampingRatio = 0.74f, stiffness = 520f),
         label = "pressScale",
     )

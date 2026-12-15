@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -35,7 +36,16 @@ import kapi.ledger.AppContainer
 import kapi.core.finance.Analytics
 import kapi.core.finance.Finance
 import kapi.core.finance.MerchantEntry
-import kapi.core.llm.Money
+import kapi.core.finance.Totals
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import kapi.ledger.data.LedgerRepository
 import kapi.ledger.data.financeEntry
 import kapi.core.sync.SyncNamespace
@@ -284,6 +294,7 @@ fun AdvancedStatsScreen(container: AppContainer,onDone: () -> Unit,onOpenPro: ()
         value=null;if(pro.enabled) value=withContext(Dispatchers.Default) { Analytics.month(entries,month,today,zone) }
     }
     val monthly by produceState<List<kapi.core.finance.Totals>>(emptyList(),entries,month.year,pro.enabled) {
+        value=emptyList()
         value=if(pro.enabled) withContext(Dispatchers.Default) { Analytics.year(entries.map { it.entry },month.year,zone) } else emptyList()
     }
     val assetTrend by produceState<List<Triple<String,Long?,Int>>>(emptyList(),accounts,all,pro.enabled) {
@@ -301,39 +312,60 @@ fun AdvancedStatsScreen(container: AppContainer,onDone: () -> Unit,onOpenPro: ()
     val save=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> val token=report;report=null
         if(token!=null) scope.launch { if(uri==null) PendingDocumentExport.discard(context,token) else message=runCatching { PendingDocumentExport.write(context,token,uri);"年度报告已保存" }.getOrElse {"保存失败：${it.message}"} }
     }
-    KapiFinanceDetail("高级统计与年度报告",onDone,subtitle="查看同比、环比和年度走势") {
+    KapiFinanceDetail("高级统计与年度报告",onDone) {
         if(!pro.enabled) { ProGate(onOpenPro);return@KapiFinanceDetail }
         LazyColumn(contentPadding=PaddingValues(bottom=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             item { FinancePanel(spacing=8.dp) {
-                Text(books.firstOrNull { it.id==selected }?.name ?: "当前账本",style=MaterialTheme.typography.titleMedium)
-                Text(month.toString(),style=MaterialTheme.typography.titleLarge)
-                FinanceMetricPair(
-                    first={ KapiVisualAction(tone=KapiActionTone.Utility,onClick={offset--}) { Text("上个月") } },
-                    second={ KapiVisualAction(tone=KapiActionTone.Utility,enabled=offset<0,onClick={offset++}) { Text("下个月") } },
-                )
-                Text(if(month==YearMonth.from(today)) "截至今天，与上月、去年同月的相同天数比较" else "历史月份按完整月份比较，较短月份取其实际天数",color=InkSoft,style=MaterialTheme.typography.bodySmall)
+                Text(books.firstOrNull { it.id==selected }?.name ?: "当前账本",
+                    style=MaterialTheme.typography.labelLarge, color=InkSoft)
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    KapiTapSurface({offset--}, Modifier.size(48.dp), fill=kapiVisual().raised) {
+                        Icon(Icons.Filled.ChevronLeft,"上个月")
+                    }
+                    Text("${month.year}年${month.monthValue}月",modifier=Modifier.weight(1f),
+                        style=MaterialTheme.typography.titleMedium,textAlign=TextAlign.Center)
+                    KapiTapSurface({offset++}, Modifier.size(48.dp), enabled=offset<0, fill=kapiVisual().raised) {
+                        Icon(Icons.Filled.ChevronRight,"下个月",tint=if(offset<0) Ink else InkFaint)
+                    }
+                }
+                Text(if(month==YearMonth.from(today)) "截至今天，与上月及去年同月的同期比较" else "按完整月份比较",
+                    color=InkSoft,style=MaterialTheme.typography.bodySmall)
             } }
             val i=insight
             if(i==null) item { Text("正在计算…",color=InkSoft) }
             else {
-                item { FinancePanel(spacing=8.dp) {
-                    Text("净支出",color=InkSoft);Text("¥"+Money.toYuanDisplay(i.current.expense),style=MoneyLarge,color=ExpenseRed)
-                    Text("收入 ¥${Money.toYuanDisplay(i.current.income)} · 结余 ¥${Money.toYuanDisplay(i.current.balance)}")
-                    Text("支出环比："+(Analytics.percentage(i.current.expense,i.previous.expense) ?: "上期无正支出，无法计算"))
-                    Text("支出同比："+(Analytics.percentage(i.current.expense,i.lastYear.expense) ?: "去年同期无正支出，无法计算"))
-                    Text("${i.count} 笔收支；转账不计收支，关联退款抵减到账月份的支出。",color=InkSoft,style=MaterialTheme.typography.bodySmall)
+                item { FinancePanel(prominent=true,spacing=12.dp) {
+                    Column {
+                        Text("净支出 · ${i.count} 笔收支",color=InkSoft,style=MaterialTheme.typography.labelLarge)
+                        Text(ledgerCurrencyAmount(i.current.expense),style=MoneyLarge,color=Ink)
+                    }
+                    FinanceMetricPair(
+                        first={ FinanceMetric("收入",ledgerCurrencyAmount(i.current.income),IncomeGreen) },
+                        second={ FinanceMetric("结余",ledgerCurrencyAmount(i.current.balance)) })
+                    HorizontalDivider(color=kapiVisual().line)
+                    FinanceMetricPair(
+                        first={ FinanceMetric("支出环比",Analytics.percentage(i.current.expense,i.previous.expense) ?: "—") },
+                        second={ FinanceMetric("支出同比",Analytics.percentage(i.current.expense,i.lastYear.expense) ?: "—") })
+                    if (i.previous.expense<=0 || i.lastYear.expense<=0)
+                        Text("— 表示对比期净支出不大于零",color=InkSoft,style=MaterialTheme.typography.bodySmall)
+                    Text("转账不计收支，关联退款冲减到账月份的支出。",color=InkSoft,style=MaterialTheme.typography.bodySmall)
                 } }
-                item { FinancePanel(spacing=10.dp) {
+                item { FinancePanel(spacing=14.dp) {
                     Text("商户净支出排行",style=MaterialTheme.typography.titleMedium)
-                    if(i.merchants.isEmpty()) Text("这个月份暂无正支出的商户",color=InkSoft)
-                    i.merchants.take(10).forEachIndexed { n,m -> Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { Text("${n+1}. ${m.name}",modifier=Modifier.weight(1f));Text("¥"+Money.toYuanDisplay(m.minor),color=ExpenseRed) } }
+                    if(i.merchants.isEmpty()) Text("本月暂无净支出为正的商户",color=InkSoft)
+                    i.merchants.take(10).forEachIndexed { n,m ->
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Text((n+1).toString(),color=if(n<3) kapiVisual().accent else InkSoft,
+                                style=MaterialTheme.typography.labelLarge,modifier=Modifier.widthIn(min=20.dp))
+                            Text(m.name,modifier=Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis)
+                            Text(ledgerCurrencyAmount(m.minor),style=MoneyMedium)
+                        }
+                    }
                 } }
             }
-            item { FinancePanel(spacing=8.dp) {
-                Text("${month.year} 年收支走势",style=MaterialTheme.typography.titleMedium)
-                Text("每月净支出 · 结余",color=InkSoft)
-                InsightLine(monthly.map {it.expense})
-                monthly.forEachIndexed { n,t -> Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {Text("${n+1}月");Text("¥${Money.toYuanDisplay(t.expense)}  ·  ¥${Money.toYuanDisplay(t.balance)}") } }
+            item { FinancePanel(spacing=12.dp) {
+                AnnualBreakdown(month.year,monthly)
                 KapiVisualAction(tone=KapiActionTone.Primary,enabled=!exporting && report==null,onClick={scope.launch {exporting=true;runCatching {
                     val text=withContext(Dispatchers.Default) {Analytics.annualCsv(entries,month.year,books.firstOrNull {it.id==selected}?.name ?: "账本",zone)}
                     report=PendingDocumentExport.stage(context,text);save.launch("归账-${month.year}-年度报告.csv")
@@ -345,7 +377,7 @@ fun AdvancedStatsScreen(container: AppContainer,onDone: () -> Unit,onOpenPro: ()
                 if(accounts.none { !it.deleted && it.includeNetAssets && it.currency=="CNY" && it.kind!="VIRTUAL" && it.balanceAsOf!=null }) Text("先在资产与余额里设置期初余额，即可计算趋势。",color=InkSoft)
                 else { InsightLine(assetTrend.map {it.second})
                 assetTrend.forEach { (label,total,count) ->
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {Text(label);Text(if(total==null) "未校准" else "¥${Money.toYuanDisplay(total)} · ${count}账户")}
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {Text(label);Text(if(total==null) "未校准" else "¥${ledgerGroupedYuan(total)} · ${count}账户")}
                 }
                 }
             } }
@@ -493,20 +525,109 @@ fun NasManagementScreen(container: AppContainer, onDone: () -> Unit, onOpenPro: 
 }
 
 @Composable
-private fun InsightLine(values: List<Long?>) {
-    val color=Brand
-    Canvas(Modifier.fillMaxWidth().height(120.dp).padding(vertical=12.dp)) {
-        val present=values.filterNotNull();if(present.isEmpty()) return@Canvas
-        val low=present.min();val high=present.max()
-        val span=java.math.BigDecimal.valueOf(high).subtract(java.math.BigDecimal.valueOf(low))
-        var previous=false;val path=Path()
-        values.forEachIndexed {index,value ->
-            if(value==null) {previous=false;return@forEachIndexed}
-            val fraction=if(span.signum()==0) .5f else java.math.BigDecimal.valueOf(value).subtract(java.math.BigDecimal.valueOf(low)).divide(span,java.math.MathContext.DECIMAL64).toFloat()
-            val x=size.width*index/(values.size-1).coerceAtLeast(1);val y=size.height*(1-fraction)
-            if(previous) path.lineTo(x,y) else path.moveTo(x,y)
-            drawCircle(color,3.dp.toPx(),androidx.compose.ui.geometry.Offset(x,y));previous=true
+internal fun AnnualBreakdown(year: Int, monthly: List<Totals>) {
+    val labels = listOf("净支出", "结余")
+    var selectedMetric by rememberSaveable(year) { mutableIntStateOf(0) }
+    val v = kapiVisual()
+    Text("$year 年收支趋势", style = MaterialTheme.typography.titleMedium)
+    if (monthly.size != 12) {
+        Text("正在汇总各月收支…", color = v.secondary)
+        return
+    }
+    KapiSegments(labels, selectedMetric, { selectedMetric = it })
+    val values = remember(monthly, selectedMetric) {
+        monthly.map { if (selectedMetric == 0) it.expense else it.balance }
+    }
+    InsightLine(values, "$year 年每月${labels[selectedMetric]}")
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val longest = monthly.maxOf { maxOf(ledgerGroupedYuan(it.expense).length, ledgerGroupedYuan(it.balance).length) }
+        val stacked = maxWidth.value < (68 + 17 * longest) * density.fontScale || density.fontScale >= 1.4f
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!stacked) Row(Modifier.fillMaxWidth()) {
+                Text("月份", Modifier.width(48.dp), style=MaterialTheme.typography.labelMedium,color=v.secondary)
+                labels.forEachIndexed { index, label ->
+                    Text(label+"（元）", Modifier.weight(1f), textAlign=TextAlign.End,
+                        style=MaterialTheme.typography.labelMedium,color=if (selectedMetric==index) v.accent else v.secondary)
+                }
+            }
+            monthly.forEachIndexed { n,t ->
+                val month = "${n+1}月"
+                if (stacked) {
+                    Text(month, style = MaterialTheme.typography.titleSmall)
+                    listOf(t.expense,t.balance).forEachIndexed { index, value ->
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(labels[index],color=v.secondary,style=MaterialTheme.typography.bodySmall)
+                            Text(ledgerCurrencyAmount(value),Modifier.weight(1f),textAlign=TextAlign.End,
+                                style=MoneyMedium,color=if(index==selectedMetric) v.accent else v.ink)
+                        }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        Text(month,Modifier.width(48.dp),color=v.secondary,style=MaterialTheme.typography.bodyMedium)
+                        listOf(t.expense,t.balance).forEachIndexed { index, value ->
+                            Text(ledgerGroupedYuan(value),Modifier.weight(1f),textAlign=TextAlign.End,
+                                style=MoneyMedium.copy(fontSize=14.sp,fontFeatureSettings="tnum",
+                                    fontWeight=if(index==selectedMetric) FontWeight.SemiBold else FontWeight.Normal),
+                                color=if(index==selectedMetric) v.accent else v.ink)
+                        }
+                    }
+                }
+            }
         }
-        drawPath(path,color,style=Stroke(width=2.dp.toPx()))
+    }
+}
+
+@Composable
+private fun InsightLine(values: List<Long?>, description: String = "已校准账户净资产趋势") {
+    val v = kapiVisual()
+    val reduced = LocalKapiReducedMotion.current
+    val reveal = remember(values, description, reduced) { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(reveal) { if (!reduced) reveal.animateTo(1f,tween(320)) }
+    val (fractions, zero) = remember(values) {
+        val present = values.filterNotNull()
+        val low = present.minOrNull()?.toBigDecimal() ?: java.math.BigDecimal.ZERO
+        val span = (present.maxOrNull()?.toBigDecimal() ?: low) - low
+        fun fraction(value: Long) = if (span.signum()==0) .5f
+            else (value.toBigDecimal()-low).divide(span,java.math.MathContext.DECIMAL64).toFloat()
+        values.map { it?.let(::fraction) } to
+            if (present.any { it < 0 } && present.any { it > 0 }) fraction(0) else null
+    }
+    Canvas(Modifier.fillMaxWidth().height(116.dp).padding(vertical=10.dp,horizontal=5.dp)
+        .semantics { contentDescription = description }) {
+        val step = size.width/(values.size-1).coerceAtLeast(1)
+        for (i in 0..2) {
+            val y = i*size.height/2
+            drawLine(v.line.copy(alpha=.6f),androidx.compose.ui.geometry.Offset(0f,y),
+                androidx.compose.ui.geometry.Offset(size.width,y),1.dp.toPx())
+        }
+        zero?.let {
+            val y=size.height*(1-it)
+            drawLine(v.secondary.copy(alpha=.65f),androidx.compose.ui.geometry.Offset(0f,y),
+                androidx.compose.ui.geometry.Offset(size.width,y),1.dp.toPx(),
+                pathEffect=androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(),4.dp.toPx())))
+        }
+        val path=Path()
+        val radius=3.dp.toPx()
+        clipRect(left=-radius, top=-radius, right=(size.width+radius)*reveal.value,bottom=size.height+radius) {
+            fractions.forEachIndexed { index, fraction ->
+                if (fraction==null) return@forEachIndexed
+                val x=step*index
+                val y=size.height*(1-fraction)
+                if (fractions.getOrNull(index-1)!=null) path.lineTo(x,y) else path.moveTo(x,y)
+                drawCircle(v.accent,radius,androidx.compose.ui.geometry.Offset(x,y))
+            }
+            drawPath(path,v.accent,style=Stroke(width=2.dp.toPx()))
+        }
+    }
+    if (values.size == 12) BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val tick = if (LocalDensity.current.fontScale > 1.3f) 46.dp else 34.dp
+        val width = maxWidth
+        val labels = if (LocalDensity.current.fontScale > 1.3f) listOf(1, 6, 12) else listOf(1,4,7,10,12)
+        labels.forEach { n ->
+            val x = (5.dp + (width - 10.dp) * ((n-1)/11f) - tick/2).coerceIn(0.dp,(width-tick).coerceAtLeast(0.dp))
+            Text("${n}月", Modifier.offset(x=x).width(tick), style=MaterialTheme.typography.labelSmall,
+                textAlign=when (n) { 1 -> TextAlign.Start; 12 -> TextAlign.End; else -> TextAlign.Center },color=v.secondary)
+        }
     }
 }

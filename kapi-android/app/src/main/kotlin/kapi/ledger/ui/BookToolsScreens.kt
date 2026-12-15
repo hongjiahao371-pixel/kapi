@@ -319,7 +319,7 @@ fun BillReviewScreen(
     val visible=remember(all,query,filter,from,to,names,accountNames,dateError) { all.filter { t ->
         val day=java.time.Instant.ofEpochMilli(t.occurredAt).atZone(ZoneId.systemDefault()).toLocalDate().toString()
         val match=LedgerSearch.matchesText(t,query,names[t.categoryId],accountNames[t.accountId])
-        match && (dateError.isNotEmpty() || ((from.isBlank() || day>=from.trim()) && (to.isBlank() || day<=to.trim()))) && when(filter) {
+        match && dateError.isEmpty() && ((from.isBlank() || day>=from.trim()) && (to.isBlank() || day<=to.trim())) && when(filter) {
             "未分类" -> LedgerSearch.Kind.UNCATEGORIZED.matches(t,names[t.categoryId])
             "疑似重复" -> t.id in duplicateIds
             "支出" -> LedgerSearch.Kind.EXPENSE.matches(t,names[t.categoryId])
@@ -333,34 +333,46 @@ fun BillReviewScreen(
             val bookName = books.firstOrNull { it.id == activeLedger && !it.deleted }?.name ?: "当前账本"
             Text("$bookName · 不限月份，可按日期缩小范围", color = InkSoft, style = MaterialTheme.typography.bodySmall)
         }
-        FormField(query, { query = it }, shape = MaterialTheme.shapes.medium,
+        FormField(query, { query = it; selected = emptySet() }, shape = MaterialTheme.shapes.medium,
             label = { Text("搜索商户、备注、分类、账户") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-            trailingIcon = if (showLedgerContext && query.isNotBlank()) ({
+            trailingIcon = if (query.isNotBlank()) ({
                 KapiIconAction(onClick = { query = ""; selected = emptySet() }) {
                     Icon(Icons.Filled.Close, contentDescription = "清除历史流水搜索", tint = kapiVisual().secondary)
                 }
             }) else null,
         )
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            FormField(from,{from=it},shape=MaterialTheme.shapes.medium,label={Text("起始日期")},placeholder={Text("YYYY-MM-DD")},modifier=Modifier.weight(1f),singleLine=true)
-            FormField(to,{to=it},shape=MaterialTheme.shapes.medium,label={Text("结束日期")},placeholder={Text("YYYY-MM-DD")},modifier=Modifier.weight(1f),singleLine=true)
+        val results = androidx.compose.foundation.lazy.rememberLazyListState()
+        androidx.compose.runtime.LaunchedEffect(query, from, to, filter, activeLedger) {
+            results.scrollToItem(0)
         }
-        if(dateError.isNotEmpty()) Text(dateError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            listOf("全部","未分类","疑似重复","支出","收入","退款").forEach { mode ->
-                ChoiceChip(selected=filter==mode,onClick={filter=mode;selected=emptySet()},
-                    label={Text(mode)},shape=MaterialTheme.shapes.small)
+        LazyColumn(state = results, verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        FormField(from,{from=it; selected=emptySet()},shape=MaterialTheme.shapes.medium,label={Text("起始日期")},placeholder={Text("YYYY-MM-DD")},modifier=Modifier.weight(1f),singleLine=true)
+                        FormField(to,{to=it; selected=emptySet()},shape=MaterialTheme.shapes.medium,label={Text("结束日期")},placeholder={Text("YYYY-MM-DD")},modifier=Modifier.weight(1f),singleLine=true)
+                    }
+                    if(dateError.isNotEmpty()) Text(dateError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        listOf("全部","未分类","疑似重复","支出","收入","退款").forEach { mode ->
+                            ChoiceChip(selected=filter==mode,onClick={filter=mode;selected=emptySet()},
+                                label={Text(mode)},shape=MaterialTheme.shapes.small)
+                        }
+                    }
+                    Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("${visible.size} 笔 · 已选 ${selected.size}",modifier=Modifier.weight(1f))
+                        AppTextButton(onClick={selected=visible.filter { it.toAccountId==null && it.refundOfId==null }.map { it.id }.toSet()}){Text("全选")}
+                        AppTextButton(enabled=selected.isNotEmpty(),onClick={if(selected.size>1 && !container.proStore.allows("bulk_organize")) message="批量整理需要 Pro，仍可单笔修改和导出" else {choosing=true;batchQuery=""}}){Text("批量分类")}
+                    }
+                    if(pro.enabled && books.size>1) AppTextButton(enabled=selected.isNotEmpty(),onClick={movingBooks=true}) {Text("移动到其他账本")}
+                    if(message.isNotEmpty()) Text(message,color=MaterialTheme.colorScheme.primary)
+                    if(filter=="疑似重复") Text("同商户、同金额、同一分钟是核对线索；可能是两次真实消费，不会自动删除。",style=MaterialTheme.typography.bodySmall)
+                }
             }
-        }
-        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-            Text("${visible.size} 笔 · 已选 ${selected.size}",modifier=Modifier.weight(1f))
-            AppTextButton(onClick={selected=visible.filter { it.toAccountId==null && it.refundOfId==null }.map { it.id }.toSet()}){Text("全选")}
-            AppTextButton(enabled=selected.isNotEmpty(),onClick={if(selected.size>1 && !container.proStore.allows("bulk_organize")) message="批量整理需要 Pro，仍可单笔修改和导出" else {choosing=true;batchQuery=""}}){Text("批量分类")}
-        }
-        if(pro.enabled && books.size>1) AppTextButton(enabled=selected.isNotEmpty(),onClick={movingBooks=true}) {Text("移动到其他账本")}
-        if(message.isNotEmpty()) Text(message,color=MaterialTheme.colorScheme.primary)
-        if(filter=="疑似重复") Text("同商户、同金额、同一分钟是核对线索；可能是两次真实消费，不会自动删除。",style=MaterialTheme.typography.bodySmall)
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.weight(1f)) {
+            if (visible.isEmpty() && dateError.isEmpty()) item {
+                FinanceEmpty("没有匹配的流水", "试试其他关键词，或调整日期和筛选条件。")
+            }
             items(visible,key={it.id}) { txn -> ToolCard {
                 Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                     Checkbox(txn.id in selected,enabled=txn.toAccountId==null && txn.refundOfId==null,onCheckedChange={checked -> selected=if(checked) selected+txn.id else selected-txn.id})

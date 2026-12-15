@@ -33,6 +33,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.semantics.heading
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.FactCheck
@@ -148,6 +160,7 @@ fun SyncSettingsScreen(
     draftCount: Int = 0,
     // 切换一级页面时保留设置页的滚动位置。
     scrollState: ScrollState = rememberScrollState(),
+    scrollTail: androidx.compose.ui.unit.Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val visual=kapiVisual()
@@ -179,7 +192,7 @@ fun SyncSettingsScreen(
                 // alone still lets rows render behind it while scrolling.
                 Column(Modifier.weight(1f).padding(bottom=contentPadding.calculateBottomPadding())
                     .clipToBounds().verticalScroll(scrollState).testTag("settings.rows")
-                    .padding(horizontal=KapiPageMargin,vertical=8.dp)) {
+                    .padding(horizontal=KapiPageMargin).padding(bottom=12.dp + scrollTail)) {
                     when (detail) {
                         "自动记账" -> autoBookStore?.let { AutoBookSection(it, onOpenDrafts, draftCount) }
                         "诊断与反馈" -> DiagnosticsSection()
@@ -222,21 +235,26 @@ fun SyncSettingsScreen(
                             }
                         }
                         else -> {
-                            SettingsGroup("常用入口") {
-                                if (autoBookStore!=null) SettingsEntry(Icons.Outlined.Visibility,"自动记账",when {
-                                    !autoBookStore.accessibilityEnabled -> "已暂停"
-                                    autoPermissions.accessibilityLive -> "已开启 · 读屏已连接"
-                                    else -> "${autoPermissions.label} · 检查读屏与截图权限"
-                                }) {onOpenDetail("自动记账")}
-                                SettingsEntry(Icons.Filled.FactCheck,"待确认账单",
-                                    if(draftCount==0)"暂无待确认" else "$draftCount 笔待核对",onOpenDrafts)
-                                SettingsEntry(Icons.Filled.Sync,"NAS 同步",
-                                    if(state.isPaired)syncStatusLine(state,busy) else "未连接 · 仅本机") {onOpenDetail("NAS 同步")}
-                            }
+                            SettingsCaption("常用入口", first = true)
+                            val shortcuts = listOfNotNull(
+                                if (autoBookStore == null) null else SettingsShortcut(Icons.Outlined.Visibility, "自动记账",
+                                    when {
+                                        !autoBookStore.accessibilityEnabled -> "已暂停"
+                                        autoPermissions.accessibilityLive -> "已开启"
+                                        else -> autoPermissions.label
+                                    }, Color(0xFF326BDE)) { onOpenDetail("自动记账") },
+                                SettingsShortcut(Icons.Filled.Inbox, "待确认账单",
+                                    if (draftCount == 0) "暂无待确认" else "$draftCount 笔待核对",
+                                    Color(0xFFE18B32), onOpenDrafts),
+                                SettingsShortcut(Icons.Filled.Sync, "NAS 同步",
+                                    if (state.isPaired) syncStatusLine(state,busy) else "仅本机",
+                                    Color(0xFF199B83)) { onOpenDetail("NAS 同步") },
+                            )
+                            ShortcutPanel(shortcuts)
                             SettingsGroup("记账方式") {
                                 SettingsEntry(Icons.Filled.Rule,"分类规则","商户归类 · 自定义规则",onOpenRules)
                                 SettingsEntry(Icons.Filled.FactCheck,"账单整理与对账","批量分类 · 查重 · 退款关联",onOpenReview)
-                                SettingsEntry(Icons.Filled.Event,"周期账单提醒","订阅 · 房租 · 还款",onOpenRecurring)
+                                SettingsEntry(Icons.Filled.Event,"周期账单提醒",null,onOpenRecurring)
                                 SettingsEntry(Icons.Filled.Psychology,"大模型识别",when {
                                     llm?.isConfigured!=true -> "未配置 · 仍可使用本地规则"
                                     llm?.isLocalEndpoint()==true -> "已配置 · 本地端点"
@@ -244,24 +262,24 @@ fun SyncSettingsScreen(
                                 },onOpenLlmSettings)
                             }
                             SettingsGroup("账本和账户") {
-                                SettingsEntry(Icons.Filled.Book,"账本管理","创建、切换和整理账本",onOpenBooks)
-                                SettingsEntry(Icons.Filled.AccountBalanceWallet,"账户管理","现金 · 银行卡 · 支付账户",onOpenAccounts)
-                                SettingsEntry(Icons.Filled.Book,"家庭账本","共享家庭开支，不会自动分享个人账单") {onOpenDetail("家庭账本")}
-                                SettingsEntry(Icons.Filled.Savings,"预算管理","月预算 · 分类额度",onOpenBudget)
-                                SettingsEntry(Icons.Filled.AccountBalanceWallet,"资产与余额","期初余额 · 资产负债",onOpenAssets)
+                                SettingsEntry(Icons.Filled.Book,"账本管理",null,onOpenBooks)
+                                SettingsEntry(Icons.Filled.AccountBalanceWallet,"账户管理",null,onOpenAccounts)
+                                SettingsEntry(Icons.Filled.Groups,"家庭账本","共享家庭开支，不会自动分享个人账单") {onOpenDetail("家庭账本")}
+                                SettingsEntry(Icons.Filled.Savings,"预算管理",null,onOpenBudget)
+                                SettingsEntry(Icons.Filled.AccountBalance,"资产与余额","期初余额 · 资产负债",onOpenAssets)
                             }
                             SettingsGroup("同步与隐私") {
                                 SettingsEntry(Icons.Filled.Lock,"隐私与权限","隐私政策 · 权限说明 · SDK 清单",onOpenPrivacy)
                                 if(transfer!=null) SettingsEntry(Icons.Filled.ImportExport,"导入与导出",
                                     "微信 / 支付宝 · 银行 · 其他账本") {onOpenDetail("导入与导出")}
-                                SettingsEntry(Icons.Filled.Backup,"完整备份与恢复","账单与设置一起备份",onOpenBackup)
+                                SettingsEntry(Icons.Filled.Backup,"完整备份与恢复",null,onOpenBackup)
                                 SettingsEntry(Icons.Filled.Dns,"NAS 管理","快照 · 完整备份 · 网页面板",onOpenNasManagement)
-                                SettingsEntry(Icons.Filled.Assessment,"诊断与反馈","导出日志 · 按需记录识别现场") {onOpenDetail("诊断与反馈")}
+                                SettingsEntry(Icons.Filled.BugReport,"诊断与反馈","导出日志 · 按需记录识别现场") {onOpenDetail("诊断与反馈")}
                             }
                             SettingsGroup("统计和扩展") {
-                                SettingsEntry(Icons.Filled.TrendingUp,"投资持仓","基金 · 股票 · 每日行情",onOpenInvestment)
-                                SettingsEntry(Icons.Filled.Assessment,"高级统计与年度报告","同比环比 · 商户排行 · 年度报告",onOpenAdvanced)
-                                SettingsEntry(Icons.Filled.Psychology,"归账 Pro",
+                                SettingsEntry(Icons.Filled.TrendingUp,"投资持仓","股票 · ETF · 基金 · 逆回购",onOpenInvestment)
+                                SettingsEntry(Icons.Filled.PieChart,"高级统计与年度报告","同比环比 · 商户排行 · 年度报告",onOpenAdvanced)
+                                SettingsEntry(Icons.Filled.WorkspacePremium,"归账 Pro",
                                     if(pro.enabled || pro.validUntil>0)pro.source else "权益 · 购买与恢复",onOpenPro)
                             }
                             Text("版本 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）", color = visual.secondary,
@@ -299,31 +317,80 @@ fun SyncSettingsScreen(
     }
 }
 
+private data class SettingsShortcut(
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val label: String, val status: String, val tint: Color, val open: () -> Unit,
+)
+
 @Composable
-private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    KapiSectionHeading(title=title,modifier=Modifier.padding(start=4.dp,top=18.dp,bottom=8.dp))
-    KapiPanel(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(vertical=4.dp),content=content)
+private fun SettingsCaption(title: String, first: Boolean = false) {
+    Text(title, style = MaterialTheme.typography.labelLarge, color = kapiVisual().secondary,
+        modifier = Modifier.padding(start = 8.dp, top = if (first) 4.dp else 20.dp, bottom = 8.dp)
+            .semantics { heading() })
+}
+
+@Composable
+private fun ShortcutPanel(shortcuts: List<SettingsShortcut>) {
+    val v = kapiVisual()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 318.dp || LocalDensity.current.fontScale > 1.25f ||
+            shortcuts.any { it.status.length > 9 }) {
+            SettingsPanel {
+                shortcuts.forEach { item ->
+                    KapiVisualRow(item.label, item.status, item.open, leading = { SettingsGlyph(item.icon, item.tint) })
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                shortcuts.forEach { item ->
+                    KapiTapSurface(item.open, Modifier.weight(1f).fillMaxHeight(), shape = KapiPanelShape,
+                        fill = Color.Transparent) {
+                        Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+                            androidx.compose.ui.graphics.lerp(v.surface, item.tint, if (v.dark) .22f else .105f), v.surface)))
+                            .padding(vertical = 14.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SettingsGlyph(item.icon, item.tint)
+                            Text(item.label, color = v.ink, style = MaterialTheme.typography.labelLarge)
+                            Text(item.status, color = v.secondary, style = MaterialTheme.typography.bodySmall,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-/** 分组列表只显示状态和入口；解释与操作进入详情，避免首屏充满按钮。 */
 @Composable
-private fun SettingsEntry(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-) {
-    val visual=kapiVisual()
-    KapiVisualRow(title=title,subtitle=subtitle,onClick=onClick,leading={
-        Box(Modifier.size(32.dp).clip(CircleShape).background(visual.activeFill),
-            contentAlignment=Alignment.Center) {
-            Icon(icon,contentDescription=null,tint=visual.accent,modifier=Modifier.size(17.dp))
-        }
-    })
+private fun SettingsGlyph(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color) {
+    val dark = kapiVisual().dark
+    val ink = androidx.compose.ui.graphics.lerp(tint, if (dark) Color.White else Color.Black, if (dark) .5f else .19f)
+    Box(Modifier.size(32.dp).background(tint.copy(alpha = if (dark) .20f else .105f), RoundedCornerShape(11.dp)),
+        contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = ink, modifier = Modifier.size(19.dp))
+    }
 }
 
+@Composable
+private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    SettingsCaption(title)
+    KapiPanel(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), content = content)
+    }
+}
+
+@Composable
+private fun SettingsEntry(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String,
+    subtitle: String?, onClick: () -> Unit) {
+    val tint = when (icon) {
+        Icons.Filled.Event, Icons.Filled.Savings, Icons.Filled.WorkspacePremium -> Color(0xFFDB8533)
+        Icons.Filled.Groups, Icons.Filled.FactCheck, Icons.Filled.TrendingUp, Icons.Filled.Backup -> Color(0xFF159480)
+        Icons.Filled.Psychology, Icons.Filled.PieChart, Icons.Filled.AccountBalance -> Color(0xFF7863CF)
+        Icons.Filled.Lock, Icons.Filled.BugReport, Icons.Filled.Dns -> Color(0xFF54708E)
+        else -> Color(0xFF386FD3)
+    }
+    KapiVisualRow(title, subtitle, onClick, leading = { SettingsGlyph(icon, tint) })
+}
 
 private fun syncStatusLine(state: LedgerUiState, busy: Boolean): String = when {
     busy -> "正在同步…"

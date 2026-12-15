@@ -429,7 +429,7 @@ fun AddTransactionScreen(
                         val parent=visibleCategories.firstOrNull {it.id==c.parentId}
                         if(parent!=null) parent.name+" / "+c.name else c.name
                     }
-                    FlowFormRow("分类",selectedPath ?: "未选择",null) {showCategoryPicker=true}
+                    FlowFormRow("分类",selectedPath ?: "未选择",null, category=selectedCat) {showCategoryPicker=true}
                 }
             }
             }
@@ -716,6 +716,7 @@ private fun FlowShortcut(title:String,modifier:Modifier=Modifier,quiet:Boolean=f
 @Composable
 private fun FlowFormRow(
     title:String,detail:String,action:String?,titleModifier:Modifier=Modifier,
+    category:kapi.ledger.data.CategoryEntity?=null,
     onClick:(()->Unit)?=null,
 ) {
     val tones=kapiVisual()
@@ -729,6 +730,7 @@ private fun FlowFormRow(
             Text(detail,style=MaterialTheme.typography.bodySmall,color=tones.secondary)
             if(stackAction) Text(requireNotNull(action),style=MaterialTheme.typography.labelMedium,color=tones.accent)
         }
+        if(category!=null) CategoryArtwork(category.name, category.icon, size=26.dp)
         if(action!=null && !stackAction) Text(action,style=MaterialTheme.typography.labelMedium,color=tones.accent)
         if(onClick!=null)Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,contentDescription=null,
             tint=tones.secondary,modifier=Modifier.size(17.dp))

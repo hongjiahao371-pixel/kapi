@@ -97,7 +97,7 @@ internal fun PrivacySettingsScreen(onBack: () -> Unit) {
     LiquidBackground(Modifier.fillMaxSize(), dark = LocalKapiDark.current) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             PageHeader("隐私与权限", onBack)
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = KapiPageMargin, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 PrivacyCard {
                     Text(if (mode == PrivacyMode.ACCEPTED) "已同意隐私政策" else "当前为本地记账模式", style = MaterialTheme.typography.titleMedium)
@@ -142,7 +142,7 @@ private fun PrivacyDocumentScreen(title: String, onBack: () -> Unit) {
     LiquidBackground(Modifier.fillMaxSize(), dark = LocalKapiDark.current) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             PageHeader(title, onBack)
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = KapiPageMargin, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("更新及生效日期：${data.getString("version")}", color = InkSoft, style = MaterialTheme.typography.bodySmall)
                 when (title) {

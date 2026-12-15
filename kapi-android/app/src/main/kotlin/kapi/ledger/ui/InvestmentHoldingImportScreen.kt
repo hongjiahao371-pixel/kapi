@@ -4,6 +4,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
@@ -113,28 +120,52 @@ import java.util.UUID
         if(batch!=null) HoldingBatchReview(batch,failures,onBack={groups=null;candidates=emptyList()},onConfirm={
             candidates=it;groups=null
         })
-        else AnimatedContent(targetState=candidates.takeIf {it.isNotEmpty()}?.let {it to raw},contentKey={it!=null},label="holding-ocr-step",
-            transitionSpec={(fadeIn(tween(200))+slideInHorizontally(tween(260)){it/10}) togetherWith
+        else {
+        val reduced = LocalKapiReducedMotion.current
+        AnimatedContent(targetState=candidates.takeIf {it.isNotEmpty()}?.let {it to raw},contentKey={it!=null},label="holding-ocr-step",
+            transitionSpec={if (reduced) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None else (fadeIn(tween(200))+slideInHorizontally(tween(260)){it/10}) togetherWith
                 (fadeOut(tween(140))+slideOutHorizontally(tween(220)){-it/12})},modifier=Modifier.fillMaxSize()) {review->
             if(review==null) DetailPage("截图识别持仓",{if(!busy)onClose()}) {
-                Column(Modifier.fillMaxSize()) {
-                    LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(bottom=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                        item {SettingsPanel(spacing=10.dp) {
-                            Text("导入已有投资持仓",style=MaterialTheme.typography.titleMedium)
-                            Text("支持基金、股票和场内 ETF。每批最多10张截图，保存最多20项资产；重叠快照不会累加数量，信息冲突需确认。",color=InkSoft)
-                            Text(if(cloudOnly) "仅云端模式：所选截图发送到配置的 AI 接口，核对后再保存。" else "默认在本机逐张识别。期初持仓不扣现金、不计日常支出。",style=MaterialTheme.typography.bodySmall,color=InkSoft)
-                        }}
-                        item {AppTextButton(enabled=!busy,onClick={filePicker.launch(arrayOf("image/*"))}) {Text("从文件选择")}}
-                        if(selectedUris.isNotEmpty())item {AppTextButton(enabled=!busy,onClick={askCloud=true}) {Text("用云端重新识别")}}
-                        if(busy)item {Text(progress);AppTextButton(onClick={job?.cancel()}) {Text("取消识别")}}
-                        error?.let {item {Text(it,color=ExpenseRed)}}
-                    }
-                    HoldingPageAction(if(busy)progress else "选择持仓截图（可多选）",!busy) {
-                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }
+                LazyColumn(Modifier.fillMaxSize(), contentPadding=PaddingValues(bottom=16.dp),
+                    verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    item { FinancePanel(prominent=true, spacing=14.dp) {
+                        Column(Modifier.fillMaxWidth().padding(top=12.dp),
+                            horizontalAlignment=Alignment.CenterHorizontally,
+                            verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.size(74.dp), contentAlignment=Alignment.Center) {
+                                Box(Modifier.size(58.dp).rotate(-13f).background(BrandDeep.copy(alpha=.17f),RoundedCornerShape(18.dp)))
+                                Box(Modifier.offset(3.dp,2.dp).size(56.dp).background(
+                                    Brush.linearGradient(listOf(BrandDeep.copy(alpha=.78f), BrandDeep)), RoundedCornerShape(17.dp)),
+                                    contentAlignment=Alignment.Center) {
+                                    Icon(Icons.Filled.Collections, null, Modifier.size(30.dp), tint=kapiVisual().surface)
+                                }
+                            }
+                            Text("导入已有投资持仓", style=MaterialTheme.typography.titleLarge, color=Ink)
+                            Text("股票、ETF 和场外基金 · 每批最多 10 张", color=InkSoft,
+                                textAlign=TextAlign.Center, style=MaterialTheme.typography.bodyMedium)
+                            Text(if(cloudOnly) "仅云端模式 · 截图将发送到你配置的 AI 接口" else "默认在本机逐张识别",
+                                style=MaterialTheme.typography.labelMedium, textAlign=TextAlign.Center, color=BrandDeep)
+                        }
+                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=BrandDeep)
+                        error?.let { Text(it,color=ExpenseRed) }
+                        AppPrimaryButton(enabled=!busy,modifier=Modifier.fillMaxWidth(),onClick={
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }) { Text(if(busy) progress else "选择持仓截图（可多选）") }
+                        if (busy) AppTextButton(onClick={job?.cancel()},modifier=Modifier.fillMaxWidth()) { Text("取消识别") }
+                        else {
+                            AppTonalButton(onClick={filePicker.launch(arrayOf("image/*"))}, modifier=Modifier.fillMaxWidth()) { Text("从文件选择") }
+                            if(selectedUris.isNotEmpty()) AppTextButton(onClick={askCloud=true},modifier=Modifier.fillMaxWidth()) { Text("用云端重新识别") }
+                        }
+                    } }
+                    item { FinancePanel(spacing=8.dp) {
+                        Text("核对后保存", color=Ink, style=MaterialTheme.typography.titleMedium)
+                        Text("每批最多保存 20 项资产。重叠截图不会累加持仓，信息不一致时由你确认。", color=InkSoft, style=MaterialTheme.typography.bodyMedium)
+                        Text("期初持仓不扣现金，也不计入日常支出。", style=MaterialTheme.typography.bodySmall,color=InkSoft)
+                    } }
                 }
             } else HoldingScreenshotReview(c,accountId,review.first,review.second,onClose,onReselect={chooseSource=true},
                 onSavingChanged={busy=it},onCloud={askCloud=true},cloudError=error)
+        }
         }
     }
     if(askCloud) FormDialog(onDismissRequest={askCloud=false},title={Text("用云端识别 ${selectedUris.size} 张截图？")},text={

@@ -27,7 +27,7 @@ import java.time.*
     val result=remember(expression) {runCatching {AmountCalculator.evaluate(expression)}}
     CategorySelectionSheet(onDismiss=onDismiss) {
         PageHeader("金额计算",onBack=onDismiss,close=true)
-        Column(Modifier.fillMaxWidth().padding(horizontal=20.dp).navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal=KapiPageMargin).navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text(expression.ifBlank {"0"},fontSize=27.sp,color=Ink,modifier=Modifier.fillMaxWidth().heightIn(min=40.dp).testTag("calculator.expression"),maxLines=3)
             Text(result.getOrNull()?.let {"= $it"} ?: "输入完整算式后计算",color=InkSoft,style=MaterialTheme.typography.bodyMedium)
             listOf(listOf("清空","(",")","⌫"),listOf("7","8","9","÷"),listOf("4","5","6","×"),listOf("1","2","3","−"),listOf("0",".","%","+")).forEach {keys->
@@ -66,7 +66,7 @@ import java.time.*
     }.getOrNull()
     CategorySelectionSheet(onDismiss=onDismiss) {
         PageHeader("币种与换算",onBack=onDismiss,close=true)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(horizontal=20.dp).navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(horizontal=KapiPageMargin).navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text("原币保留，折合人民币计入统计。请核对银行卡实际扣款。",color=InkSoft,style=MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 ForeignMoney.labels.forEach {(c,label)->ChoiceChip(code==c,{code=c;rate="";settled=false;source="手动汇率";rateDate=day;error=null},{Text("$label $c")},enabled=!loading)}

@@ -61,7 +61,14 @@ class MonthlyDeletionUiTest {
         protectedRows = ids.drop(3).map { container.db.txnDao().byId(it)!! }
     }
 
-    @After fun cleanup() { scenario?.close() }
+    @After fun cleanup() {
+        scenario?.close()
+        if (context.packageName == "kapi.ledger.verify") runBlocking {
+            ids.forEach { id ->
+                if (container.db.txnDao().byId(id)?.deleted == false) container.editor.softDelete(id, "monthly-fixture-cleanup")
+            }
+        }
+    }
 
     @Test fun toolbarKeepsBillAndMonthPositionsAcrossLongPressAndCancel() {
         val rowBefore = bounds("月删验证1")
@@ -75,7 +82,7 @@ class MonthlyDeletionUiTest {
             assertEquals("月份不能移动", monthBefore, bounds("${month.year}年${month.monthValue}月"))
             capture("in-selection")
             tap("取消")
-            awaitText("更多流水操作")
+            awaitText("多选")
             SystemClock.sleep(300)
             assertEquals(rowBefore, bounds("月删验证1"))
         }
@@ -102,7 +109,7 @@ class MonthlyDeletionUiTest {
 
     @Test fun monthSwitchClearsOldSelectionAndSelectAllUsesNewMonth() = runBlocking {
         tap("月删验证1", longPress = true); awaitText("已选 1 笔")
-        tap("上一月"); awaitText("月删验证4"); awaitText("更多流水操作")
+        tap("上一月"); awaitText("月删验证4"); awaitText("多选")
         openMultiSelect(); tap("全选本月"); awaitText("已选 1 笔")
         tap("删除"); awaitText("删除选中的 1 笔？"); tap("删除")
         awaitCondition { container.db.txnDao().byId(ids[3])?.deleted == true }
@@ -110,7 +117,7 @@ class MonthlyDeletionUiTest {
     }
 
     @Test fun filteredSelectAllNeverDeletesHiddenBillsAndCanUnselectAll() = runBlocking {
-        tap("筛选"); tap("#只选"); tap("应用筛选"); openMultiSelect(); awaitText("全选结果")
+        tap("筛选流水"); tap("#只选"); tap("应用筛选"); openMultiSelect(); awaitText("全选结果")
         tap("全选结果"); awaitText("已选 1 笔")
         tap("全不选"); awaitText("已选 0 笔")
         tap("全选结果"); tap("删除"); awaitText("删除选中的 1 笔？"); tap("删除")
@@ -118,7 +125,7 @@ class MonthlyDeletionUiTest {
         assertTrue(ids.drop(1).all { container.db.txnDao().byId(it)?.deleted == false })
     }
 
-    private fun openMultiSelect() { tap("更多流水操作"); tap("多选账单") }
+    private fun openMultiSelect() { tap("多选") }
 
     private fun bounds(label: String) = Rect().also { awaitText(label).getBoundsInScreen(it) }
     private fun capture(name: String) {

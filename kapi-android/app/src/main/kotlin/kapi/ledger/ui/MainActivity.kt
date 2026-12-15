@@ -1,12 +1,17 @@
 package kapi.ledger.ui
 
 import android.os.Bundle
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.border
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -68,6 +73,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kapi.ledger.container
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.core.animateFloat
@@ -84,6 +93,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
 
 private sealed interface Screen {
+    data object Search : Screen
     data object Ledger : Screen
     data object Drafts : Screen
     data class CategoryTransactions(val categoryId:String?,val name:String,val from:Long,val until:Long) : Screen
@@ -113,7 +123,7 @@ private sealed interface Screen {
 }
 
 private val restorableScreens = listOf(
-    Screen.Ledger, Screen.Drafts, Screen.Stats, Screen.AutoSettings, Screen.NasSettings, Screen.FamilySettings,
+    Screen.Ledger, Screen.Search, Screen.Drafts, Screen.Stats, Screen.AutoSettings, Screen.NasSettings, Screen.FamilySettings,
     Screen.TransferSettings, Screen.Settings, Screen.Add, Screen.LlmSettings, Screen.Accounts,
     Screen.Budget, Screen.Rules, Screen.Backup, Screen.Assets, Screen.Investments, Screen.Review, Screen.Pro,
     Screen.Books, Screen.Insights, Screen.NasManagement, Screen.Recurring, Screen.Diagnostics, Screen.Privacy,
@@ -227,9 +237,7 @@ fun KapiRoot() {
     val largeDockLabels = density.fontScale >= 1.65f
     val dockControlHeight = if (largeDockLabels) 60.dp else 50.dp
     val dockHeight = Glass.BAR_HEIGHT + (dockControlHeight - 50.dp)
-    val barPadding = PaddingValues(top = topInset, bottom = dockHeight + 22.dp + bottomInset)
-    val ledgerKeyboard = current == Screen.Ledger && WindowInsets.ime.getBottom(density) > 0
-    val ledgerPadding = if (ledgerKeyboard) PaddingValues(top = topInset) else barPadding
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val detailPadding = PaddingValues(top = topInset, bottom = bottomInset + 16.dp)
     val dark = LocalKapiDark.current
     val ledgerList = rememberLazyListState()
@@ -237,10 +245,54 @@ fun KapiRoot() {
     val statsList = rememberLazyListState()
     val settingsScroll = rememberScrollState()
     val rootInk = kapiVisual()
+    val reduced = LocalKapiReducedMotion.current
+    // Only consumed vertical drag scrolls count. Ignore IME, list restoration and nested dialogs.
+    val scrolling by remember(current) { derivedStateOf {
+        when (current) {
+            Screen.Ledger -> ledgerList.isScrollInProgress
+            Screen.Stats -> statsList.isScrollInProgress
+            Screen.Settings -> settingsScroll.isScrollInProgress
+            else -> false
+        }
+    } }
+    var immersed by remember(current) { mutableStateOf(false) }
+    val scroll = remember(current, density, reduced) {
+        object : NestedScrollConnection {
+            var distance = 0f
+            val hideAfter = with(density) { 28.dp.toPx() }
+            val revealAfter = with(density) { 8.dp.toPx() }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (reduced || source != NestedScrollSource.UserInput || consumed.y == 0f) return Offset.Zero
+                if (distance * consumed.y < 0) distance = 0f
+                distance += consumed.y
+                if (distance <= -hideAfter) immersed = true
+                if (distance >= revealAfter) immersed = false
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(scrolling, immersed, reduced) {
+        if (!scrolling || reduced) {
+            scroll.distance = 0f
+            if (immersed && !reduced) kotlinx.coroutines.delay(480)
+            immersed = false
+        }
+    }
+    val dockVisible = current in tabOrder && !imeVisible && !immersed
+    val dockSpace by androidx.compose.animation.core.animateDpAsState(
+        if (immersed) 10.dp else dockHeight + 22.dp,
+        animationSpec = tween(if (reduced) 0 else if (immersed) 180 else 250),
+        label = "dockSpace",
+    )
+    val rootPadding = PaddingValues(top = topInset, bottom = dockSpace + bottomInset)
+    // Move released space inside the scrollable content. Its scroll range stays stable
+    // when the dock returns, so the last bill and settings action cannot get clipped.
+    val scrollTail = (dockHeight + 22.dp - dockSpace).coerceAtLeast(0.dp)
 
     // Incoming/outgoing pages already paint their light field. The root only fills
     // uncovered transition pixels, avoiding another full-screen gradient pass.
-    Box(Modifier.fillMaxSize().background(rootInk.canvas)) {
+    Box(Modifier.fillMaxSize().background(rootInk.canvas)
+        .then(if (current in tabOrder) Modifier.nestedScroll(scroll) else Modifier)) {
         val visitedTabs = remember { linkedSetOf<Screen>(Screen.Ledger) }
         if(current in tabOrder) visitedTabs.add(current)
         // Retain visited roots and stack ancestors. Only the transition's two pages
@@ -252,14 +304,17 @@ fun KapiRoot() {
                 Box(Modifier.fillMaxSize()) {
                     LiquidBackground(Modifier.fillMaxSize(), dark = dark) {
                         when (page.screen) {
-                            Screen.Ledger -> LedgerScreen(vm = vm, container = container,
+                            Screen.Ledger, Screen.Search -> LedgerScreen(vm = vm, container = container,
                                 onDelete = { vm.deleteTransaction(it) },
                                 onOpenHistory = { push(Screen.LedgerHistory(it)) },
-                                contentPadding = ledgerPadding, listState = ledgerList, onOpenBooks = { push(Screen.Books) },
-                                pendingCount = draftCount,
-                                onOpenPending = { push(Screen.Drafts) })
+                                contentPadding = if (page.screen == Screen.Search) PaddingValues(top = topInset) else rootPadding,
+                                listState = if (page.screen == Screen.Search) rememberLazyListState() else ledgerList,
+                                onOpenBooks = { push(Screen.Books) },
+                                searching = page.screen == Screen.Search,
+                                scrollTail = if (page.screen == Screen.Search) 0.dp else scrollTail,
+                                onSearch = { push(Screen.Search) }, onBack = pop)
                             Screen.Stats -> StatsScreen(vm = vm, container = container,
-                                contentPadding = barPadding, listState = statsList, onOpenAdvanced = {push(Screen.Insights)},
+                                contentPadding = rootPadding, scrollTail = scrollTail, listState = statsList, onOpenAdvanced = {push(Screen.Insights)},
                                 onOpenCategory={id,name,from,until->push(Screen.CategoryTransactions(id,name,from,until))})
                             is Screen.CategoryTransactions -> (page.screen as Screen.CategoryTransactions).let { destination ->
                                 CategoryTransactionsScreen(vm,destination.categoryId,destination.name,destination.from,destination.until,pop)
@@ -281,18 +336,21 @@ fun KapiRoot() {
                                     "诊断与反馈" -> Screen.Diagnostics
                                     else -> Screen.TransferSettings
                                 }) },
-                                contentPadding = if (page.screen == Screen.Settings) barPadding else PaddingValues(bottom = bottomInset),
+                                contentPadding = if (page.screen == Screen.Settings) rootPadding else PaddingValues(bottom = bottomInset),
                                 onOpenLlmSettings = { push(Screen.LlmSettings) }, onOpenAccounts = { push(Screen.Accounts) },
                                 onOpenBudget = { push(Screen.Budget) }, onOpenRules = { push(Screen.Rules) },
                                 onOpenBackup = { push(Screen.Backup) }, onOpenAssets = { push(Screen.Assets) }, onOpenInvestment = { push(Screen.Investments) },
                                 onOpenReview = { push(Screen.Review) }, onOpenRecurring = { push(Screen.Recurring) },
                                 onOpenPrivacy={push(Screen.Privacy)},
                                 onOpenPro={push(Screen.Pro)}, onOpenBooks={push(Screen.Books)}, onOpenAdvanced={push(Screen.Insights)}, onOpenNasManagement={push(Screen.NasManagement)},
-                                llmStore = container.llmStore, onOpenDrafts = { push(Screen.Drafts) }, draftCount = draftCount,
+                                llmStore = container.llmStore, onOpenDrafts = { if (Screen.Drafts in backStack) pop() else push(Screen.Drafts) }, draftCount = draftCount,
                                 autoBookStore = container.autoBookStore, transfer = container.transfer,
-                                deviceId = container.tokenStore.deviceId, scrollState = if (page.screen == Screen.Settings) settingsScroll else rememberScrollState())
+                                deviceId = container.tokenStore.deviceId, scrollTail = if (page.screen == Screen.Settings) scrollTail else 0.dp,
+                                scrollState = if (page.screen == Screen.Settings) settingsScroll else rememberScrollState())
                             Screen.Drafts -> DraftsScreen(container = container, contentPadding = detailPadding,
-                                onOpenAutoSettings = pop, onBack = pop, listState = draftsList)
+                                onOpenAutoSettings = {
+                                    if (Screen.AutoSettings in backStack) pop() else push(Screen.AutoSettings)
+                                }, onBack = pop, listState = draftsList)
                             Screen.Add -> AddTransactionScreen(vm = vm, onDone = pop,
                                 llmStore = container.llmStore, llmClient = container.llmClient,
                                 onOpenLlmSettings = { push(Screen.LlmSettings) },
@@ -319,9 +377,9 @@ fun KapiRoot() {
             }
         }
         AnimatedVisibility(
-            visible = current in tabOrder && !ledgerKeyboard,
-            enter = slideInVertically(tween(260)) { it },
-            exit = slideOutVertically(tween(180)) { it },
+            visible = dockVisible,
+            enter = slideInVertically(tween(if (reduced) 0 else 250, easing = CubicBezierEasing(.18f,.8f,.22f,1f))) { it },
+            exit = slideOutVertically(tween(if (reduced) 0 else 180)) { it },
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             BottomBar(current = backStack.first(), tabs = tabs,
@@ -354,7 +412,7 @@ private fun RetainedNavigation(
     val tab=to.depth==from.depth
     val sign=if(tabs.indexOf(to.screen)>=tabs.indexOf(from.screen)) 1f else -1f
     val easing=CubicBezierEasing(.2f,0f,0f,1f)
-    val duration=when { back && from.screen==Screen.Add ->320;to.screen==Screen.Add && !back->380;forward->360;back->320;else->250 }
+    val duration=if (LocalKapiReducedMotion.current) 0 else when { back && from.screen==Screen.Add ->320;to.screen==Screen.Add && !back->380;forward->360;back->320;else->250 }
     androidx.compose.ui.layout.Layout(modifier=modifier,content={
         pages.forEach { page -> androidx.compose.runtime.key(page.screen) {
             val incoming=page.screen==to.screen
@@ -362,17 +420,22 @@ private fun RetainedNavigation(
             val x by navigation.animateFloat(transitionSpec={tween(duration,easing=easing)},label="pageX") { state ->
                 when {state.screen==page.screen->0f;tab->if(incoming) sign/32f else 0f
                     (back && from.screen==Screen.Add) || (!back && to.screen==Screen.Add)->0f
-                    incoming->if(back) -.25f else 1f
-                    else->if(back) 1f else -.25f}
+                    incoming->if(back) -.14f else 1f
+                    else->if(back) 1f else -.14f}
             }
             val y by navigation.animateFloat(transitionSpec={tween(duration,easing=easing)},label="pageY") { state ->
                 if(state.screen==page.screen) 0f else if((incoming && to.screen==Screen.Add && !back) || (outgoing && from.screen==Screen.Add && back)) 1f else 0f
             }
             val scale by navigation.animateFloat(transitionSpec={tween(duration,easing=easing)},label="pageScale") { state ->
-                if(state.screen==page.screen) 1f else if((outgoing && to.screen==Screen.Add && !back) || (incoming && from.screen==Screen.Add && back)) .965f else 1f
+                when {
+                    state.screen == page.screen || tab -> 1f
+                    (outgoing && to.screen==Screen.Add && !back) || (incoming && from.screen==Screen.Add && back) -> .965f
+                    (outgoing && forward) || (incoming && back) -> .985f
+                    else -> 1f
+                }
             }
             val opacity by navigation.animateFloat(transitionSpec={
-                if(tab) tween(if(incoming)180 else 100,delayMillis=if(incoming)70 else 0,easing=easing) else tween(duration,easing=easing)
+                if(tab && duration > 0) tween(if(incoming)200 else 160,easing=easing) else tween(duration,easing=easing)
             },label="pageOpacity") { state -> if(!tab || state.screen==page.screen) 1f else 0f }
             val parentOwner=androidx.lifecycle.compose.LocalLifecycleOwner.current
             val owner=remember { NavigationPageLifecycle() }
@@ -387,7 +450,7 @@ private fun RetainedNavigation(
             }
             androidx.compose.runtime.SideEffect {owner.registry.currentState=minOf(desired,parentOwner.lifecycle.currentState)}
             androidx.compose.runtime.CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
-                Box(Modifier.fillMaxSize().graphicsLayer {
+                Box(Modifier.fillMaxSize().then(if (incoming) Modifier else Modifier.clearAndSetSemantics {}).graphicsLayer {
                     translationX=x*size.width;translationY=y*size.height;scaleX=scale;scaleY=scale;alpha=opacity
                 }) {content(page)}
             }
@@ -406,7 +469,7 @@ private fun RetainedNavigation(
     }
 }
 
-/** Fixed dock: one softly tinted tray leaves headroom for light on the transparent nav tabs. */
+/** Floating dock: one softly tinted tray leaves headroom for light on the transparent nav tabs. */
 @Composable
 private fun BottomBar(
     current: Screen,
@@ -419,20 +482,41 @@ private fun BottomBar(
     modifier: Modifier = Modifier,
 ) {
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val recordWeight = 1.28f + (LocalDensity.current.fontScale - 1f).coerceIn(0f, .6f) * .6f
+    val recordWeight = 1.18f + (LocalDensity.current.fontScale - 1f).coerceIn(0f, .6f) * .44f
+    val index = tabs.indexOfFirst { it.first == current }.coerceAtLeast(0)
+    val position = animateFloatAsState(index.toFloat(),
+        tween(if (LocalKapiReducedMotion.current) 0 else 250, easing = CubicBezierEasing(.2f, 0f, 0f, 1f)),
+        label = "dockSelection")
     val visual = kapiVisual()
     Box(modifier.fillMaxWidth().padding(horizontal = KapiPageMargin).padding(bottom = 10.dp + bottomInset)) {
         Row(Modifier.fillMaxWidth().height(dockHeight).kapiPanelSurface(floating = true)
             .drawWithCache {
                 val glow = Brush.radialGradient(listOf(visual.accent.copy(alpha = .13f), Color.Transparent),
-                    center = Offset(size.width * .4f, size.height * 1.16f), radius = size.width * .35f)
+                    center = Offset(size.width * .24f, size.height * 1.19f), radius = size.width * .32f)
                 onDrawBehind { drawRect(glow) }
             }.padding(7.dp),
             verticalAlignment = Alignment.CenterVertically) {
             RecordDockField(onClick = onRecord, controlHeight = controlHeight,
                 largeLabels = largeLabels, modifier = Modifier.weight(recordWeight))
             Spacer(Modifier.width(6.dp))
-            Row(Modifier.weight(3.55f - recordWeight).height(controlHeight), verticalAlignment = Alignment.CenterVertically) {
+            // A single indicator follows the page transition. Reading the animation
+            // in the draw pass keeps tab layout and touch targets stationary.
+            Row(Modifier.weight(3.55f - recordWeight).height(controlHeight).drawWithCache {
+                val slot = size.width / tabs.size
+                val inset = 2.dp.toPx()
+                val radius = CornerRadius(size.height / 2)
+                val face = if (visual.dark) visual.raised else Color.White
+                val rim = visual.line.copy(alpha = if (visual.dark) .8f else .54f)
+                val width = (slot - 2 * inset).coerceAtLeast(0f)
+                val stroke = androidx.compose.ui.graphics.drawscope.Stroke(.7.dp.toPx())
+                onDrawBehind {
+                    val i = if (layoutDirection == LayoutDirection.Rtl) tabs.lastIndex - position.value else position.value
+                    val origin = Offset(slot * i + inset, inset)
+                    val extent = Size(width, size.height - 2 * inset)
+                    drawRoundRect(face, origin, extent, radius)
+                    drawRoundRect(rim, origin, extent, radius, style = stroke)
+                }
+            }, verticalAlignment = Alignment.CenterVertically) {
                 for (tab in tabs) {
                     NavIcon(label = tab.second, selected = current == tab.first,
                         icon = iconFor(tab.first, selected = current == tab.first),
@@ -450,16 +534,19 @@ private fun RecordDockField(
 ) {
     val v = kapiVisual()
     KapiTapSurface(onClick = onClick, modifier = modifier.height(controlHeight).testTag("ledger-record"),
-        shape = KapiPrimaryActionShape, fill = v.activeFill, onClickLabel = "记一笔",
+        shape = KapiPrimaryActionShape, fill = Color.Transparent, onClickLabel = "记一笔",
         dockContact = true) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = if (largeLabels) 3.dp else 9.dp),
+        Row(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(
+            androidx.compose.ui.graphics.lerp(v.activeFill, v.surface, .27f),
+            androidx.compose.ui.graphics.lerp(v.activeFill, v.accent, if (v.dark) .08f else .055f)
+        )), KapiPrimaryActionShape).padding(horizontal = 3.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
+            if (!largeLabels) {
+                Icon(Icons.Filled.Edit, contentDescription = null, tint = v.accent, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+            }
             Text("记一笔", style = MaterialTheme.typography.bodyMedium, color = if (v.dark) v.ink else v.accent,
                 textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!largeLabels) {
-                Spacer(Modifier.width(3.dp))
-                Icon(Icons.Filled.Add, contentDescription = null, tint = if (v.dark) v.ink else v.accent, modifier = Modifier.size(16.dp))
-            }
         }
     }
 }
@@ -471,7 +558,7 @@ private fun NavIcon(label: String, selected: Boolean, icon: ImageVector,
     val fg = if (!selected) v.secondary else if (v.dark) v.ink else v.accent
     KapiTapSurface(onClick = onClick,
         modifier = modifier.height(controlHeight).padding(horizontal = 2.dp).semantics { this.selected = selected },
-        role = Role.Tab, fill = if (selected) v.surface else Color.Transparent, dockContact = true) {
+        role = Role.Tab, shape = KapiPrimaryActionShape, fill = Color.Transparent, dockContact = true) {
         Column(horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
             Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(if (largeLabels) 16.dp else 19.dp))
@@ -484,7 +571,7 @@ private fun NavIcon(label: String, selected: Boolean, icon: ImageVector,
 
 @Composable
 private fun iconFor(screen: Screen, selected: Boolean): ImageVector = when (screen) {
-    is Screen.Ledger ->
+    Screen.Search, is Screen.Ledger ->
         if (selected) Icons.Filled.ReceiptLong else Icons.Outlined.ReceiptLong
     is Screen.Drafts ->
         if (selected) Icons.Filled.FactCheck else Icons.Outlined.FactCheck

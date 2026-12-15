@@ -134,7 +134,7 @@ fun LlmSettingsScreen(
             Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 16.dp)
+                .padding(horizontal = KapiPageMargin).padding(top = 8.dp, bottom = 16.dp)
         ) {
             // ---- 数据去向：这页最重要的一块 ----
             //

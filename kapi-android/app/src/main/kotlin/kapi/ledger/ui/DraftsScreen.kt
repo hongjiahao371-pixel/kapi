@@ -447,7 +447,7 @@ fun DraftsScreen(
         LazyColumn(
             state = listState, modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(top = 8.dp,
-                bottom = contentPadding.calculateBottomPadding() + 16.dp, start = 20.dp, end = 20.dp),
+                bottom = contentPadding.calculateBottomPadding() + 16.dp, start = KapiPageMargin, end = KapiPageMargin),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             feedback?.let { message -> item { Notice(message, warn = feedbackError) } }

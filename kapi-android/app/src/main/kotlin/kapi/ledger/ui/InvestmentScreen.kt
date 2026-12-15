@@ -1,8 +1,17 @@
 package kapi.ledger.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ShowChart
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -63,97 +72,157 @@ import kotlinx.serialization.json.Json
         if(generation==requestGeneration) busy=false
     } }
     LaunchedEffect(accountId,selectedTrades.map { it.id },valuationDay) { fetch(false) }
-    @Composable fun investmentHeader(current:InvestmentSection) {
-        Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            SettingsPanel(spacing=12.dp) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
-                    Text("我的投资账户", style=MaterialTheme.typography.titleMedium, modifier=Modifier.weight(1f))
-                    AppTextButton(onClick={newAccount=true}) { Text("新增投资账户") }
-                }
-                if(choices.isNotEmpty()) {
-                    AccountPickerField("投资账户",choices,accountId) { accountId=it }
-                    FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        if(current!=InvestmentSection.REPO) AppPrimaryButton(enabled=!busy && accountId.isNotBlank(),onClick={add=true}) { Text("记录交易") }
-                        if(current!=InvestmentSection.REPO) AppSecondaryButton(enabled=!busy && accountId.isNotBlank(),onClick={importHoldings=true}) { Text("截图识别持仓") }
-                        if(current!=InvestmentSection.REPO) AppTextButton(enabled=accountId.isNotBlank() && (selectedTrades.isNotEmpty() || selectedDividends.getOrDefault(emptyList()).isNotEmpty()),onClick={dividendSymbol=null;dividendManager=true}){Text("分红管理")}
-                    }
-                }
-                Text("买卖本金作为资产变动，独立于日常收支。",style=MaterialTheme.typography.bodySmall,color=InkSoft)
+    val sections = InvestmentSection.entries.filter { kind ->
+        kind != InvestmentSection.OTHER || positions.any { InvestmentSections.kind(it.symbol) == kind }
+    }
+    val displayed = section.takeIf { it in sections } ?: InvestmentSection.STOCK
+    val reduced = LocalKapiReducedMotion.current
+    DetailPage("投资持仓",onDone) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                if (choices.isNotEmpty()) AccountPickerField("投资账户", choices, accountId, compact = true) { accountId = it }
+                else Text("我的投资账户", style = MaterialTheme.typography.titleMedium, color = Ink)
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                InvestmentSection.entries.filter {it!=InvestmentSection.OTHER || positions.any {p->InvestmentSections.kind(p.symbol)==it}}.forEach {kind->
-                    ChoiceChip(current==kind,{chosenSection=kind},{Text(kind.title)})
+            KapiIconAction(onClick = { newAccount = true }) {
+                Icon(Icons.Filled.Add, "新增投资账户", tint = BrandDeep)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val split = maxWidth < 312.dp || LocalDensity.current.fontScale > 1.12f || sections.size > 4
+            val rows = if (split) sections.chunked((sections.size + 1) / 2) else listOf(sections)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                rows.forEach { row ->
+                    KapiSegments(row.map { it.title }, row.indexOf(displayed),
+                        onSelect = { chosenSection = row[it] })
                 }
             }
         }
-    }
-    DetailPage("投资持仓",onDone) {
-        AnimatedContent(section,transitionSpec={fadeIn(tween(180)) togetherWith fadeOut(tween(120))},label="investment-section") {shown->
+        Spacer(Modifier.height(10.dp))
+        AnimatedContent(displayed, modifier = Modifier.weight(1f), transitionSpec = {
+            val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+            val duration = if (reduced) 0 else 260
+            ((fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) { dir * it / 10 }) togetherWith
+                (fadeOut(tween(if (reduced) 0 else 140)) + slideOutHorizontally(tween(duration)) { -dir * it / 14 }))
+                .using(null)
+        }, label = "investment-section") { shown ->
         val visiblePositions=positions.filter {InvestmentSections.kind(it.symbol)==shown}
         val visibleTrades=selectedTrades.filter {InvestmentSections.kind("${it.market}:${it.instrumentCode}")==shown}
         val summary=runCatching {InvestmentSections.summary(visiblePositions)}
-        if(shown==InvestmentSection.REPO) ReverseRepoScreen(c,accountId,onDone,embeddedHeader={investmentHeader(shown)})
-        else key(shown) { LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            item {investmentHeader(shown)}
-            item {Column {
-                if(visibleTrades.isNotEmpty()) AppTextButton(enabled=!busy,onClick={fetch(true)}) {Text(if(busy) "读取行情…" else "刷新每日行情")}
-                ExpandableHelp("行情与持仓说明") {
-                    Text("手机直接获取公开净值和收盘价，无需连接 NAS；打开页面时更新，15 分钟内复用缓存。按市场和代码分组，ETF 联接基金属于场外基金；无法确定的证券单列。",style=MaterialTheme.typography.bodySmall,color=InkSoft)
+        if (choices.isEmpty()) {
+            FinanceEmpty("还没有投资账户", "点右上角的加号新增账户，再导入持仓或记录交易。")
+        } else if (shown == InvestmentSection.REPO) {
+            key(accountId) { ReverseRepoScreen(c,accountId,onDone,embedded=true) }
+        } else key(accountId,shown) { LazyColumn(Modifier.fillMaxSize().testTag("positions"), verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            if (visiblePositions.isNotEmpty()) item {
+                summary.getOrNull()?.let { total ->
+                    FinancePanel(prominent = true, spacing = 10.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${shown.title}汇总", style=MaterialTheme.typography.titleMedium, color=Ink)
+                                Text(if (LocalDensity.current.fontScale > 1.22f) "参考市值 · ${total.count} 项" else "参考市值 · ${total.count} 项持仓", style=MaterialTheme.typography.bodySmall, color=InkSoft)
+                            }
+                            AppTonalButton(enabled = !busy, onClick = { fetch(true) },
+                                contentPadding = PaddingValues(horizontal=12.dp, vertical=8.dp)) {
+                                Icon(Icons.Filled.Refresh, null, Modifier.size(17.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(when { busy -> "读取行情…"
+                                    LocalDensity.current.fontScale > 1.22f -> "刷新行情"
+                                    else -> "刷新每日行情" }, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        Text(investmentAmount(total.value),
+                            style = MoneyLarge, color = Ink)
+                        FinanceMetricPair(
+                            first = { FinanceMetric("持仓成本", investmentAmount(total.cost)) },
+                            second = { FinanceMetric("含分红总收益", investmentAmount(total.totalReturn), profitTint(total.totalReturn)) })
+                        if (total.missing > 0) Text("${total.missing} 项缺少报价，暂不合计市值和盈亏", color=InkSoft)
+                        ExpandableHelp("收益明细") {
+                            total.unrealized?.let { FinanceMetric("价格盈亏", investmentAmount(it)) }
+                            FinanceMetricPair(
+                                first = { FinanceMetric("应收分红", investmentAmount(total.receivable)) },
+                                second = { FinanceMetric("已到账分红", investmentAmount(total.paidDividends)) })
+                            FinanceMetric("已实现收益（含已到账分红）", investmentAmount(total.realized))
+                        }
+                    }
                 }
-            }}
-            if(visiblePositions.isNotEmpty()) item {SettingsPanel(spacing=8.dp) {
-                Text("${shown.title}汇总",style=MaterialTheme.typography.titleMedium)
-                summary.getOrNull()?.let {total->
-                    Text(total.value?.let {"参考市值 ¥${Money.toYuan(it)}"} ?: "参考市值待更新",style=MaterialTheme.typography.headlineSmall)
-                    Text("持仓成本 ¥${Money.toYuan(total.cost)} · ${total.count} 项持仓",color=InkSoft)
-                    Text(total.totalReturn?.let {"含分红总收益 ¥${Money.toYuan(it)}"} ?: "含分红总收益待更新",color=total.totalReturn?.let {if(it>=0) IncomeGreen else ExpenseRed} ?: InkSoft)
-                    total.unrealized?.let {Text("价格盈亏 ¥${Money.toYuan(it)}",color=InkSoft)}
-                    Text("应收分红 ¥${Money.toYuan(total.receivable)} · 已到账分红 ¥${Money.toYuan(total.paidDividends)}",color=InkSoft,style=MaterialTheme.typography.bodySmall)
-                    Text("已实现收益（含已到账分红）¥${Money.toYuan(total.realized)}",color=InkSoft,style=MaterialTheme.typography.bodySmall)
-                    if(total.missing>0)Text("${total.missing} 项缺少报价，暂不合计市值和盈亏",color=InkSoft)
+                summary.exceptionOrNull()?.let { Text("汇总需核对：${it.message}", color=ExpenseRed) }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FinanceMetricPair(first = {
+                        AppPrimaryButton(enabled = !busy && accountId.isNotBlank(), onClick={add=true},
+                            modifier = Modifier.fillMaxWidth()) { Text("记录交易") }
+                    }, second = {
+                        AppTonalButton(enabled = !busy && accountId.isNotBlank(), onClick={importHoldings=true},
+                            modifier = Modifier.fillMaxWidth()) { Text("截图识别持仓") }
+                    })
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween) {
+                        if (selectedTrades.isNotEmpty() || selectedDividends.getOrDefault(emptyList()).isNotEmpty()) {
+                            AppTextButton(enabled = accountId.isNotBlank(), onClick = {
+                                dividendSymbol=null; dividendManager=true
+                            }) { Text("分红管理") }
+                        }
+                        if (visibleTrades.isNotEmpty() && visiblePositions.isEmpty()) {
+                            AppTextButton(enabled=!busy, onClick={fetch(true)}) { Text(if(busy) "读取行情…" else "刷新每日行情") }
+                        }
+                    }
                 }
-                summary.exceptionOrNull()?.let {Text("汇总需核对：${it.message}",color=ExpenseRed)}
-            }}
+            }
             val calculationError=calculation.exceptionOrNull()?.message ?: parsed.exceptionOrNull()?.message
             if(error!=null || calculationError!=null) item { Text(error ?: calculationError.orEmpty(),color=ExpenseRed) }
-            if(visiblePositions.isEmpty()) item { SettingsPanel(spacing=8.dp) {
-                Text("暂无${shown.title}持仓",style=MaterialTheme.typography.titleMedium,color=Ink)
-                Text(if(choices.isEmpty()) "先新增投资账户，再记录买入或导入持仓截图。" else "记录买入或识别持仓截图，查看成本与参考市值。行情无法获知你实际买了多少。",style=MaterialTheme.typography.bodySmall,color=InkSoft)
-            } }
-            items(visiblePositions,key={it.symbol}) { p -> SettingsPanel(spacing=8.dp) {
-                Text(p.name,style=MaterialTheme.typography.titleMedium,color=Ink)
-                Text(p.symbol,color=InkSoft,style=MaterialTheme.typography.bodySmall)
-                Text("参考市值",style=MaterialTheme.typography.labelMedium,color=InkSoft)
-                Text(p.valueMinor?.let { "¥${Money.toYuan(it)}" } ?: "尚未获取",style=MaterialTheme.typography.headlineSmall,color=Ink)
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("持有份额 / 股数",color=InkSoft,style=MaterialTheme.typography.bodySmall)
-                        Text(p.quantity,color=Ink,style=MaterialTheme.typography.bodyLarge)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text("持仓成本",color=InkSoft,style=MaterialTheme.typography.bodySmall)
-                        Text("¥${Money.toYuan(p.costMinor)}",color=Ink,style=MaterialTheme.typography.bodyLarge)
-                    }
+            if (visiblePositions.isEmpty() && calculationError == null) item {
+                val icon = when (shown) {
+                    InvestmentSection.STOCK -> Icons.Filled.ShowChart
+                    InvestmentSection.ETF -> Icons.Filled.PieChart
+                    else -> Icons.Filled.AccountBalance
                 }
-                Text(p.totalReturnMinor?.let {"含分红总收益 ¥${Money.toYuan(it)}"} ?: "含分红总收益待更新",color=p.totalReturnMinor?.let {if(it>=0) IncomeGreen else ExpenseRed} ?: InkSoft,style=MaterialTheme.typography.titleSmall)
-                Text("应收分红 ¥${Money.toYuan(p.receivableDividendMinor)} · 已到账分红 ¥${Money.toYuan(p.paidDividendMinor)}",color=InkSoft,style=MaterialTheme.typography.bodySmall)
+                FinancePanel(spacing=8.dp) {
+                    Icon(icon, null, Modifier.size(32.dp), tint = BrandDeep)
+                    KapiSectionHeading("暂无${shown.title}持仓", "记录买入或导入持仓截图，查看成本与参考市值。")
+                }
+            }
+            items(visiblePositions,key={it.symbol}) { p -> FinancePanel(spacing=12.dp) {
+                FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Text(p.name, style=MaterialTheme.typography.titleMedium, color=Ink, modifier=Modifier.alignByBaseline())
+                    Text(p.symbol, color=InkSoft, style=MaterialTheme.typography.bodySmall, modifier=Modifier.alignByBaseline())
+                }
+                FinanceMetricPair(
+                    first = { FinanceMetric("参考市值", investmentAmount(p.valueMinor)) },
+                    second = { FinanceMetric("持有份额 / 股数", p.quantity) })
+                FinanceMetricPair(
+                    first = { FinanceMetric("持仓成本", investmentAmount(p.costMinor)) },
+                    second = { FinanceMetric("含分红总收益", investmentAmount(p.totalReturnMinor), profitTint(p.totalReturnMinor)) })
+                if (p.receivableDividendMinor != 0L || p.paidDividendMinor != 0L)
+                    Text("应收分红 ${investmentAmount(p.receivableDividendMinor)} · 已到账分红 ${investmentAmount(p.paidDividendMinor)}",
+                        color=InkSoft, style=MaterialTheme.typography.bodySmall)
                 if(p.dividendQuotePending)Text("行情日期早于除息日，等待除息后的报价再合计收益",color=ExpenseRed,style=MaterialTheme.typography.bodySmall)
                 AppTextButton(onClick={dividendSymbol=p.symbol;dividendManager=true}){Text("登记 / 查看分红")}
                 p.quote?.let { q -> Text("${q.date ?: "尚无日期"} · ${q.source}",style=MaterialTheme.typography.bodySmall,color=InkSoft);q.error?.let { Text(it,color=ExpenseRed,style=MaterialTheme.typography.bodySmall) } }
                 ExpandableHelp("成本与收益明细") {
-                    p.unrealizedMinor?.let {Text("价格盈亏 ¥${Money.toYuan(it)}",color=InkSoft)}
+                    p.unrealizedMinor?.let {Text("价格盈亏 ${investmentAmount(it)}",color=InkSoft)}
                     Text("总收益包含价格盈亏、已实现收益和应收分红；已到账分红已包含在已实现收益中，不再另加。历史已含期初成本的分红不重复加总。",color=InkSoft,style=MaterialTheme.typography.bodySmall)
-                    Text("已实现收益（含已到账分红） ¥${Money.toYuan(p.realizedMinor)}",color=InkSoft,style=MaterialTheme.typography.bodySmall)
+                    Text("已实现收益（含已到账分红） ${investmentAmount(p.realizedMinor)}",color=InkSoft,style=MaterialTheme.typography.bodySmall)
                     HoldingScreenshotParser.average(p.costMinor,p.quantity)?.let { Text("平均持仓成本 ¥$it / 份或股",color=InkSoft,style=MaterialTheme.typography.bodySmall) }
                     selectedTrades.firstOrNull { it.action=="OPENING" && "${it.market}:${it.instrumentCode}"==p.symbol }?.let { opening -> Text("期初持仓 · ${opening.costNote.ifBlank { "成本经核对" }}；快照前的买卖、分红未还原。",style=MaterialTheme.typography.bodySmall,color=InkSoft) }
                     p.quote?.price?.let {Text("当前净值 / 收盘价 ¥$it",color=InkSoft,style=MaterialTheme.typography.bodySmall)}
                 }
                 AppTextButton(onClick={error=null;manualSymbol=p.symbol;price=p.quote?.price.orEmpty();date=p.quote?.date ?: LocalDate.now().toString()}) { Text("手动更新净值 / 收盘价") }
             } }
+            item {
+                Column {
+                    Text("买卖本金只计资产变动，不计日常收支。", color=InkSoft, style=MaterialTheme.typography.bodySmall)
+                    ExpandableHelp("行情与持仓说明") {
+                        Text("打开时通过手机获取公开净值和收盘价，15 分钟内复用缓存。按市场和代码分组，ETF 联接基金归入场外基金。实际持有数量以你的记录为准。",
+                            color=InkSoft, style=MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
             if(visibleTrades.isNotEmpty()) item { Text("${shown.title}交易记录",style=MaterialTheme.typography.titleMedium) }
             items(visibleTrades.sortedByDescending { it.occurredAt },key={it.id}) { t -> SettingsPanel {
                 Text("${t.name} · ${if(t.action=="OPENING") "期初持仓" else TRADE_ACTIONS[t.action]}",style=MaterialTheme.typography.titleSmall)
-                Text(if(t.action=="OPENING") "${t.quantity} 份/股 · 期初成本 ¥${Money.toYuan(t.cashMinor)}（已含核对费用）" else "${t.quantity} 份/股 · ¥${Money.toYuan(t.cashMinor)} · 手续费 ¥${Money.toYuan(t.feeMinor)}",color=InkSoft)
+                Text(if(t.action=="OPENING") "${t.quantity} 份/股 · 期初成本 ${investmentAmount(t.cashMinor)}（已含核对费用）" else "${t.quantity} 份/股 · ${investmentAmount(t.cashMinor)} · 手续费 ${investmentAmount(t.feeMinor)}",color=InkSoft)
                 Text(Instant.ofEpochMilli(t.occurredAt).atZone(ZoneId.systemDefault()).toLocalDateTime().toString(),style=MaterialTheme.typography.bodySmall,color=InkSoft)
                 AppTextButton(onClick={scope.launch { runCatching { repo.archive(t) }.onFailure { error=it.message } }}) { Text("撤销记录",color=ExpenseRed) }
             } }
@@ -170,6 +239,18 @@ import kotlinx.serialization.json.Json
         error?.let {Text(it,color=ExpenseRed)}
     }},confirmButton={DialogConfirmButton(onClick={scope.launch { runCatching { repo.manual(Quote(symbol,price,date,"手动报价")) }.onSuccess { quotes=quotes-symbol;manualSymbol=null }.onFailure { error=it.message } }}) {Text("保存")}},dismissButton={DialogDismissButton(onClick={manualSymbol=null}) {Text("取消")}}) }
 }
+internal fun investmentAmount(amount: Long?) =
+    amount?.let {
+        val yuan = java.math.BigDecimal.valueOf(it, 2)
+        "¥ " + String.format(java.util.Locale.ROOT, "%,.2f", yuan)
+    } ?: "待更新"
+
+@Composable private fun profitTint(amount: Long?): Color = when {
+    amount == null || amount == 0L -> InkSoft
+    amount > 0L -> IncomeGreen
+    else -> ExpenseRed
+}
+
 internal val TRADE_ACTIONS=linkedMapOf("BUY" to "买入","SELL" to "卖出","DIVIDEND" to "现金分红","SPLIT" to "份额拆分")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun InvestmentTradeEditor(repo:InvestmentRepository,accountId:String,onClose:()->Unit) {
@@ -181,7 +262,10 @@ internal val TRADE_ACTIONS=linkedMapOf("BUY" to "买入","SELL" to "卖出","DIV
         DetailPage("记录投资交易",{if(!busy)onClose()}) {
             Column(Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(12.dp)) {item {SettingsPanel(spacing=12.dp) {
-                    FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {TRADE_ACTIONS.filterKeys {it!="DIVIDEND"}.forEach {(key,label)->ChoiceChip(action==key,{action=key},{Text(label)})}}
+                    val actions = TRADE_ACTIONS.filterKeys { it != "DIVIDEND" }.toList()
+                    KapiSegments(actions.map { it.second }, actions.indexOfFirst { it.first == action },
+                        onSelect = { action = actions[it].first })
+                    Text("交易市场", color = InkSoft, style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {listOf("FUND" to "基金","SH" to "沪市 / ETF","SZ" to "深市 / ETF").forEach {(key,label)->ChoiceChip(market==key,{market=key},{Text(label)})}}
                     FormField(code,{code=it},label={Text("六位代码")},singleLine=true,modifier=Modifier.fillMaxWidth())
                     FormField(name,{name=it},label={Text("基金 / 股票名称")},singleLine=true,modifier=Modifier.fillMaxWidth())

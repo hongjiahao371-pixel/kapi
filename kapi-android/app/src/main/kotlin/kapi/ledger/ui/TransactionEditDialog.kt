@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -71,15 +72,15 @@ internal fun TransactionEditDialog(txn:TxnEntity,vm:LedgerViewModel,onDismiss:()
     FullPageDialog(onDismiss=close,closing=closing,onClosed=onDismiss) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             KapiScreenTitle(if (editable) "编辑账单" else "账单详情", onBack = close, close = true, backLabel = "关闭")
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=KapiPageMargin).padding(top=8.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
                 if(kapi.core.sync.SyncNamespace.isFamilyId(txn.ledgerId)) {
                     SettingsPanel(spacing=6.dp) {
                         Text("家庭账本 · 记账人：${permission.second ?: "正在核对"}",color=InkSoft,style=MaterialTheme.typography.bodyMedium)
                         if(!editable)Text("仅记账人本人可以修改、删除或恢复这笔账单。",color=InkFaint,style=MaterialTheme.typography.bodySmall)
                     }
                 }
-                CondensedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+                KapiPanel(Modifier.fillMaxWidth(), prominent = true) {
+                    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         if(!editable)Text(if(txn.toAccountId!=null) "账户划转" else if(direction=="INCOME") "收入" else "支出",color=InkSoft,style=MaterialTheme.typography.labelLarge)
                         else KapiSegments(labels = listOf("支出", "收入"),
                             selectedIndex = when (direction) { "EXPENSE" -> 0; "INCOME" -> 1; else -> -1 },
@@ -89,16 +90,30 @@ internal fun TransactionEditDialog(txn:TxnEntity,vm:LedgerViewModel,onDismiss:()
                                 direction = kind
                                 if (categories.none { it.id == category && it.kind == kind }) category = null
                             })
-                        Text("金额",style=MaterialTheme.typography.labelMedium,color=InkSoft)
-                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            Text("¥",fontSize=24.sp,color=InkSoft)
-                            BasicTextField(amount,{amount=it;currencyJson=null;error=null},Modifier.weight(1f).testTag("edit.amount"),enabled=editable&&!busy&&!closing,
-                                singleLine=true,textStyle=MaterialTheme.typography.headlineLarge.copy(fontSize=38.sp,fontWeight=FontWeight.Medium,fontFeatureSettings="tnum",color=if(direction=="INCOME")IncomeGreen else Ink),
-                                cursorBrush=SolidColor(Brand),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={unfocus()}))
-                            if(editable)AppTextButton(enabled=!busy&&!closing,onClick={unfocus();calculator=true},modifier=Modifier.testTag("edit.calculator")) {Text("计算")}
+                        val converted = kapi.core.llm.CurrencyConversion.decode(currencyJson)
+                        val scale = LocalDensity.current.fontScale
+                        val amountSize = when {
+                            amount.length * scale > 18 -> 16.sp
+                            amount.length * scale > 12 -> 21.sp
+                            amount.length * scale > 9 -> 27.sp
+                            scale > 1.4f -> 30.sp
+                            else -> 36.sp
                         }
-                        if(editable)AppTextButton(enabled=!busy&&!closing,onClick={unfocus();currencyChooser=true},modifier=Modifier.testTag("edit.currency")) {
-                            Text(kapi.core.llm.CurrencyConversion.decode(currencyJson)?.let {it.currency+" "+it.originalAmount+" · "+(if(it.kind=="IDENTIFIED")"币种已确认" else if(it.kind=="SETTLED")"人民币实付" else "参考换算")} ?: "外币换算")
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Text("金额",style=MaterialTheme.typography.labelMedium,color=InkSoft,modifier=Modifier.weight(1f))
+                            if(editable && converted==null) AppTextButton(enabled=!busy&&!closing,
+                                onClick={unfocus();currencyChooser=true},modifier=Modifier.testTag("edit.currency")) {Text("外币换算")}
+                            if(editable) AppTextButton(enabled=!busy&&!closing,onClick={unfocus();calculator=true},
+                                modifier=Modifier.testTag("edit.calculator")) {Text("计算")}
+                        }
+                        Row(Modifier.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Text("¥",fontSize=22.sp,color=InkSoft,modifier=Modifier.alignByBaseline())
+                            BasicTextField(amount,{amount=it;currencyJson=null;error=null},Modifier.weight(1f).alignByBaseline().testTag("edit.amount"),enabled=editable&&!busy&&!closing,
+                                singleLine=true,textStyle=MaterialTheme.typography.headlineLarge.copy(fontSize=amountSize,fontWeight=FontWeight.Medium,fontFeatureSettings="tnum",color=if(direction=="INCOME")IncomeGreen else Ink),
+                                cursorBrush=SolidColor(Brand),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={unfocus()}))
+                        }
+                        if(editable && converted!=null)AppTextButton(enabled=!busy&&!closing,onClick={unfocus();currencyChooser=true},modifier=Modifier.testTag("edit.currency")) {
+                            Text(converted.let {it.currency+" "+it.originalAmount+" · "+(if(it.kind=="IDENTIFIED")"币种已确认" else if(it.kind=="SETTLED")"人民币实付" else "参考换算")})
                         }
                     }
                 }
@@ -121,7 +136,7 @@ internal fun TransactionEditDialog(txn:TxnEntity,vm:LedgerViewModel,onDismiss:()
                 error?.let {Text(it,color=ExpenseRed,style=MaterialTheme.typography.bodySmall)}
                 onAskDelete?.takeIf {editable}?.let {AppTextButton(enabled=editable&&!busy&&!closing,onClick=it,modifier=Modifier.align(Alignment.CenterHorizontally)) {Text("删除这笔账单",color=ExpenseRed)}}
             }
-            Row(Modifier.fillMaxWidth().background(kapiVisual().surface).padding(horizontal=20.dp,vertical=12.dp),
+            Row(Modifier.fillMaxWidth().background(kapiVisual().surface).padding(horizontal=KapiPageMargin,vertical=12.dp),
                 horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                 if (editable) KapiVisualAction(enabled = !busy && !closing, onClick = close) { Text("取消") }
                 if (!editable) KapiVisualAction(enabled = !busy && !closing, onClick = close,
@@ -153,7 +168,7 @@ internal fun TransactionEditDialog(txn:TxnEntity,vm:LedgerViewModel,onDismiss:()
     }
     if(choosingAccount) CategorySelectionSheet(onDismiss={choosingAccount=false}) {
         PageHeader("选择账户",onBack={choosingAccount=false},close=true)
-        Column(Modifier.fillMaxWidth().heightIn(max=480.dp).verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(max=480.dp).verticalScroll(rememberScrollState()).padding(horizontal=KapiPageMargin,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             accounts.filter {it.id==txn.accountId||(!it.deleted&&!it.hidden&&it.currency=="CNY"&&it.availableIn(txn.ledgerId))}.forEach {row->
                 SettingsChoiceRow(row.name,if(account==row.id)"当前账户" else "",account==row.id,{account=row.id;choosingAccount=false})
             }
@@ -162,14 +177,25 @@ internal fun TransactionEditDialog(txn:TxnEntity,vm:LedgerViewModel,onDismiss:()
 }
 
 @Composable private fun EditorTextField(label:String,value:String,onChange:(String)->Unit,enabled:Boolean,tag:String,multiline:Boolean=false) {
-    Row(Modifier.fillMaxWidth().heightIn(min=64.dp).padding(vertical=16.dp),
-        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-        Text(label,color=InkSoft,style=MaterialTheme.typography.bodyMedium,modifier=Modifier.width(94.dp))
-        if(!enabled)Text(value.ifBlank {"—"},color=Ink,style=MaterialTheme.typography.bodyLarge,modifier=Modifier.weight(1f))
-        else BasicTextField(value,onChange,Modifier.weight(1f).testTag(tag).semantics {contentDescription=label},enabled=enabled,
+    val stacked = LocalDensity.current.fontScale >= 1.3f || tag=="edit.merchant"
+    val content: @Composable (Modifier) -> Unit = { area ->
+        if (!enabled) Text(value.ifBlank {"—"},color=Ink,style=MaterialTheme.typography.bodyLarge,modifier=area)
+        else BasicTextField(value,onChange,area.testTag(tag).semantics {contentDescription=label},
             singleLine=!multiline,minLines=1,maxLines=if(multiline)4 else 1,
             cursorBrush=SolidColor(Brand),textStyle=MaterialTheme.typography.bodyLarge.copy(color=Ink),
             decorationBox={field -> Box { if(value.isEmpty())Text("填写$label",color=InkFaint,style=MaterialTheme.typography.bodyLarge);field() }})
+    }
+    val area=Modifier.fillMaxWidth().heightIn(min=64.dp).padding(vertical=14.dp)
+    if (stacked) {
+        Column(area, verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text(label,color=InkSoft,style=MaterialTheme.typography.labelMedium)
+            content(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(area, verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text(label,color=InkSoft,style=MaterialTheme.typography.bodyMedium,modifier=Modifier.width(100.dp))
+            content(Modifier.weight(1f))
+        }
     }
 }
 
@@ -177,7 +203,7 @@ internal fun TransactionEditDialog(txn:TxnEntity,vm:LedgerViewModel,onDismiss:()
     Row(Modifier.fillMaxWidth().heightIn(min=64.dp).glassClickable(enabled=enabled,onClick=onClick),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(38.dp).background(BrandSoft.copy(alpha=.65f),CircleShape),contentAlignment=Alignment.Center) {art()}
         Text(label,color=Ink,style=MaterialTheme.typography.bodyMedium)
-        Text(value,color=InkSoft,style=MaterialTheme.typography.bodyMedium,modifier=Modifier.weight(1f),textAlign=androidx.compose.ui.text.style.TextAlign.End,maxLines=1)
+        Text(value,color=InkSoft,style=MaterialTheme.typography.bodyMedium,modifier=Modifier.weight(1f),textAlign=androidx.compose.ui.text.style.TextAlign.End,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         if(enabled)Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=InkFaint,modifier=Modifier.size(18.dp))
     }
 }

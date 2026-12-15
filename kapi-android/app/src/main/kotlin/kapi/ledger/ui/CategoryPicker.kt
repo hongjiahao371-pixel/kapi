@@ -8,7 +8,7 @@ import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.border
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -17,7 +17,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -29,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalConfiguration
@@ -42,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kapi.ledger.data.CategoryEntity
 import kotlinx.coroutines.launch
+
+private fun categoryAccent(dark: Boolean) = if (dark) Color(0xFF64B4FF) else Color(0xFF0067D9)
 
 private data class CategoryPage(val key: String, val major: CategoryEntity?, val searching: Boolean,
     val entries: List<CategoryEntity>)
@@ -62,9 +67,12 @@ internal fun CategoryPickerContent(
     summary: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
 ) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    val inkSoft = MaterialTheme.colorScheme.onSurfaceVariant
-    val inkFaint = inkSoft.copy(alpha = .72f)
+    val dark = LocalKapiDark.current
+    val ink = if (dark) Color(0xFFF5F5F7) else Color(0xFF1C1C1E)
+    val subtle = if (dark) Color(0xFFB1B1B7) else Color(0xFF6D6D72)
+    val field = if (dark) Color(0xFF343438) else Color(0xFFF1F1F4)
+    val accent = categoryAccent(dark)
+    val motion = !LocalKapiReducedMotion.current
     val kind = if (isExpense) "EXPENSE" else "INCOME"
     val available = categories.filter { !it.deleted && it.kind == kind }.sortedBy { it.sortOrder }
     val ids = available.map { it.id }.toSet()
@@ -90,38 +98,62 @@ internal fun CategoryPickerContent(
     BackHandler(enabled = enabled && (major != null || searching)) { backToRoot() }
     fun choose(category: CategoryEntity) { focus.clearFocus(); keyboard?.hide(); onSelect(category) }
 
-    Column(Modifier.fillMaxWidth().height(screenHeight * .86f).padding(horizontal = 20.dp).padding(top = 8.dp)) {
-        Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(48.dp)) {
-                androidx.compose.animation.AnimatedVisibility(visible = major != null || searching,
-                    enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
-                    AppIconButton(enabled = enabled, onClick = { backToRoot() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回大类", tint = ink)
-                    }
+    // Size the sheet from its root so drilling down never moves the header.
+    val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    // Allocate room for four CJK characters and a disclosure arrow without shrinking text.
+    val width = LocalConfiguration.current.screenWidthDp - 40
+    val cellWidth = with(androidx.compose.ui.platform.LocalDensity.current) { 14.sp.toDp().value * 4 } + 12f
+    val columns = ((width + 8) / (cellWidth + 8)).toInt().coerceIn(2, 4)
+    val count = majors.size + if (allowCreate) 1 else 0
+    val rows = ((count + columns - 1) / columns).coerceIn(3, 5)
+    val extra = (if (selectedId != null) 50 else 0) + (if (summary != null || footer != null) 60 else 0)
+    val desired = (156 + rows * 94 + extra).dp
+    val sheetHeight = if (scale > 1.15f || majors.any { it.name.length > 5 }) screenHeight * .86f else minOf(desired, screenHeight * .86f)
+    Column(Modifier.fillMaxWidth().height(sheetHeight).padding(horizontal = 20.dp).padding(top = 8.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.animation.AnimatedVisibility(visible = major != null || searching,
+                enter = fadeIn(tween(if (motion) 160 else 0)), exit = fadeOut(tween(if (motion) 120 else 0))) {
+                AppIconButton(enabled = enabled, onClick = { backToRoot() }) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "返回大类", tint = accent,
+                        modifier = Modifier.size(30.dp))
                 }
             }
             Crossfade(targetState = major?.name ?: if (isExpense) "支出分类" else "收入分类",
-                animationSpec = tween(180), modifier = Modifier.weight(1f), label = "category-title") { title ->
-                Text(title, style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Medium, color = ink,
-                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                animationSpec = tween(if (motion) 160 else 0), modifier = Modifier.weight(1f), label = "category-title") { title ->
+                Text(title, fontSize = 23.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold,
+                    color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            AppIconButton(enabled = enabled, onClick = onClose) { Icon(Icons.Filled.Close, "关闭分类选择", tint = inkSoft) }
+            AppIconButton(enabled = enabled, onClick = onClose) {
+                Box(Modifier.size(31.dp).background(field, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Close, "关闭分类选择", tint = subtle, modifier = Modifier.size(19.dp))
+                }
+            }
         }
         summary?.invoke()
-        FormField(value = query, onValueChange = { query = it }, singleLine = true,
-            enabled = enabled, placeholder = { Text("搜索分类", color = inkFaint) },
-            leadingIcon = { Icon(Icons.Filled.Search, null, tint = inkFaint, modifier = Modifier.size(19.dp)) },
-            shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                unfocusedBorderColor = Color.Transparent,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .36f),
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .36f)))
+        val searchStyle = MaterialTheme.typography.bodyLarge.copy(color = ink)
+        BasicTextField(value = query, onValueChange = { query = it }, enabled = enabled,
+            singleLine = true, textStyle = searchStyle, cursorBrush = SolidColor(accent),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp).heightIn(min = 48.dp),
+            decorationBox = { input ->
+                Row(Modifier.fillMaxWidth().background(field, RoundedCornerShape(14.dp))
+                    .heightIn(min = 44.dp).padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Search, null, tint = subtle, modifier = Modifier.size(21.dp))
+                    Box(Modifier.weight(1f).padding(horizontal = 6.dp, vertical = 7.dp)) {
+                        if (query.isEmpty()) Text("搜索分类", style = searchStyle, color = subtle)
+                        input()
+                    }
+                    if (query.isNotEmpty()) AppIconButton(onClick = { query = "" }, enabled = enabled) {
+                        Icon(Icons.Filled.Close, "清空搜索", tint = subtle, modifier = Modifier.size(18.dp))
+                    }
+                }
+            })
         // A stable viewport keeps the sheet and its save/cancel controls still during drill-down.
         transition.AnimatedContent(
             modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp)),
             contentKey = { it.key },
             transitionSpec = {
+                if (!motion) return@AnimatedContent EnterTransition.None togetherWith ExitTransition.None
                 val direction = if (targetState.key == "root") -1 else 1
                 (slideInHorizontally(tween(300, easing = pageEasing)) { direction * it } +
                     fadeIn(tween(220), initialAlpha = .35f)) togetherWith
@@ -131,22 +163,22 @@ internal fun CategoryPickerContent(
             // Read the target snapshot so outgoing and incoming grids retain their own categories.
             if (target.searching && target.entries.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("没有找到这个分类", color = inkSoft)
+                    Text("没有找到这个分类", color = subtle)
                 }
-            } else LazyVerticalGrid(columns = GridCells.Fixed(4),
+            } else LazyVerticalGrid(columns = GridCells.Fixed(columns),
                 state = if (target.key == "root") rootScroll else rememberLazyGridState(),
                 modifier = Modifier.fillMaxSize(), overscrollEffect = null,
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 14.dp)) {
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(13.dp),
+                contentPadding = PaddingValues(top = 9.dp, bottom = 14.dp)) {
                 target.major?.takeUnless { target.searching }?.let { parentCategory ->
                     item(key = "all-${parentCategory.id}") {
-                        CategoryCircle(parentCategory, "全部${parentCategory.name}", selectedId == parentCategory.id,
+                        CategoryCell(parentCategory, "全部${parentCategory.name}", selectedId == parentCategory.id,
                             enabled = enabled && !transition.isRunning, onClick = { choose(parentCategory) })
                     }
                 }
                 items(target.entries, key = { it.id }) { category ->
                     val children = available.count { it.parentId == category.id }
-                    CategoryCircle(category, category.name,
+                    CategoryCell(category, category.name,
                         selectedId == category.id || (!target.searching && target.major == null && parent?.id == category.id),
                         childCount = if (!target.searching && target.major == null) children else 0,
                         parentName = if (target.searching) category.parentId?.let { id -> available.firstOrNull { it.id == id }?.name } else null,
@@ -157,16 +189,18 @@ internal fun CategoryPickerContent(
                         })
                 }
                 if (allowCreate) item(key = "create-category") {
-                    CategoryCircle(null, "自定义", false, enabled = enabled && !transition.isRunning,
+                    CategoryCell(null, "自定义", false, enabled = enabled && !transition.isRunning,
                         onClick = { createOpen = true })
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (picked == null) "尚未选择分类" else "已选：" + listOfNotNull(parent?.name, picked.name).joinToString(" › "),
-                color = if (picked == null) inkFaint else Brand, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.weight(1f), maxLines = 2)
-            if (picked != null && picked.id.startsWith("cat-u-") && onEditIcon != null) {
+        if (picked != null) Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Check, null, tint = accent, modifier = Modifier.size(18.dp))
+            Text(listOfNotNull(parent?.name, picked.name).joinToString(" › "), modifier = Modifier.weight(1f)
+                .padding(start = 6.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = accent, style = MaterialTheme.typography.bodyMedium)
+            if (picked.id.startsWith("cat-u-") && onEditIcon != null) {
                 AppTextButton(enabled = enabled, onClick = { editIconOpen = true }) { Text("修改图标") }
             }
         }
@@ -181,36 +215,37 @@ internal fun CategoryPickerContent(
 }
 
 @Composable
-private fun CategoryCircle(category: CategoryEntity?, name: String, selected: Boolean,
+private fun CategoryCell(category: CategoryEntity?, name: String, selected: Boolean,
     childCount: Int = 0, parentName: String? = null, enabled: Boolean, onClick: () -> Unit) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    val inkSoft = MaterialTheme.colorScheme.onSurfaceVariant
-    val inkFaint = inkSoft.copy(alpha = .72f)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-        .semantics { this.selected = selected }
-        .glassClickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(66.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.fillMaxSize().clip(CircleShape)
-                .background(if (selected) BrandSoft else MaterialTheme.colorScheme.surface)
-                .border(if (selected) 2.dp else 1.dp,
-                    if (selected) Brand else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f), CircleShape),
-                contentAlignment = Alignment.Center) {
-                if (category == null) Icon(Icons.Filled.Add, null, tint = inkSoft, modifier = Modifier.size(29.dp))
-                else CategoryArtwork(category.name, category.icon, size = 42.dp)
-            }
-            if (selected || childCount > 0) Box(Modifier.align(Alignment.BottomEnd).size(21.dp).clip(CircleShape)
-                .background(if (selected) Brand else MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                if (selected) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                else Text(childCount.toString(), fontSize = 10.sp, color = inkSoft, fontWeight = FontWeight.Medium)
-            }
+    val dark = LocalKapiDark.current
+    val accent = categoryAccent(dark)
+    val neutral = if (dark) Color(0xFFF5F5F7) else Color(0xFF252529)
+    val ink = if (selected || category == null) accent else neutral
+    val subtle = if (dark) Color(0xFFA5A5AA) else Color(0xFF797980)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp))
+        .background(if (selected) accent.copy(alpha = if (dark) .18f else .09f) else Color.Transparent)
+        .semantics {
+            this.selected = selected
+            if (childCount > 0) stateDescription = "含 ${childCount} 个子分类"
         }
-        Spacer(Modifier.height(7.dp))
-        Text(name, color = if (selected) Brand else ink, fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.heightIn(min = 32.dp))
-        if (parentName != null) Text(parentName, color = inkFaint, fontSize = 10.sp, maxLines = 1)
+        .glassClickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.height(40.dp), contentAlignment = Alignment.Center) {
+            if (category == null) Icon(Icons.Filled.Add, null, tint = accent, modifier = Modifier.size(29.dp))
+            else CategoryArtwork(category.name, category.icon, size = 40.dp)
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            if (childCount > 0 && name.length <= 2 && androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.3f)
+                Spacer(Modifier.width(12.dp))
+            Text(name, color = ink, fontSize = 14.sp, lineHeight = 19.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false))
+            if (childCount > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+                tint = if (selected) accent else subtle, modifier = Modifier.size(13.dp))
+        }
+        if (parentName != null) Text(parentName, color = subtle, fontSize = 11.sp, maxLines = 1)
     }
 }
 

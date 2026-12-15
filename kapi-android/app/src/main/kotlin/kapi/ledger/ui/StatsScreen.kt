@@ -4,6 +4,17 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
@@ -46,7 +58,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kapi.core.llm.Money
 import kapi.ledger.data.TxnEntity
 import kapi.ledger.data.financeEntry
 import java.time.YearMonth
@@ -55,8 +66,7 @@ import java.time.YearMonth
  * 统计。
  *
  * 只回答一个问题：**这段时间的钱花在哪了**。按分类金额倒序，条形长度按占
- * 最大项的比例——不用绝对值刻度，因为用户比的是"餐饮比交通多多少"，
- * 不是"餐饮是不是 40%"。
+ * 图中分类总额的占比，环形、进度条与数字使用相同分母。
  *
  * 周/月两个维度（2026-10-03 咔皮对齐 P2；咔皮是 周/月/年/自定义）。
  * 月走 [LedgerViewModel] 的既有状态；周**刻意不走 vm**——周会跨月
@@ -69,6 +79,7 @@ fun StatsScreen(
     vm: LedgerViewModel,
     container: kapi.ledger.AppContainer,
     listState: LazyListState = rememberLazyListState(),
+    scrollTail: androidx.compose.ui.unit.Dp = 0.dp,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
     onOpenAdvanced: () -> Unit = {},
@@ -113,27 +124,39 @@ fun StatsScreen(
     val monthlyTotals = remember(selectedRows, originals, mode) {
         if (mode == "year") yearExpenseTrend(selectedRows, originals, zone) else emptyList()
     }
-    val maxMinor = byCategory.maxOfOrNull { it.second } ?: 0L
     val totalExpense = byCategory.sumOf { it.second }
     val selectedNet = snapshot.totals.expense
     val totalIncome = snapshot.totals.income
     val totalBalance = snapshot.totals.balance
     val loaded = state.loaded
+    val start = when (mode) { "week" -> weekStart; "year" -> yearStart; else -> state.month.atDay(1) }
+    val end = when (mode) { "week" -> weekEnd; "year" -> yearEnd; else -> state.month.plusMonths(1).atDay(1) }
+    fun openCategory(id: String?) = onOpenCategory(id, names[id] ?: "未分类",
+        start.atStartOfDay(zone).toInstant().toEpochMilli(), end.atStartOfDay(zone).toInstant().toEpochMilli())
+    val reduced = LocalKapiReducedMotion.current
+    val reveal = remember { Animatable(if (reduced) 1f else 0f) }
+    // One shared progress for this period, even when a lazy item leaves and re-enters the viewport.
+    LaunchedEffect(start, mode, loaded, reduced, totalExpense > 0) {
+        if (!loaded || reduced) reveal.snapTo(1f) else {
+            reveal.snapTo(0f)
+            reveal.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
+        }
+    }
 
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding(), bottom = contentPadding.calculateBottomPadding()),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 4.dp,
-            bottom = contentPadding.calculateBottomPadding() + 24.dp,
+            top = 2.dp,
+            bottom = 18.dp + scrollTail,
         ),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         item {
             val visual = kapiVisual()
-            KapiScreenTitle("统计", subtitle = "了解花在哪、还剩多少", horizontalPadding = 0.dp,
+            KapiScreenTitle("统计", horizontalPadding = 0.dp,
                 trailing = {
                     KapiIconAction(onClick = onOpenAdvanced) {
                         Icon(Icons.Filled.Assessment, "高级统计与年度报告", tint = visual.accent)
@@ -159,7 +182,7 @@ fun StatsScreen(
                     onNext = { yearOffset += 1 },
                 )
                 if (loaded) MonthTrendBars(
-                    totals = monthlyTotals,
+                    totals = monthlyTotals, year = yearStart.year, reveal = reveal.asState(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 10.dp),
@@ -191,33 +214,24 @@ fun StatsScreen(
                     total = selectedNet,
                     income = totalIncome,
                     balance = totalBalance,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 20.dp),
+                    modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
                 )
             }
             item {
-                // 环形图放在"合计"和"排行"之间。之前这页只有一个总数 + 一排
-                // 横条，一屏里没有任何一处能一眼看出**结构**——横条要一行一行
-                // 读才能拼出"居住占了八成"，而环形一眼就有。
-                val names2 = byCategory.map { (id, minor) -> (names[id] ?: "未分类") to minor }
-                FinancePanel(Modifier.padding(bottom = 12.dp), spacing = 8.dp) {
-                    KapiSectionHeading("支出构成", "仅展示净支出为正的分类；占比按图中分类计算。")
-                    DonutChart(slices = names2, total = totalExpense,
-                        modifier = Modifier.fillMaxWidth().height(
-                            if (LocalDensity.current.fontScale >= 1.45f) 174.dp else 148.dp))
+                val slices = byCategory.map { (id, minor) -> (names[id] ?: "未分类") to minor }
+                FinancePanel(Modifier.padding(bottom = 10.dp), spacing = 6.dp) {
+                    KapiSectionHeading("支出构成")
+                    DonutChart(slices, totalExpense, reveal.asState()) { index -> openCategory(byCategory[index].first) }
+                    Text("占比按净支出为正的分类计算", style = MaterialTheme.typography.bodySmall, color = InkSoft)
                 }
             }
             items(byCategory, key = { it.first ?: "_" }) { (id, minor) ->
                 CategoryBar(
                     modifier = Modifier.padding(bottom = 8.dp),
-                    onClick = {
-                        val start=when(mode) { "week" -> weekStart; "year" -> yearStart; else -> state.month.atDay(1) }
-                        val end=when(mode) { "week" -> weekEnd; "year" -> yearEnd; else -> state.month.plusMonths(1).atDay(1) }
-                        onOpenCategory(id,names[id] ?: "未分类",start.atStartOfDay(zone).toInstant().toEpochMilli(),end.atStartOfDay(zone).toInstant().toEpochMilli())
-                    },
+                    onClick = { openCategory(id) },
                     name = names[id] ?: "未分类",
                     icon = id?.let { iconsOf[it] },
                     minor = minor,
-                    ratio = if (maxMinor > 0) minor.toFloat() / maxMinor.toFloat() else 0f,
                     share = if (totalExpense > 0) minor.toFloat() / totalExpense.toFloat() else 0f,
                 )
             }
@@ -225,82 +239,71 @@ fun StatsScreen(
     }
 }
 
-/**
- * 支出构成环形图。
- *
- * ## 三个踩过的点
- *
- * **颜色必须在 Canvas 外面解析。** `categoryTone` 是 `@Composable`（它要读
- * `isSystemInDarkTheme()`），而 `Canvas` 的 lambda 是 `DrawScope`——不是
- * composable 上下文，在里面调会直接编译不过。正确做法是先 `map` 成一个
- * `List<Color>` 再传进去。
- *
- * **段与段之间必须留缝。** 不留缝的话相邻两段的抗锯齿边缘会互相混色，
- * 边界糊成一条说不清的颜色带；留 2.5° 就够，缝太宽会让只有两三项的月份
- * 看起来像被咬掉几口。
- *
- * **只有一项时不要留缝。** 360° 减掉缝 = 359.5°，起点和终点错开的那 0.5°
- * 在视觉上是一个缺口，读起来像"还有一项没画出来"。所以缝只加在**段与段之间**，
- * 不加在首尾。
- */
+/** Keep each chart symbol in sync with its segment and bar, including custom categories. */
 @Composable
-private fun DonutChart(
-    slices: List<Pair<String, Long>>,
-    total: Long,
-    modifier: Modifier = Modifier,
-    onOpenAdvanced: () -> Unit = {},
-) {
-    // 颜色在 composable 作用域里解析，不能留到 DrawScope 里。
-    val colors = slices.map { (name, _) -> categoryTone(name).base }
-    val mins = slices.map { it.second }
+private fun chartInk(name: String): Color {
+    val base = categoryTone(name).base
+    return if (LocalKapiDark.current) androidx.compose.ui.graphics.lerp(base, Color.White, .34f)
+    else androidx.compose.ui.graphics.lerp(base, Color.Black, .10f)
+}
 
-    val progress by animateFloatAsState(
-        targetValue = if (total > 0) 1f else 0f,
-        animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing),
-        label = "donut",
-    )
-
-    Box(modifier, contentAlignment = Alignment.Center) {
-        // 【必须锁成正方形】donut 是弧，半径只有一个值。外面如果给的是
-        // fillMaxWidth + 固定高度（912 × 499 这种），弧会跟着一起被拉扁，
-        // 画出来是一个**椭圆环**——统计页第一眼最扎眼的错就是这个。
-        // 弧的尺寸只能从 size 里取，而 size 就是 Canvas 自己的尺寸，
-        // 所以要正方形就得先把 Canvas 本身做成正方形，不能靠 drawArc 里补偿。
-        Canvas(Modifier.size(132.dp)) {
-            if (total <= 0) return@Canvas
-            val stroke = size.minDimension * 0.135f
-            val half = stroke / 2f
-            val arcSize = androidx.compose.ui.geometry.Size(
-                size.width - stroke,
-                size.height - stroke,
-            )
-            val topLeft = androidx.compose.ui.geometry.Offset(half, half)
-            val gap = if (mins.size > 1) 2.5f else 0f
-
-            var start = -90f
-            for (i in mins.indices) {
-                val frac = mins[i].toFloat() / total.toFloat()
-                val sweep = frac * 360f * progress
-                if (sweep <= 0.01f) continue
-                drawArc(
-                    color = colors[i],
-                    startAngle = start + gap / 2f,
-                    sweepAngle = (sweep - gap).coerceAtLeast(0.6f),
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke),
-                )
-                start += sweep
+/** The chart and legend share a palette and denominator. Never paint a minimum
+ * wedge bigger than the category it represents. The complete ranking follows. */
+@Composable
+private fun DonutChart(slices: List<Pair<String, Long>>, total: Long,
+    reveal: androidx.compose.runtime.State<Float>, onOpen: (Int) -> Unit) {
+    if (total <= 0) return
+    val colors = slices.map { (name, _) -> chartInk(name) }
+    val v = kapiVisual()
+    val proportions = slices.map { (it.second.toDouble() / total).toFloat() }
+    val ring: @Composable () -> Unit = {
+        Box(Modifier.size(124.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val stroke = size.minDimension * .123f
+                val diameter = size.minDimension - stroke
+                val topLeft = androidx.compose.ui.geometry.Offset((size.width-diameter)/2, (size.height-diameter)/2)
+                val arcSize = androidx.compose.ui.geometry.Size(diameter, diameter)
+                val pen = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
+                drawArc(v.raised, 0f, 360f, false, topLeft, arcSize, style = pen)
+                var start = 0f
+                for (i in proportions.indices) {
+                    val angle = 360f * proportions[i]
+                    val gap = if (proportions.size == 1) 0f else minOf(2.2f, angle * .15f)
+                    val sweep = minOf(angle, reveal.value * 360f - start) - gap
+                    if (sweep > 0f) drawArc(colors[i], start - 90f + gap / 2f, sweep, false, topLeft, arcSize, style = pen)
+                    start += angle
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(slices.size.toString(), style = MaterialTheme.typography.titleLarge, color = v.ink)
+                Text("分类", style = MaterialTheme.typography.labelMedium, color = v.secondary)
             }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("支出构成", style = MaterialTheme.typography.labelSmall, color = InkSoft)
-            Text(
-                "${slices.size} 个分类",
-                style = MoneyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+    }
+    val legend: @Composable () -> Unit = {
+        Column {
+            slices.take(3).forEachIndexed { index, (name, _) ->
+                KapiTapSurface({ onOpen(index) }, Modifier.fillMaxWidth(), fill = Color.Transparent,
+                    onClickLabel = "查看分类明细") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(9.dp).background(colors[index], CircleShape))
+                        Text(name, color = v.ink, style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(formatShare(proportions[index]), style = MaterialTheme.typography.labelLarge, color = v.ink)
+                    }
+                }
+            }
+            if (slices.size > 3) Text("另有 ${slices.size - 3} 个分类", style = MaterialTheme.typography.bodySmall, color = v.secondary)
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 298.dp || LocalDensity.current.fontScale > 1.22f) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { ring(); legend() }
+        } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            ring()
+            Box(Modifier.weight(1f)) { legend() }
         }
     }
 }
@@ -325,8 +328,8 @@ private fun YearHeader(year: Int, isCurrent: Boolean, onPrev: () -> Unit, onNext
 private fun StatsPeriod(title: String, date: String, previous: String, next: String,
     onPrev: () -> Unit, onNext: () -> Unit) {
     val v = kapiVisual()
-    FinancePanel(Modifier.padding(bottom = 8.dp), spacing = 0.dp) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+    KapiPanel(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             KapiIconAction(onClick = onPrev) { Icon(Icons.Filled.ChevronLeft, previous, tint = v.ink) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -339,48 +342,63 @@ private fun StatsPeriod(title: String, date: String, previous: String, next: Str
     }
 }
 
-/** 年模式的月度趋势：12 根细条，高度按最大月归一。 */
+/** A shared zero line keeps refunds visible even for a year with only negative months. */
 @Composable
-private fun MonthTrendBars(totals: List<Long>, modifier: Modifier = Modifier) {
-    val max = totals.maxOrNull() ?: 0L
-    val negative = totals.mapIndexedNotNull { index, minor ->
-        if (minor < 0) "${index + 1} 月：¥ ${Money.toYuanDisplay(minor)}" else null
-    }
-    FinancePanel(modifier, spacing = 0.dp) {
-        KapiSectionHeading("每月净支出趋势",
-            if (negative.isEmpty()) "灰色短线表示净支出为零。" else "只为正值绘制蓝柱；负值见下方。")
-        Spacer(Modifier.height(8.dp))
-        Row(
-            Modifier.fillMaxWidth().height(72.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            totals.forEachIndexed { i, v ->
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(
-                                52.dp * ((if (max > 0) v.toFloat() / max else 0f).coerceIn(0.04f, 1f)),
-                            )
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(if (v > 0) Brand else InkFaint.copy(alpha = 0.25f)),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "${i + 1}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = InkFaint,
-                    )
+private fun MonthTrendBars(totals: List<Long>, year: Int, reveal: androidx.compose.runtime.State<Float>,
+    modifier: Modifier = Modifier) {
+    if (totals.size != 12) return
+    val high = (totals.maxOrNull() ?: 0L).coerceAtLeast(0L).toDouble()
+    val low = (totals.minOrNull() ?: 0L).coerceAtMost(0L).toDouble()
+    val range = (high - low).coerceAtLeast(1.0)
+    val baseline = (high / range).toFloat()
+    var chosen by rememberSaveable(year) { androidx.compose.runtime.mutableIntStateOf(-1) }
+    val current = if (chosen in totals.indices) chosen else totals.indices.maxBy { kotlin.math.abs(totals[it].toDouble()) }
+    val v = kapiVisual()
+    FinancePanel(modifier, spacing = 6.dp) {
+        Text("每月净支出趋势", style = MaterialTheme.typography.titleMedium, color = v.ink)
+        Text("${current+1} 月   ¥ ${ledgerGroupedYuan(totals[current])}", style = MoneyMedium, color = v.accent)
+        val large = LocalDensity.current.fontScale > 1.3f
+        Row(Modifier.fillMaxWidth().drawBehind {
+            val y = 78.dp.toPx() * baseline
+            drawLine(v.secondary.copy(alpha = .19f), androidx.compose.ui.geometry.Offset(0f, y),
+                androidx.compose.ui.geometry.Offset(size.width, y), strokeWidth = 1.dp.toPx())
+        }) {
+            totals.forEachIndexed { i, value ->
+                val active = i == current
+                val tint = if (value < 0L) IncomeGreen else v.accent
+                val color by androidx.compose.animation.animateColorAsState(tint.copy(alpha = if (active) 1f else .48f),
+                    tween(if (LocalKapiReducedMotion.current) 0 else 190), label = "monthTint")
+                KapiTapSurface(onClick = { chosen = i }, modifier = Modifier.weight(1f).semantics {
+                    selected = active
+                    contentDescription = "${i+1}月净支出 ${ledgerGroupedYuan(value)} 元"
+                }, fill = Color.Transparent, shape = RoundedCornerShape(8.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Canvas(Modifier.fillMaxWidth().height(78.dp)) {
+                            val mid = size.height * baseline
+                            val h = (value / range * size.height).toFloat() * reveal.value
+                            val w = size.width * .56f
+                            val x = (size.width - w) / 2
+                            if (value == 0L) {
+                                drawRoundRect(v.secondary.copy(alpha = .32f),
+                                    androidx.compose.ui.geometry.Offset(x, (mid - 1.dp.toPx()).coerceIn(0f, size.height-2.dp.toPx())),
+                                    androidx.compose.ui.geometry.Size(w, 2.dp.toPx()), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
+                            } else if (h != 0f) {
+                                drawRoundRect(Brush.verticalGradient(listOf(color, color.copy(alpha = color.alpha * .72f))),
+                                    androidx.compose.ui.geometry.Offset(x, minOf(mid, mid-h)),
+                                    androidx.compose.ui.geometry.Size(w, kotlin.math.abs(h)),
+                                    androidx.compose.ui.geometry.CornerRadius(w / 2))
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(if (!large || i%3==0 || active) "${i+1}" else "",
+                            maxLines = 1, style = MaterialTheme.typography.labelSmall,
+                            color = if (active) v.accent else v.secondary,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+                    }
                 }
             }
         }
-        if (negative.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Text("净支出为负（关联退款冲减超过支出）",
-                color = kapiVisual().secondary, style = MaterialTheme.typography.bodySmall)
-            Text(negative.joinToString("、"), color = kapiVisual().ink, style = MaterialTheme.typography.bodySmall)
-        }
+        if (low < 0) Text("绿色为退款冲减后净支出为负的月份", style = MaterialTheme.typography.bodySmall, color = v.secondary)
     }
 }
 
@@ -390,23 +408,23 @@ private fun TotalBlock(total: Long, income: Long, balance: Long, modifier: Modif
     FinancePanel(modifier, prominent = true, spacing = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("净支出", style = MaterialTheme.typography.labelMedium, color = v.secondary)
-            Text("¥ ${Money.toYuanDisplay(total)}", style = MoneyLarge, color = v.ink)
+            Text("¥ ${ledgerGroupedYuan(total)}", style = MoneyLarge, color = v.ink)
         }
         FinanceMetricPair(
-            first = { FinanceMetric("收入", "¥ ${Money.toYuanDisplay(income)}", IncomeGreen) },
-            second = { FinanceMetric("结余", "¥ ${Money.toYuanDisplay(balance)}",
+            first = { FinanceMetric("收入", "¥ ${ledgerGroupedYuan(income)}", IncomeGreen) },
+            second = { FinanceMetric("结余", "¥ ${ledgerGroupedYuan(balance)}",
                 if (balance >= 0) v.accent else ExpenseRed) },
         )
     }
 }
 
 @Composable
-private fun CategoryBar(name: String, icon: String?, minor: Long, ratio: Float, share: Float,
+private fun CategoryBar(name: String, icon: String?, minor: Long, share: Float,
     modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val tone = categoryTone(name)
+    val tint = chartInk(name)
     val v = kapiVisual()
     val animated by animateFloatAsState(
-        targetValue = ratio.coerceIn(0f, 1f), animationSpec = tween(durationMillis = 420), label = "bar",
+        targetValue = share.coerceIn(0f, 1f), animationSpec = if (LocalKapiReducedMotion.current) snap() else tween(340), label = "bar",
     )
     KapiTapSurface(onClick = onClick, modifier = modifier.fillMaxWidth(),
         shape = KapiPanelShape, fill = v.surface, onClickLabel = "查看分类明细") {
@@ -414,16 +432,16 @@ private fun CategoryBar(name: String, icon: String?, minor: Long, ratio: Float, 
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                CategoryArtwork(name, icon, size = 25.dp)
+                CategoryArtwork(name, icon, size = 21.dp, tint = tint)
                 Text(name, style = MaterialTheme.typography.bodyLarge, color = v.ink,
                     modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("¥ ${Money.toYuanDisplay(minor)}", color = v.ink, style = MaterialTheme.typography.titleMedium)
+                Text("¥ ${ledgerGroupedYuan(minor)}", color = v.ink, style = MaterialTheme.typography.titleMedium)
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = v.secondary, modifier = Modifier.size(16.dp))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).height(7.dp).clip(CircleShape).background(v.raised)) {
-                    Box(Modifier.fillMaxWidth(animated).height(7.dp).clip(CircleShape).background(tone.base))
+                    Box(Modifier.fillMaxWidth(animated).height(7.dp).clip(CircleShape).background(tint))
                 }
                 Text(formatShare(share), style = MaterialTheme.typography.labelMedium, color = v.secondary)
             }

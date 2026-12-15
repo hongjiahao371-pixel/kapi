@@ -171,9 +171,22 @@ class ManualAndSettingsReviewUiTest {
             text("常用入口")
             text("账本和账户",true)
             text("同步与隐私",true)
-            val end=text("归账 Pro",true)
-            val dock=await("固定底部设置页签") {it.text?.toString()=="设置" && bounds(it).top>bounds(end).top}
-            assertTrue("The lowest settings action is not behind the dock",bounds(end).bottom<bounds(dock).top)
+            // A partially visible row during dock immersion can leave the viewport
+            // again when the dock returns. Scroll to the footer and re-read both
+            // bounds together after settling instead of retaining a stale node.
+            for (step in 0..6) {
+                // waitForIdle alone can return before the first scroll frame.
+                SystemClock.sleep(1250)
+                ui.waitForIdle(250, 3000)
+                if (find { it.text?.toString()?.startsWith("版本 ")==true } != null) break
+                val list=await("设置列表") { it.isScrollable && bounds(it).height()>=280 }
+                if (!list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
+            }
+            val dock=await("底部设置页签") {it.text?.toString()=="设置" && bounds(it).top>bounds(ui.rootInActiveWindow).centerY()}
+            val end=text("归账 Pro")
+            val footer=await("版本号") { it.text?.toString()?.startsWith("版本 ")==true }
+            assertTrue("Pro and the footer must both fit above the dock",
+                bounds(end).bottom < bounds(footer).top && bounds(footer).bottom < bounds(dock).top)
         }
         assertEquals(before,c.repository.observeSyncState().first())
     }

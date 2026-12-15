@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.semantics
@@ -24,8 +25,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.decodeFromString
 import java.time.LocalDate
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ReverseRepoScreen(c:AppContainer,accountId:String,onClose:()->Unit,
-    initial:List<ReverseRepoParser.Candidate> = emptyList(), embeddedHeader:(@Composable ()->Unit)?=null) {
+    initial:List<ReverseRepoParser.Candidate> = emptyList(), embedded:Boolean=false) {
     val repo=remember(c){ReverseRepoRepository(c)};val scope=rememberCoroutineScope();val ctx=LocalContext.current
     val docs by c.db.syncDocumentDao().observe("investment_repo").collectAsState(initial=emptyList())
     val parsed=remember(docs) {runCatching {docs.filter {!it.deleted}.map {Json.decodeFromString<ReverseRepo>(it.payload).also(ReverseRepos::validate)}.filter {it.accountId==accountId}}}
@@ -34,6 +36,7 @@ import java.time.LocalDate
     var editor by remember {mutableStateOf(initial.isNotEmpty())};var error by remember {mutableStateOf<String?>(null)}
     var editorClosing by remember {mutableStateOf(false)}
     var busy by remember {mutableStateOf(false)};var uri by remember {mutableStateOf<android.net.Uri?>(null)}
+    var removing by remember(accountId) { mutableStateOf<ReverseRepo?>(null) }
     var cloudAsk by remember {mutableStateOf(false)};var settling by remember {mutableStateOf<ReverseRepo?>(null)}
     var actual by remember {mutableStateOf("")};var settledDate by remember {mutableStateOf("")}
     fun read(image:android.net.Uri,cloud:Boolean) {busy=true;error=null;scope.launch {
@@ -53,40 +56,61 @@ import java.time.LocalDate
     }}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {it?.let {image->uri=image;read(image,c.llmStore.load().cloudOnlyScreenshots)}}
     val content:@Composable ()->Unit = {
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            embeddedHeader?.let {header->item {header()}}
-            item {SettingsPanel(spacing=10.dp) {
+        LazyColumn(Modifier.testTag("reverseRepos"), verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            if (records.isNotEmpty()) item {
+                val sum = ReverseRepos.summary(records)
+                FinancePanel(prominent = true, spacing = 12.dp) {
+                    Text("已确认到账收益", color = InkSoft, style = MaterialTheme.typography.labelMedium)
+                    Text(investmentAmount(sum.confirmedInterest), color = Ink, style = MoneyLarge)
+                    FinanceMetricPair(
+                        first = { FinanceMetric("未确认本金", investmentAmount(sum.pendingPrincipal)) },
+                        second = { FinanceMetric("预计收益", investmentAmount(sum.expectedInterest)) })
+                    Text("到期待核对收益  ${investmentAmount(sum.maturedExpected)}", color = BrandDeep,
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            item { SettingsPanel(spacing=10.dp) {
                 Text("本金与收益分开记录",style=MaterialTheme.typography.titleMedium)
-                Text("逆回购独立汇总，不生成日常支出或收入，也不自动修改现金余额；现金已含返本和利息时不会再叠加。实际到账需核对确认。",color=InkSoft)
-                Text(if(c.llmStore.load().cloudOnlyScreenshots) "仅云端模式：选图将发送到你配置的 AI 接口。" else "默认本机识别；看不清时可选择云端。",color=InkSoft,style=MaterialTheme.typography.bodySmall)
-                AppPrimaryButton(enabled=!busy,onClick={picker.launch(arrayOf("image/*"))}) {Text(if(busy) "识别中…" else "选择逆回购截图")}
-                AppTextButton(enabled=!busy,onClick={rows=emptyList();editing=null;editor=true}){Text("手动新增逆回购")}
+                Text("不计日常收支，不修改现金余额。到期后请核对实际到账金额。",color=InkSoft,style=MaterialTheme.typography.bodyMedium)
+                Text(if(c.llmStore.load().cloudOnlyScreenshots) "仅云端模式，选图将发送到你配置的 AI 接口。" else "默认本机识别，看不清时可选择云端。",color=InkSoft,style=MaterialTheme.typography.bodySmall)
+                AppPrimaryButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick={picker.launch(arrayOf("image/*"))}) {Text(if(busy) "识别中…" else "选择逆回购截图")}
+                AppTonalButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick={rows=emptyList();editing=null;editor=true}){Text("手动新增逆回购")}
                 uri?.let {image->AppTextButton(enabled=!busy,onClick={cloudAsk=true}) {Text("用云端重新识别")}}
             }}
             (error ?: parsed.exceptionOrNull()?.message)?.let {item {Text(it,color=ExpenseRed)}}
-            if(records.isNotEmpty()) item {SettingsPanel(spacing=8.dp) {
-                val sum=ReverseRepos.summary(records)
-                Text("已确认到账收益 ¥${Money.toYuan(sum.confirmedInterest)}",style=MaterialTheme.typography.titleLarge)
-                Text("未确认本金 ¥${Money.toYuan(sum.pendingPrincipal)} · 预计收益 ¥${Money.toYuan(sum.expectedInterest)}",color=InkSoft)
-                Text("其中已到期待核对收益 ¥${Money.toYuan(sum.maturedExpected)}",color=InkSoft)
-                Text("这里是逆回购记录汇总，不与账户现金重复相加。",color=InkSoft,style=MaterialTheme.typography.bodySmall)
-            }}
             items(records.sortedWith(compareByDescending<ReverseRepo>{it.tradeDate}.thenBy{it.id}),key={it.id}) {r->SettingsPanel(spacing=8.dp) {
                 Text("${r.name} · ${ReverseRepos.status(r)}",style=MaterialTheme.typography.titleMedium)
-                Text("本金 ¥${Money.toYuan(r.principalMinor)} · 年化 ${r.ratePercent}%")
+                Text("本金 ${investmentAmount(r.principalMinor)} · 年化 ${r.ratePercent}%")
                 Text("交易 ${r.tradeDate} · 可用 ${r.availableDate}",color=InkSoft)
                 r.withdrawableDate?.let {Text("可取 $it",color=InkSoft)}
-                Text(if(r.settledDate==null) "预计到期收益 ¥${Money.toYuan(r.expectedInterestMinor)}" else "实际收益 ¥${Money.toYuan(r.actualInterestMinor!!)} · ${r.settledDate}",color=BrandDeep)
+                Text(if(r.settledDate==null) "预计到期收益 ${investmentAmount(r.expectedInterestMinor)}" else "实际收益 ${investmentAmount(r.actualInterestMinor!!)} · ${r.settledDate}",color=BrandDeep)
                 if(r.reference.isNotBlank())Text("流水标记：${r.reference}",color=InkSoft)
-                Row {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween) {
                     AppTextButton(enabled=!busy,onClick={editing=r;rows=emptyList();editor=true}){Text("修改记录")}
                     if(r.settledDate==null)AppTextButton(enabled=!busy && r.availableDate<=LocalDate.now().toString(),onClick={settling=r;actual=Money.toYuan(r.expectedInterestMinor);settledDate=r.availableDate;error=null}){Text("确认到期到账")}
-                    AppTextButton(enabled=!busy,onClick={busy=true;scope.launch {try {repo.remove(r)}catch(e:Exception){error=e.message}finally{busy=false}}}){Text("删除",color=ExpenseRed)}
+                    AppTextButton(enabled=!busy,onClick={removing=r}){Text("删除",color=ExpenseRed)}
                 }
             }}
         }
     }
-    if(embeddedHeader==null) DetailPage("逆回购记录",onClose) {content()} else content()
+    if(!embedded) DetailPage("逆回购记录",onClose) {content()} else content()
+    removing?.let { target ->
+        FormDialog(onDismissRequest={removing=null}, title={Text("删除逆回购记录？")},
+            text={Text("${target.tradeDate} · ${target.name}\n本金 ${investmentAmount(target.principalMinor)}。删除后将重新汇总持仓与收益。")},
+            confirmButton={DialogConfirmButton(onClick={
+                removing=null
+                if (!busy && target in records) {
+                    busy=true
+                    scope.launch {
+                        try {repo.remove(target)}
+                        catch (e:CancellationException) {throw e}
+                        catch (e:Exception) {error=e.message}
+                        finally {busy=false}
+                    }
+                } else error="记录已更新，请重新核对"
+            }) { Text("确认删除") }},
+            dismissButton={DialogDismissButton(onClick={removing=null}) {Text("取消")}})
+    }
     if(cloudAsk) FormDialog(onDismissRequest={cloudAsk=false},title={Text("发送截图到云端？")},text={Text("所选图片会发送到已配置的 AI 接口，可能产生调用费用；结果仍需核对后保存。")},confirmButton={DialogConfirmButton(onClick={cloudAsk=false;uri?.let {read(it,true)}}){Text("发送并识别")}},dismissButton={DialogDismissButton(onClick={cloudAsk=false}){Text("取消")}})
     if(editor)FullPageDialog(onDismiss={editorClosing=true},closing=editorClosing,onClosed={editor=false;editorClosing=false;rows=emptyList();editing=null}) {
         ReverseRepoEditor(c,accountId,rows,editing) {editorClosing=true}

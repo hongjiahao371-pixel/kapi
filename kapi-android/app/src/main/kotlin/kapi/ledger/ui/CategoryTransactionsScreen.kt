@@ -11,7 +11,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kapi.core.finance.Finance
-import kapi.core.llm.Money
 import kapi.ledger.data.*
 import java.time.Instant
 import java.time.ZoneId
@@ -29,14 +28,15 @@ internal fun CategoryTransactionsScreen(vm:LedgerViewModel, categoryId:String?, 
     }
     var selected by remember { mutableStateOf<TxnEntity?>(null) }
     val zone=ZoneId.systemDefault()
-    val timestamp=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+    val timestamp=DateTimeFormatter.ofPattern("MM月dd日 HH:mm:ss")
     val date=DateTimeFormatter.ofPattern("yyyy.MM.dd")
     val v = kapiVisual()
-    KapiFinanceDetail(name+"明细", onBack, subtitle = "按当前统计时间范围查看") {
+    KapiFinanceDetail(name+"明细", onBack) {
         LazyColumn(contentPadding=PaddingValues(bottom=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             item { FinancePanel(prominent = true, spacing = 7.dp) {
                 Text("${Instant.ofEpochMilli(from).atZone(zone).format(date)} — ${Instant.ofEpochMilli(until-1).atZone(zone).format(date)}",color=InkSoft,style=MaterialTheme.typography.bodySmall)
-                Text("净支出 ¥ ${Money.toYuanDisplay(rows.netTotals(all).expense)}",style=MaterialTheme.typography.titleLarge,color=ExpenseRed)
+                Text("净支出", style = MaterialTheme.typography.labelMedium, color = v.secondary)
+                Text("¥ ${ledgerGroupedYuan(rows.netTotals(all).expense)}",style=MoneyLarge,color=v.ink)
                 Text("${rows.size} 笔记录 · 关联退款会冲减支出",color=InkSoft,style=MaterialTheme.typography.bodySmall)
             } }
             if(rows.isEmpty()) item { FinanceEmpty("这个周期没有该分类的记录", "返回统计可切换时间范围。") }
@@ -46,13 +46,13 @@ internal fun CategoryTransactionsScreen(vm:LedgerViewModel, categoryId:String?, 
                     Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
                         CategoryArtwork(name,categories.firstOrNull {it.id==categoryId}?.icon)
                         Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(3.dp)) {
                             Text(row.merchant ?: row.note?.lineSequence()?.firstOrNull() ?: name,maxLines=1,overflow=TextOverflow.Ellipsis,color=Ink)
                             Text(Instant.ofEpochMilli(row.occurredAt).atZone(zone).format(timestamp),color=InkSoft,style=MaterialTheme.typography.bodySmall)
                             Text(accounts.firstOrNull {it.id==row.accountId}?.name ?: "账户",color=InkSoft,style=MaterialTheme.typography.bodySmall)
                         }
                         val refund=Finance.isRefund(row.financeEntry(),originals)
-                        Text((if(refund) "+" else "−")+"¥ "+Money.toYuanDisplay(row.amountMinor),color=if(refund) IncomeGreen else ExpenseRed)
+                        Text((if(refund) "+" else "−")+"¥ "+ledgerGroupedYuan(row.amountMinor),color=if(refund) IncomeGreen else ExpenseRed)
                     }
                 }
             }

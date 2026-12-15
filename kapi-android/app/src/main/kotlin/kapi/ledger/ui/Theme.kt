@@ -47,17 +47,17 @@ internal val LocalKapiDark = staticCompositionLocalOf { false }
  * 采用低饱和背景光、清晰墨色和轻量操作层。灰字也保留正文所需的对比度。
  */
 val Paper: Color
-    @Composable get() = if (LocalKapiDark.current) Color(0xFF12151B) else Color(0xFFF4F5F7)
+    @Composable get() = kapiVisual().canvas
 
 val Surface: Color
-    @Composable get() = if (LocalKapiDark.current) Color(0xFF24282F) else Color(0xFFFFFFFF)
+    @Composable get() = kapiVisual().surface
 
 val Ink: Color
-    @Composable get() = if (LocalKapiDark.current) Color(0xFFF0F1F4) else Color(0xFF1B2028)
+    @Composable get() = kapiVisual().ink
 
 // 次级信息与导航未选中态仍需清楚可读。
 val InkSoft: Color
-    @Composable get() = if (LocalKapiDark.current) Color(0xFFAEB4BF) else Color(0xFF5D6673)
+    @Composable get() = kapiVisual().secondary
 
 val InkFaint: Color
     @Composable get() = if (LocalKapiDark.current) Color(0xFF929BA8) else Color(0xFF65717F)
@@ -66,7 +66,7 @@ val Hairline: Color
     @Composable get() = if (LocalKapiDark.current) Color(0x29FFFFFF) else Color(0xD1FFFFFF)
 
 val BrandDeep: Color
-    @Composable get() = if (LocalKapiDark.current) Color(0xFF9CC4FA) else Color(0xFF215FC3)
+    @Composable get() = kapiVisual().accent
 
 val Brand: Color
     @Composable get() = if (LocalKapiDark.current) Color(0xFF5C9BF0) else Color(0xFF246DEE)
@@ -74,7 +74,7 @@ val Brand: Color
 // BrandSoft 规格里没有给（它只出现在分类图标衬底上）。按冷蓝主色 #2868D8
 // 推的同族淡色：原来那对是墨绿的 #DDEBE6 / #1E3B33。
 val BrandSoft: Color
-    @Composable get() = if (LocalKapiDark.current) Color(0xFF253246) else Color(0xFFE8F0FD)
+    @Composable get() = kapiVisual().activeFill
 
 // 收入/支出是**语义色**，不跟品牌色走：暖白那版里支出红就是 #C9482F，新规格
 // 原样保留，收入的绿也一并留着——换成蓝色的话「收入」和「支出」会同时变蓝，

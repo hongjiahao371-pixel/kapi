@@ -1,5 +1,8 @@
 package kapi.ledger.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandMore
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -49,8 +52,9 @@ internal fun FormDialog(
     containerColor: Color = Surface,
     shape: Shape = MaterialTheme.shapes.extraLarge,
 ) {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, tween(260,easing=androidx.compose.animation.core.CubicBezierEasing(.2f,0f,0f,1f))) }
+    val reduced = LocalKapiReducedMotion.current
+    val progress = remember { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(reduced) { progress.animateTo(1f, tween(if (reduced) 0 else 240,easing=androidx.compose.animation.core.CubicBezierEasing(.2f,0f,0f,1f))) }
     Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         BoxWithConstraints(Modifier.fillMaxSize()
             .pointerInput(onDismissRequest) { detectTapGestures { onDismissRequest() } }
@@ -162,13 +166,22 @@ internal fun ChoiceChip(selected: Boolean, onClick: () -> Unit, label: @Composab
 /** The same account selector in transfers and refunds; only the selected account stays in the form. */
 @Composable
 internal fun AccountPickerField(label: String, accounts: List<AccountEntity>, selected: String,
-    onSelect: (String) -> Unit) {
+    compact: Boolean = false, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val choices = remember(accounts, selected) { accounts.sortedByDescending { it.id == selected } }
-    SettingsChoiceRow(accounts.firstOrNull { it.id == selected }?.name ?: "选择账户", label, false,
-        onClick = { focus.clearFocus(); keyboard?.hide(); open = true }, trailing = { Text("›", color = InkSoft) })
+    val accountName = accounts.firstOrNull { it.id == selected }?.name ?: "选择账户"
+    val show = { focus.clearFocus(); keyboard?.hide(); open = true }
+    if (compact) {
+        KapiTapSurface(onClick = show, shape = KapiPrimaryActionShape, onClickLabel = "切换" + label) {
+            Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(accountName, style = MaterialTheme.typography.titleMedium, color = Ink,
+                    modifier = Modifier.weight(1f, fill=false), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Icon(Icons.Filled.ExpandMore, null, tint = InkSoft, modifier = Modifier.size(18.dp))
+            }
+        }
+    } else SettingsChoiceRow(accountName, label, false, onClick = show, trailing = { Text("›", color = InkSoft) })
     if (open) FormDialog(onDismissRequest = { open = false }, title = { Text(label) },
         text = {
             LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -182,9 +195,10 @@ internal fun AccountPickerField(label: String, accounts: List<AccountEntity>, se
 
 /** Full-page editors use the same background and entry motion as second-level navigation. */
 @Composable internal fun FullPageDialog(onDismiss:()->Unit, closing:Boolean=false, onClosed:()->Unit=onDismiss, content:@Composable ()->Unit) {
-    val progress=remember { Animatable(0f) }
+    val reduced = LocalKapiReducedMotion.current
+    val progress=remember { Animatable(if (reduced) 1f else 0f) }
     val closed by rememberUpdatedState(onClosed)
-    LaunchedEffect(closing) { progress.animateTo(if(closing) 0f else 1f,tween(if(closing) 220 else 280,easing=androidx.compose.animation.core.CubicBezierEasing(.2f,0f,0f,1f))); if(closing) closed() }
+    LaunchedEffect(closing, reduced) { progress.animateTo(if(closing) 0f else 1f,tween(if(reduced) 0 else if(closing) 220 else 280,easing=androidx.compose.animation.core.CubicBezierEasing(.2f,0f,0f,1f))); if(closing) closed() }
     Dialog(onDismiss,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         val view=LocalView.current
         val dark=LocalKapiDark.current
