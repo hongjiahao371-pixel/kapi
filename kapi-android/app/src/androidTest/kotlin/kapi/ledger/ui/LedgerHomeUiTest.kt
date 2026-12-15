@@ -18,6 +18,7 @@ import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -118,6 +119,14 @@ class LedgerHomeUiTest {
     private fun waitForText(text: String, substring: Boolean = false) {
         compose.waitUntil(8_000) { compose.onAllNodesWithText(text, substring=substring).fetchSemanticsNodes().isNotEmpty() }
     }
+    private fun waitForHomeEntries() {
+        compose.waitUntil(8_000) {
+            compose.onAllNodesWithTag("ledger-select-visible").fetchSemanticsNodes().size == 1 &&
+                compose.onAllNodesWithTag("ledger-entry-count").fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText("本月流水", substring = true).assertDoesNotExist()
+    }
+
     private fun shot(name: String) {
         val group=InstrumentationRegistry.getArguments().getString("ledgerShotGroup")?.takeIf { Regex("[a-z0-9-]+").matches(it) } ?: "candidate"
         val folder = File(context.filesDir, "ledger-home-ui").apply { mkdirs() }
@@ -171,17 +180,19 @@ class LedgerHomeUiTest {
         }
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                waitForText("本月流水 · 1 笔")
-                val line = compose.onNodeWithText("−1,234,567,890.12", useUnmergedTree = true)
+                waitForHomeEntries()
+                val line = compose.onNodeWithText("−1234567890.12", useUnmergedTree = true)
                 fun checkAmount(value: String) {
                     val results = mutableListOf<TextLayoutResult>()
                     compose.onNodeWithText(value, useUnmergedTree = true).assertIsDisplayed().performSemanticsAction(
                         SemanticsActions.GetTextLayoutResult) { it(results) }
                     assertTrue("$value ${results.map { it.layoutInput.text.text to it.size }}", results.single().let { !it.hasVisualOverflow && it.lineCount == 1 })
                 }
-                checkAmount("¥\u202f−1,234,567,890.12")
+                checkAmount("¥\u202f−1234567890.12")
+                checkAmount("¥\u202f1234567890.12")
+                checkAmount("净支出 ¥\u202f1234567890.12")
                 line.performScrollTo()
-                checkAmount("−1,234,567,890.12")
+                checkAmount("−1234567890.12")
                 compose.onNodeWithText(merchant).assertIsDisplayed()
                 shot("large")
                 val before = line.fetchSemanticsNode().boundsInRoot
@@ -194,12 +205,12 @@ class LedgerHomeUiTest {
                 assertTrue("Amount must not jump sideways: $before to $after",
                     before.left == after.left && before.right == after.right)
                 compose.onNodeWithTag("ledger-cancel-selection").performClick()
-                waitForText("本月流水 · 1 笔")
+                waitForHomeEntries()
                 compose.onNodeWithTag("ledger-row-${txn.id}").performClick()
                 waitForText("保存修改")
                 shot("large-edit")
                 compose.onNodeWithText("取消").performClick()
-                waitForText("本月流水 · 1 笔")
+                waitForHomeEntries()
                 assertTrue(runBlocking { container.db.txnDao().byId(txn.id) } == txn)
             }
         } finally { clean(listOf(txn.id)) }
@@ -224,7 +235,10 @@ class LedgerHomeUiTest {
                 compose.onNodeWithText("¥\u202f52.50").assertIsDisplayed()
                 compose.onNodeWithText("¥\u202f10.00").assertIsDisplayed()
                 val monthReport=compose.onNodeWithTag("ledger-month-report").fetchSemanticsNode().boundsInRoot
-                val flowHeading=compose.onNodeWithTag("ledger-entry-count").fetchSemanticsNode().boundsInRoot
+                waitForHomeEntries()
+                val flowHeading=compose.onNodeWithTag("ledger-day-${LocalDate.now()}").fetchSemanticsNode().boundsInRoot
+                val select=compose.onNodeWithTag("ledger-select-visible").fetchSemanticsNode().boundsInRoot
+                assertTrue("Multi-select belongs to first date row", select.center.y in flowHeading.top..flowHeading.bottom)
                 compose.onNodeWithTag("ledger-pending").assertDoesNotExist()
                 compose.onNodeWithTag("ledger-search-field").assertDoesNotExist()
                 compose.onNodeWithTag("ledger-open-search").assertIsDisplayed()
@@ -271,7 +285,7 @@ class LedgerHomeUiTest {
                 query("其他账本专用词")
                 waitForText("没有匹配的账单")
                 compose.onNodeWithText("重置搜索和筛选").performClick()
-                waitForText("本月流水 · 5 笔")
+                waitForText("共 5 笔")
 
                 query("历史图书")
                 waitForText("没有匹配的账单")
@@ -291,7 +305,7 @@ class LedgerHomeUiTest {
                 compose.onNodeWithContentDescription("上一月").performClick()
                 waitForText("匹配流水 · 1 笔")
                 compose.onNodeWithContentDescription("退出搜索").performClick()
-                waitForText("本月流水 · 5 笔")
+                waitForHomeEntries()
                 compose.onNodeWithTag("ledger-record").assertIsDisplayed()
                 compose.onNodeWithTag("ledger-open-search").performClick()
                 waitForText("搜索历史流水")
@@ -333,7 +347,7 @@ class LedgerHomeUiTest {
             check(originals.none { it != null && !it.deleted }) { "Unexpected pre-existing investment data" }
             runBlocking { rows.forEach { docs.put(it) } }
             ActivityScenario.launch(MainActivity::class.java).use {
-                waitForText("本月流水 · 5 笔")
+                waitForHomeEntries()
                 if (InstrumentationRegistry.getArguments().getString("financeDemo") == "true") {
                     val ready = File(context.filesDir, "finance-demo-ready")
                     val done = File(context.filesDir, "finance-demo-done")
@@ -434,7 +448,7 @@ class LedgerHomeUiTest {
         val done = File(context.filesDir, "ledger-feedback-demo-done")
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                waitForText("本月流水 · 5 笔")
+                waitForHomeEntries()
                 compose.waitForIdle()
                 done.delete()
                 ready.writeText("ready")
@@ -465,7 +479,7 @@ class LedgerHomeUiTest {
         val ids = seed()
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                waitForText("本月流水 · 5 笔")
+                waitForHomeEntries()
                 fun tap(tag: String) = compose.onNodeWithTag(tag).assertIsDisplayed().performTouchInput { click(center) }
                 compose.onNodeWithTag("ledger-history-button").assertDoesNotExist()
                 compose.onNodeWithTag("ledger-multiselect-button").assertDoesNotExist()
@@ -474,7 +488,7 @@ class LedgerHomeUiTest {
                 tap("ledger-history-button")
                 waitForText("历史流水")
                 instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-                waitForText("本月流水 · 5 笔")
+                waitForText("共 5 笔")
                 compose.onNodeWithContentDescription("退出搜索").performClick()
                 waitForText("本月结余")
                 tap("ledger-select-visible")
@@ -482,18 +496,18 @@ class LedgerHomeUiTest {
                 compose.onNodeWithText("街角午餐").performTouchInput { click(center) }
                 waitForText("已选 1 笔")
                 tap("ledger-cancel-selection")
-                waitForText("本月流水 · 5 笔")
+                waitForHomeEntries()
                 compose.onNodeWithText("街角午餐").performTouchInput { longClick(center) }
                 waitForText("已选 1 笔")
                 tap("ledger-cancel-selection")
-                waitForText("本月流水 · 5 笔")
+                waitForHomeEntries()
                 tap("ledger-filters")
                 waitForText("筛选本月账单")
                 compose.onNodeWithText("退款").performTouchInput { click(center) }
                 tap("ledger-apply-filters")
                 waitForText("匹配流水 · 1 笔")
                 tap("ledger-clear-filters")
-                waitForText("本月流水 · 5 笔")
+                waitForHomeEntries()
                 compose.onNodeWithText("¥\u202f−42.50").assertIsDisplayed()
                 runBlocking {
                     val kept = container.db.txnDao().allNotDeleted().map { it.id }.toSet()
@@ -511,7 +525,7 @@ class LedgerHomeUiTest {
                 waitForText("本月结余")
                 compose.onNodeWithTag("ledger-section-switch").assertIsDisplayed()
                 compose.onNodeWithContentDescription("只看流水").performTouchInput { click(center) }
-                waitForText("本月流水 · 5 笔")
+                waitForHomeEntries()
                 compose.onNodeWithText("本月结余").assertDoesNotExist()
                 compose.onNodeWithTag("ledger-search-field").assertDoesNotExist()
                 compose.onNodeWithTag("ledger-record").assertIsDisplayed()
@@ -532,7 +546,7 @@ class LedgerHomeUiTest {
         val ids = seed()
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                waitForText("本月流水 · 5 笔")
+                waitForHomeEntries()
                 val viewport = compose.onNodeWithTag("ledger-viewport")
                 val last = compose.onNodeWithTag("ledger-row-${ids[4]}")
                 // Genuine scroll input instead of list state or a forced semantics scroll-to-index.

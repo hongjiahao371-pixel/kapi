@@ -121,6 +121,10 @@ import java.time.format.DateTimeFormatter
 private val DAY_FMT = DateTimeFormatter.ofPattern("M月d日")
 private val WEEKDAY = arrayOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
+// 首页按连续数字显示，保留两位小数及排版用的负号。
+private fun homeYuan(minor: Long) = Money.toYuanDisplay(minor).replace('-', '−')
+private fun homeCurrencyAmount(minor: Long) = "¥\u202F" + homeYuan(minor)
+
 /**
  * 账单列表。
  *
@@ -366,13 +370,12 @@ fun LedgerScreen(
                     }
                 }
 
-                if (!state.loaded || visibleRows.isNotEmpty()) item(key = "ledger-list-heading") {
-                    LedgerEntriesHeading(
-                        month = state.month, count = visibleRows.size.takeIf { state.loaded },
-                        narrowed = narrowList,
-                        onSelect = { focus.clearFocus(); selectionMode = true },
-                        canSelect = state.loaded && visibleRows.isNotEmpty() && !selectionMode,
-                    )
+                val showResults = searching || narrowList
+                val startSelection = { focus.clearFocus(); selectionMode = true }
+                if (showResults && state.loaded && visibleRows.isNotEmpty()) {
+                    item(key = "ledger-list-heading") {
+                        LedgerEntriesHeading(visibleRows.size, narrowList, startSelection, !selectionMode)
+                    }
                 }
 
                 if (!state.loaded) {
@@ -391,7 +394,10 @@ fun LedgerScreen(
                     }
                 } else {
                     for ((index, group) in grouped.withIndex()) {
-                        item(key = "h-${group.day}") { DayHeader(group, first = index == 0) }
+                        item(key = "h-${group.day}") {
+                            DayHeader(group, first = index == 0,
+                                onSelect = if (index == 0 && !showResults && !selectionMode) startSelection else null)
+                        }
                         itemsIndexed(group.rows, key = { _, value -> value.id }) { rowIndex, row ->
                             val isSelected = row.id in selected
                             TxnRow(
@@ -663,17 +669,23 @@ private fun LedgerSearchField(
 }
 
 @Composable
-private fun LedgerEntriesHeading(month: YearMonth, count: Int?, narrowed: Boolean, onSelect: () -> Unit, canSelect: Boolean) {
+private fun LedgerEntriesHeading(count: Int, narrowed: Boolean, onSelect: () -> Unit, canSelect: Boolean) {
     val v = kapiVisual()
     Row(Modifier.fillMaxWidth().padding(top = 3.dp, start = 2.dp).heightIn(min = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text((if (narrowed) "匹配流水" else if (month == YearMonth.now()) "本月流水" else "${month.monthValue}月流水") + (count?.let { " · $it 笔" } ?: ""),
+        Text(if (narrowed) "匹配流水 · $count 笔" else "共 $count 笔",
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = v.ink,
             modifier = Modifier.weight(1f).padding(vertical = 6.dp).semantics { heading() }.testTag("ledger-entry-count"))
-        if (canSelect) {
-            KapiVisualAction(onClick = onSelect, tone = KapiActionTone.Quiet,
-                modifier = Modifier.testTag("ledger-select-visible")) { Text("多选", color = v.accent) }
-        }
+        if (canSelect) SelectEntriesAction(onSelect)
+    }
+}
+
+@Composable
+private fun SelectEntriesAction(onSelect: () -> Unit) {
+    KapiVisualAction(onClick = onSelect, tone = KapiActionTone.Quiet,
+        contentPadding = PaddingValues(horizontal = 5.dp, vertical = 4.dp),
+        modifier = Modifier.testTag("ledger-select-visible")) {
+        Text("多选", color = kapiVisual().accent, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -735,7 +747,7 @@ private fun SummaryCard(
 ) {
     val periodLabel = if (isCurrentMonth(state)) "本月" else "${state.month.monthValue}月"
     val v = kapiVisual()
-    val amount = ledgerGroupedYuan(state.summary.balanceMinor)
+    val amount = homeYuan(state.summary.balanceMinor)
     val headline = LocalDensity.current.fontScale
     val amountSize = when {
         amount.length > 20 -> 23
@@ -768,7 +780,7 @@ private fun SummaryCard(
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (amount.length * headline > 12f) {
                 // Long totals get a full line. Never abbreviate cents or hide the sign.
-                BasicText(ledgerCurrencyAmount(state.summary.balanceMinor),
+                BasicText(homeCurrencyAmount(state.summary.balanceMinor),
                     modifier = Modifier.fillMaxWidth(),
                     style = MoneyLarge.copy(color = Ink, fontWeight = FontWeight.SemiBold),
                     maxLines = 1, autoSize = TextAutoSize.StepBased(9.sp, amountSize.sp, 1.sp))
@@ -780,8 +792,8 @@ private fun SummaryCard(
                 modifier = Modifier.alignByBaseline())
         }
         Spacer(Modifier.height(12.dp))
-        val longest = maxOf(ledgerCurrencyAmount(state.summary.expenseMinor).length,
-            ledgerCurrencyAmount(state.summary.incomeMinor).length)
+        val longest = maxOf(homeCurrencyAmount(state.summary.expenseMinor).length,
+            homeCurrencyAmount(state.summary.incomeMinor).length)
         val metricWidth = (longest * 9 * headline).coerceAtLeast(116f).dp
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -811,7 +823,7 @@ private fun SummaryCard(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        ledgerCurrencyAmount(if (over) -remain else remain),
+                        homeCurrencyAmount(if (over) -remain else remain),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (over) ExpenseRed else Ink,
                     )
@@ -840,7 +852,7 @@ private fun SummaryCard(
 
 @Composable
 private fun SummaryColumn(label: String, minor: Long, accent: Color, modifier: Modifier) {
-    val amount = ledgerCurrencyAmount(minor)
+    val amount = homeCurrencyAmount(minor)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Box(Modifier.size(6.dp).background(accent, CircleShape))
@@ -852,35 +864,38 @@ private fun SummaryColumn(label: String, minor: Long, accent: Color, modifier: M
 }
 
 @Composable
-private fun DayHeader(group: DayGroup, first: Boolean) {
+private fun DayHeader(group: DayGroup, first: Boolean, onSelect: (() -> Unit)?) {
     val today = LocalDate.now()
-    val largeLabels = LocalDensity.current.fontScale >= 1.55f || ledgerCurrencyAmount(group.expenseMinor).length >= 15
+    val amount = homeCurrencyAmount(group.expenseMinor)
+    val fontScale = LocalDensity.current.fontScale
+    val largeLabels = fontScale >= 1.55f || amount.length * fontScale >= 14f
     val dateLabel = when (group.day) {
         today -> "今天"
         today.minusDays(1) -> "昨天"
         else -> DAY_FMT.format(group.day)
     }
     val header = Modifier.fillMaxWidth().testTag("ledger-day-${group.day}")
-        .padding(start = 5.dp, end = 5.dp, top = if (first) 1.dp else 13.dp, bottom = 7.dp)
+        .padding(start = 5.dp, end = if (onSelect == null) 5.dp else 0.dp,
+            top = if (first) 3.dp else 13.dp, bottom = if (onSelect == null) 7.dp else 0.dp)
+        .then(if (first) Modifier.heightIn(min = 48.dp) else Modifier)
     val dateStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium)
     val netStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
     val caption = when {
         group.expenseMinor == 0L -> null
-        group.expenseMinor < 0L -> "净退款 " + ledgerCurrencyAmount(group.expenseMinor).replace("−", "")
-        else -> "净支出 " + ledgerCurrencyAmount(group.expenseMinor)
+        group.expenseMinor < 0L -> "净退款 " + amount.replace("−", "")
+        else -> "净支出 $amount"
     }
-    if (largeLabels) {
-        // Keep a date intact instead of wrapping its last unit around the much larger amount.
-        Column(header, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(dateLabel, style = dateStyle, color = MaterialTheme.colorScheme.onBackground)
-            caption?.let {
-                BasicText(it, style = netStyle.copy(color = InkSoft), maxLines = 1,
-                    autoSize = TextAutoSize.StepBased(9.sp, 12.sp, 1.sp))
+    Row(header, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (largeLabels) {
+            Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(dateLabel, style = dateStyle, color = MaterialTheme.colorScheme.onBackground)
+                caption?.let {
+                    BasicText(it, style = netStyle.copy(color = InkSoft), maxLines = 1,
+                        autoSize = TextAutoSize.StepBased(9.sp, 12.sp, 1.sp))
+                }
             }
-        }
-    } else {
-        Row(header, verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        } else {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Text(dateLabel, style = dateStyle, color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.weight(1f, fill = false))
@@ -889,6 +904,7 @@ private fun DayHeader(group: DayGroup, first: Boolean) {
             }
             caption?.let { Text(it, style = netStyle, color = InkSoft) }
         }
+        if (onSelect != null) SelectEntriesAction(onSelect)
     }
 }
 
@@ -923,7 +939,7 @@ private fun TxnRow(
     val isTransfer = row.toAccountId != null
     val status = if (isTransfer) "划转" else if (row.refundOfId != null) "退款" else null
     val sign = if (isTransfer) "" else if (isExpense) "−" else "+"
-    val displayAmount = sign + ledgerGroupedYuan(row.amountMinor)
+    val displayAmount = sign + homeYuan(row.amountMinor)
     val fontScale = LocalDensity.current.fontScale
     val enlarged = fontScale >= 1.45f
     val stacked = displayAmount.length * fontScale > 12f
