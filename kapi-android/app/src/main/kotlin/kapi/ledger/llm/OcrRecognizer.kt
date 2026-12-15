@@ -499,8 +499,6 @@ object OcrRecognizer {
      * a repeated date digit or confuse a status glyph while money remains readable. */
     internal suspend fun refineWalletFields(bitmap:Bitmap,ocr:OcrText):OcrText=withContext(Dispatchers.IO) {withEngine {
         val rows=kapi.core.llm.ScreenshotBillParser.normalize(ocr.rowText())
-        if(!kapi.core.auto.PaymentGate.hasAmount(rows) ||
-            listOf("当前状态","交易状态","支付时间","付款时间","收款时间","转账时间").count(rows::contains)<2)return@withEngine ocr
         val statusLabels=setOf("当前状态","交易状态","退款状态")
         val dateLabels=setOf("支付时间","付款时间","收款时间","转账时间","退款时间","退款成功时间")
         val result=ocr.lines.toMutableList()
@@ -508,9 +506,9 @@ object OcrRecognizer {
         fun clean(value:String)=kapi.core.llm.ScreenshotBillParser.normalize(kapi.core.llm.ReceiptOcrScript.normalize(value)).trim()
         // A Chinese OCR model can read a large minus as 一. Re-read only that
         // isolated numeric cell with the Latin engine; never globally replace 一.
-        suspend fun cellReads(target:OcrLine,engine:TextRecognizer):List<String> {
+        suspend fun cellReads(target:OcrLine,engine:TextRecognizer, crops:List<Pair<Int,Int>> = listOf(16 to 1,24 to 2)):List<String> {
             val reads=mutableListOf<String>()
-            for((padding,factor) in listOf(16 to 1,24 to 2)) {
+            for((padding,factor) in crops) {
                 val l=(target.left-padding).coerceAtLeast(0);val r=(target.right+padding).coerceAtMost(bitmap.width)
                 val t=(target.top-padding).coerceAtLeast(0);val b=(target.bottom+padding).coerceAtMost(bitmap.height)
                 if(r<=l || b<=t || (r-l).toLong()*(b-t)>350_000)continue
@@ -523,6 +521,22 @@ object OcrRecognizer {
             }
             return reads
         }
+        // Read the exit control from the image, without translating damaged
+        // success states or fabricating a missing payment/currency field.
+        kapi.core.auto.WalletOcrPolicy.exitForRefinement(rows)?.let { tail ->
+            val cell = ocr.lines.singleOrNull { clean(it.text) == tail } ?: return@withEngine ocr
+            // Keep native glyph size and vary only the surrounding whitespace.
+            val reads = cellReads(cell, recognizer, listOf(24 to 1, 35 to 1))
+            if (reads.size != 2 || reads[0] != reads[1]) return@withEngine ocr
+            val exit = reads.first().takeIf { it in setOf("完成并返回","返回商家","返回小程序","返回应用") }
+                ?: return@withEngine ocr
+            val candidate = ocr.copy(lines = ocr.lines.map { if (it === cell) cell.copy(text = exit) else it })
+            val improved = candidate.rowText()
+            if (kapi.core.auto.WalletOcrPolicy.clearerRead(rows, improved) == improved) return@withEngine candidate
+            return@withEngine ocr
+        }
+        if(!kapi.core.auto.PaymentGate.hasAmount(rows) ||
+            listOf("当前状态","交易状态","支付时间","付款时间","收款时间","转账时间").count(rows::contains)<2)return@withEngine ocr
         val damaged=ocr.lines.filter {Regex("^[一ー]\\s*[0-9]+(?:,[0-9]{3})*\\.[0-9]{1,2}$").matches(clean(it.text))}.singleOrNull()
         if(damaged!=null) {
             val numbers=latinEngine ?: TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).also {latinEngine=it}
@@ -603,8 +617,16 @@ object OcrRecognizer {
         val rows=OcrText("",0,lines).rowText()
         val parsed=kapi.core.llm.ScreenshotBillParser.parse(rows) ?: return lines
         val amount=parsed.best?.amountMinor ?: return lines
-        val heading=kapi.core.llm.ScreenshotBillParser.displayHeading(rows,amount) ?: return lines
-        val target=lines.singleOrNull {it.text.trimEnd('>','〉','›','»',' ','　')==heading} ?: return lines
+        // QR headings contain payment chrome that a generic store-title filter may discard.
+        // Use the actual bounded line only when an independent receipt parser confirms the payee.
+        val qr=kapi.core.auto.WechatQrCounterparty.read(kapi.core.llm.ScreenshotBillParser.normalize(rows))
+        val target=if(qr!=null) {
+            lines.singleOrNull { kapi.core.llm.OcrNameConsensus.qrName(it.text)==qr }
+        } else {
+            val name=kapi.core.llm.ScreenshotBillParser.displayHeading(rows,amount) ?: return lines
+            lines.singleOrNull {it.text.trimEnd('>','〉','›','»',' ','　')==name}
+        } ?: return lines
+        val heading=target.text.trimEnd('>','〉','›','»',' ','　')
         // Reject page labels, ellipsized names and fused amount/name rows before touching pixels.
         if(heading.length !in 2..60 || heading.contains('…') || heading.contains("...") ||
             Regex("待.+确认收款").matches(heading) || kapi.core.auto.MerchantName.isInterfaceLabel(heading))return lines
@@ -626,7 +648,8 @@ object OcrRecognizer {
             }
         } catch(e:CancellationException){throw e}
         catch(_:Exception){return lines}
-        val chosen=kapi.core.llm.OcrNameConsensus.choose(heading,readings)
+        val chosen=if(qr!=null) kapi.core.llm.OcrNameConsensus.qrHeading(heading,readings)
+            else kapi.core.llm.OcrNameConsensus.choose(heading,readings)
         return if(chosen==heading)lines else lines.map {if(it===target)it.copy(text=chosen) else it}
     }
 

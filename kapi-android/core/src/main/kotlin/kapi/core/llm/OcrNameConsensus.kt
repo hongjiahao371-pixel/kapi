@@ -5,6 +5,23 @@ import java.text.Normalizer
 /** Select only a small, independently repeated pixel reading, never a dictionary guess. */
 object OcrNameConsensus {
     private val peerPrefixes=listOf("微信红包-发给","微信红包-来自","转账-转给","转账-来自")
+    // The fixed QR label is not part of the recipient. Compare only the name:
+    // punctuation, numbers, direction and the receipt structure must stay intact.
+    private val qrTitle = Regex("""^(扫二维码付款[-－—]给)(.+)$""")
+    fun qrName(title:String):String? = qrTitle.matchEntire(title.trim())?.groupValues?.get(2)?.trim()
+    fun similarName(first:String?,second:String?):Boolean {
+        val a=first?.trim() ?: return false
+        val b=second?.trim() ?: return false
+        if(a.length !in 3..50 || a.length!=b.length || a.any { it.isISOControl() || it in "…?？*＊¥￥" })return false
+        val changed=a.indices.singleOrNull { a[it]!=b[it] } ?: return false
+        return a[changed] in '一'..'鿿' && b[changed] in '一'..'鿿'
+    }
+    fun qrHeading(original:String,reads:List<String>):String {
+        val base=qrName(original) ?: return original
+        val agreed=reads.map { qrName(it) ?: return original }
+        if(agreed.size!=2 || agreed[0]!=agreed[1] || !similarName(base,agreed[0]))return original
+        return original.replaceRange(original.lastIndexOf(base),original.lastIndexOf(base)+base.length,agreed[0])
+    }
     private fun normalized(value:String):String {
         var text=Normalizer.normalize(value,Normalizer.Form.NFKC).replace(Regex("\\s+"),"")
             .trimEnd('>','〉','›','»')

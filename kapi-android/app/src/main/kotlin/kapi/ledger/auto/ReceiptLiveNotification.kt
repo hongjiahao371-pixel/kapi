@@ -9,8 +9,18 @@ import android.content.Intent
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
-import androidx.annotation.DrawableRes
-import androidx.core.graphics.drawable.toBitmap
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import kapi.ledger.ui.CategoryArt
+import kapi.ledger.ui.categoryHue
+import kapi.ledger.ui.categoryShape
 import kapi.ledger.R
 import kapi.ledger.data.AutoDraftEntity
 
@@ -21,10 +31,27 @@ internal object ReceiptLiveNotification {
     private const val CHANNEL = "receipt_review"
     fun amount(minor: Long): String = "¥${minor / 100}.${(minor % 100).toString().padStart(2, '0')}"
     private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
-    // Some system templates treat drawable resources as tinted glyphs. Render the full-color
-    // artwork before handing it to System UI; the separate small icon still supplies the glyph.
-    private fun artwork(context: Context, @DrawableRes resource: Int): Icon =
-        Icon.createWithBitmap(checkNotNull(context.getDrawable(resource)).toBitmap())
+    // System UI receives a bitmap, so render the same tile, white ink and inset as CategoryArtwork.
+    // The status bar uses its own single-colour silhouette even when the screen is locked.
+    internal fun badge(context: Context, category: String?, saved: Boolean): Bitmap {
+        val resource = CategoryArt.resource(category)
+        val mark = resource ?: if (saved) R.drawable.ic_receipt_status_saved else R.drawable.ic_receipt_status
+        val background = if (resource != null) categoryHue(resource).color.toArgb()
+            else context.getColor(if (saved) R.color.receipt_live_saved else R.color.receipt_live_pending)
+        val side = (48 * context.resources.displayMetrics.density).toInt().coerceIn(96, 192)
+        val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val shape = categoryShape.createOutline(Size(side.toFloat(), side.toFloat()), LayoutDirection.Ltr, Density(1f))
+        canvas.drawPath((shape as androidx.compose.ui.graphics.Outline.Generic).path.asAndroidPath(), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = background })
+        val inset = (side * .1625f + .5f).toInt()
+        checkNotNull(context.getDrawable(mark)).mutate().apply {
+            setTint(Color.WHITE)
+            setBounds(inset, inset, side - inset, side - inset)
+            draw(canvas)
+        }
+        return bitmap
+    }
+
     private fun channel(context: Context): NotificationManager = manager(context).also {
         it.createNotificationChannel(NotificationChannel(CHANNEL, "账单核对", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "主动选择实况胶囊后，提醒核对识别到的账单"
@@ -79,6 +106,52 @@ internal object ReceiptLiveNotification {
         val state = context.getSharedPreferences("receipt_live_state", Context.MODE_PRIVATE)
         if (state.getString("visit", null) == visit) cancel(context)
     }
+    private fun Notification.Builder.promote(context: Context, label: String) {
+        if (ReceiptLiveCompatibility.promotionAllowed(context)) {
+            addExtras(android.os.Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
+                .setShortCriticalText(label)
+        }
+    }
+
+    // A recorded card owns a presentation, never a draft. Neither action can submit a transaction.
+    fun recorded(context: Context, txn: kapi.ledger.data.TxnEntity, category: String?, account: String?,
+        token: String, visit: String, expires: Long, pageMerchant: String? = null): Boolean = runCatching {
+        val nm = channel(context)
+        val lifetime = expires - System.currentTimeMillis()
+        if (!nm.areNotificationsEnabled() || visit != ReceiptLiveDismissals.visit(context) || lifetime <= 0) return false
+        fun target(mode: String): PendingIntent = PendingIntent.getService(context, 0,
+            Intent(context, BillOverlayService::class.java)
+                .setData(Uri.parse("guizhang-recorded://${context.packageName}/$token/$mode"))
+                .putExtra("mode", mode).putExtra("presentation_token", token)
+                .putExtra("page_visit", visit).putExtra("expires_at", expires)
+                .putExtra("recorded_txn", txn.id),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val close = target("close_recorded")
+        val detail = target("review_recorded")
+        val time = java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(txn.occurredAt))
+        val family = kapi.core.sync.SyncNamespace.isFamilyId(txn.ledgerId)
+        val text = if (pageMerchant != null) "原账：${txn.merchant} · 商户待核对\n${category ?: "未分类"} · ${account ?: "原账户"}"
+            else "${category ?: "未分类"} · ${account ?: "原账户"}\n$time"
+        val builder = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_receipt_status_saved)
+            .setLargeIcon(Icon.createWithBitmap(badge(context, category, saved = true)))
+            .setColor(context.getColor(R.color.receipt_live_saved))
+            .setSubText(if (family) "家庭账本 · 已记录" else "已记录")
+            .setContentTitle("${amount(txn.amountMinor)} · ${pageMerchant ?: txn.merchant?.takeIf { it.isNotBlank() } ?: if (txn.direction == "INCOME") "收入" else "支出"}")
+            .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+            .setCategory(Notification.CATEGORY_STATUS).setOngoing(true).setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_receipt_status_saved)
+                .setContentTitle("归账 · 已记录").setContentText("解锁后查看").build())
+            .setContentIntent(card(context, token)).setDeleteIntent(close).setTimeoutAfter(lifetime)
+            .addAction(action("关闭", close))
+        if (pageMerchant != null) builder.addAction(action("核对商户", target("compare_merchant")))
+        builder.addAction(action("再记一次", detail))
+        builder.promote(context, "已记录")
+        nm.notify(ID, builder.build())
+        markCurrent(context, null, token, visit)
+        true
+    }.getOrDefault(false)
+
     fun pending(context: Context, draft: AutoDraftEntity, category: String?, account: String?, vendorExtras: android.os.Bundle? = null,
         preview: ReceiptInlineReview.Preview? = null, lifetimeMillis: Long = 90_000,
         presentation: String = java.util.UUID.randomUUID().toString(),
@@ -100,8 +173,7 @@ internal object ReceiptLiveNotification {
             preview?.categoryReason?.takeIf {it.isNotBlank()}?.let {"依据：$it"},
             "${account ?: "账户待核对"} · ${preview?.timeLabel ?: "交易时间"} $time").joinToString("\n")
         val builder = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_receipt_status)
-            .setLargeIcon(artwork(context, kapi.ledger.ui.CategoryArt.resource(category?.substringAfterLast('/')?.trim())
-                ?: R.drawable.ic_receipt_live_pending))
+            .setLargeIcon(Icon.createWithBitmap(badge(context, category, saved = false)))
             .setColor(context.getColor(R.color.receipt_live_pending))
             .setContentTitle("${if(draft.amountMinor<=0)kapi.core.auto.ForeignReceipt.review(draft.rawText.orEmpty())?.let {(it.currency ?: "币种待确认")+" "+it.amount} ?: "金额待核对" else amount(draft.amountMinor)} · ${draft.merchant ?: "待核对商户"}").setSubText(if(family)"家庭账本 · 待确认" else "待确认")
             .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
@@ -114,11 +186,7 @@ internal object ReceiptLiveNotification {
         // Missing essential fields still lead to review; the primary action never disappears.
         val confirmLabel = if (preview?.creationTime != null && preview.warning == null) "按创建时间入账" else "确认入账"
         builder.addAction(action(confirmLabel, if(preview != null) confirmation(context, draft.id, preview.token, presentation) else review(context, draft.id, presentation)))
-        if (ReceiptLiveCompatibility.promotionAllowed(context)) {
-            // Public 36.1 extras key; older Android 16 builds safely ignore it.
-            builder.addExtras(android.os.Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
-                .setShortCriticalText("待确认")
-        }
+        builder.promote(context, "待确认")
         vendorExtras?.let { builder.addExtras(it) }
         return runCatching {
             nm.notify(ID, builder.build())
@@ -140,7 +208,7 @@ internal object ReceiptLiveNotification {
         markCurrent(context, null, visit = ReceiptLiveDismissals.visit(context))
         val nm = channel(context)
         val builder = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_receipt_status_saved)
-            .setLargeIcon(artwork(context, R.drawable.ic_receipt_live_saved))
+            .setLargeIcon(Icon.createWithBitmap(badge(context, null, saved = true)))
             .setColor(context.getColor(R.color.receipt_live_saved))
             .setContentTitle("${amount(draft.amountMinor)} · 已记录").setContentText("账单已保存，可稍后在归账查看")
             .setCategory(Notification.CATEGORY_STATUS).setOngoing(true).setOnlyAlertOnce(true)
@@ -149,9 +217,7 @@ internal object ReceiptLiveNotification {
                 .setContentTitle("归账 · 已入账").build())
             .setContentIntent(PendingIntent.getActivity(context, 0,
                 context.packageManager.getLaunchIntentForPackage(context.packageName)!!, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-        if (ReceiptLiveCompatibility.promotionAllowed(context)) builder.addExtras(android.os.Bundle().apply {
-            putBoolean("android.requestPromotedOngoing", true)
-        }).setShortCriticalText("已记录")
+        builder.promote(context, "已记录")
         runCatching { nm.notify(ID, builder.build()) }
     }
     fun cancel(context: Context) { markCurrent(context, null); runCatching { manager(context).cancel(ID) } }

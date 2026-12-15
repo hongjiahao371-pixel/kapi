@@ -241,6 +241,26 @@ object WalletOcrPolicy {
         return receipt
     }
 
+    // A damaged exit control may trigger a second read, never count as proof.
+    // Keep this narrower than the normal gate: a known result header, one
+    // standalone amount, and a short tail with visible return/finish text.
+    private fun damagedExitAmount(lines: List<String>): String? {
+        if (lines.size !in 4..12 || lines.sumOf { it.length } > 180) return null
+        val tail = lines.last()
+        if (tail.length !in 3..8 || !(tail.endsWith("返回") || tail.startsWith("完成")) ||
+            tail == "完成并返回" || tail.any { it !in '一'..'鿿' }) return null
+        if (lines.first() !in setOf("微信支付", "付款结果", "支付结果", "回首页", "支付成功", "付款成功", "转账成功") ||
+            lines.take(3).count { it in setOf("支付成功", "付款成功", "转账成功") } != 1) return null
+        val amount = Regex("""^[¥￥]?\s*([0-9]{1,8}\.[0-9]{2})$""")
+        return lines.mapNotNull { amount.matchEntire(it)?.groupValues?.get(1) }.singleOrNull()
+    }
+
+    fun exitForRefinement(rows: String): String? {
+        val lines = ScreenFields.collapse(rows.lines())
+        if (damagedExitAmount(lines) == null || !needsSharperRead(rows)) return null
+        return lines.last()
+    }
+
     /** One sharper local pass only for a plausible receipt whose first read is incomplete.
      * Ordinary pages and explicitly rejected peer states must not double the OCR cost. */
     fun needsSharperRead(text:String):Boolean {
@@ -255,7 +275,7 @@ object WalletOcrPolicy {
             lines.firstOrNull() in setOf("回首页","返回商家","微信支付","付款结果","支付结果","支付成功","付款成功","支付完成","转账成功","交易成功") &&
             lines.take(4).any {it in setOf("支付成功","付款成功","支付完成","转账成功","交易成功")} &&
             lines.lastOrNull() in setOf("完成","返回商家","返回小程序","完成并返回","返回应用")
-        if(shortResult)return packages.none {accepted(it,clean)!=null}
+        if(shortResult || damagedExitAmount(lines)!=null)return packages.none {accepted(it,clean)!=null}
         val detail=lines.take(8).any {it in titles} || merchantTransactionTab(lines) || PaymentId.authoritative(clean)!=null
         if(!detail || fields.count(clean::contains)<2)return false
         // A usable amount is insufficient in an opaque WebView: OCR can read a
@@ -286,6 +306,9 @@ object WalletOcrPolicy {
         // Its exact template may qualify the sharper read without manufacturing
         // those fields; all value/direction/id conflicts below are still refused.
         val completed=WalletPaymentCompletion.packages.any {WalletPaymentCompletion.read(it,b,allowOcrRepair=true)!=null}
+        damagedExitAmount(ScreenFields.collapse(a.lines()))?.let { amount ->
+            if (!completed || kapi.core.llm.Money.parse(amount)?.minor != high.best?.amountMinor) return first
+        }
         if(!completed && ScreenshotBillParser.needsRefinement(high,b))return first
         if(low?.best!=null && (low.best!!.amountMinor!=high.best?.amountMinor || low.direction!=high.direction))return first
         if(listOfNotNull(PaymentId.importIdentity(a),PaymentId.importIdentity(b)).distinct().size>1)return first

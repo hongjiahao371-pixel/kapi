@@ -118,7 +118,7 @@ class AutoCapturePipeline(
 
         /**
          * 丢弃。[reason] 写进日志，用来调支付门。[duplicate]=true 表示是**去重层**
-         * 拦下的已入账记录。自动读屏保持静默，不重新打开记账窗口。
+         * 拦下的已入账记录。重复命中不写入，新一次详情访问可以展示已记录窗口。
          */
         data class Ignored(
             val reason: String,

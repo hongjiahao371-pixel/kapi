@@ -1009,14 +1009,7 @@ class KapiAccessibilityService : AccessibilityService() {
                         store?.anchorDupSession(listOf(outcome.txnId), now)
                     else -> Unit
                 }
-                // 草稿建好后按弹窗偏好分流。三个前置缺一不可：
-                // 只对 Drafted/Merged/duplicate 分流（入账/自转账不需要人再点）、
-                // 用户开过开关、悬浮窗权限已授——没授时静默跳过，草稿走待确认兜底。
-                // - 详细模式：弹 2/3 屏确认窗（Drafted 与 Merged 都弹——
-                //   「每次进入详情页都弹」是用户定的完整形态）；**重复账单**
-                //   弹「当前账单已记录 · 再记一次」卡
-                // - 简约模式：**不弹窗，直接入账**，顶部滑一条轻提示；重复账单
-                //   同样静默（噪音最小化，2026-10-03 咔皮对齐）
+                // 新草稿走原有弹窗偏好。已有记录仅在独立详情页提供手动再记入口。
                 if (
                     container.autoBookStore.autoBookEligibleDrafts ||
                         container.autoBookStore.overlayConfirmEnabled &&
@@ -1047,7 +1040,18 @@ class KapiAccessibilityService : AccessibilityService() {
                         } else presentDraft(draftId, forceReview || missingWalletMerchant || fieldReview, visit)
 
                     }
-                    // Strong duplicates were resolved by the pipeline. Never offer to post them again.
+                    if (outcome is AutoCapturePipeline.Outcome.Ignored && outcome.duplicate &&
+                        nativeVisit == null && completion == null && receiptSessionId != null &&
+                        store.overlayConfirmEnabled &&
+                        (store.popupStyle == AutoBookStore.POPUP_CAPSULE ||
+                            android.provider.Settings.canDrawOverlays(this@KapiAccessibilityService)) &&
+                        screenAvailable() && applicationForeground() == pkg) {
+                        val existingId = outcome.duplicateOf ?: return@launch
+                        if (store.claimRecordedDetail(existingId, rules.evidence, now)) {
+                            BillOverlayService.showRecorded(applicationContext, text, now, pkg, visit, existingId)
+                            Log.d(TAG, "已入账详情请求显示已记录提醒")
+                        }
+                    }
                 }
             }.onFailure {
                 if(receiptSessionId!=null)store.receiptSession.cancel(receiptSessionId)

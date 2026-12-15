@@ -325,6 +325,20 @@ class AutoBookStore(context: Context) {
         return !rfp.isNullOrEmpty() && rfp == fp && now - rejectedAt < windowMs
     }
 
+    /** A confirmed visit stays quiet through redraws and reader reconnects until a real leave. */
+    fun claimRecordedDetail(id: String, evidence: kapi.core.auto.ReceiptEvidence.Assessment?, now: Long): Boolean {
+        if (!overlayConfirmEnabled || !accessibilityEnabled || id.isBlank() || evidence == null ||
+            !evidence.canPrompt || !evidence.detail || evidence.completion || evidence.packageName !in watchedPackages ||
+            evidence.parsed?.amountConflict != false || evidence.parsed?.direction?.name !in setOf("EXPENSE", "INCOME")) return false
+        synchronized(dupSessionIds) {
+            if (id in dupSessionIds) return false
+            dupSessionIds.clear()
+            dupSessionIds.add(id)
+            dupSessionAt = now
+            return true
+        }
+    }
+
     /** 用本次停留产出的账单 id 开一个新会话（覆盖旧的）。 */
     fun anchorDupSession(ids: List<String?>, now: Long) {
         synchronized(dupSessionIds) {

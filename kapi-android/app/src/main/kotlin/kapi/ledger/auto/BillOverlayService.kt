@@ -27,9 +27,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import kapi.core.auto.AutoBook
 import kapi.core.auto.PaymentLink
-import kapi.core.auto.PaymentId
 import kapi.core.auto.NoteComposer
 import kapi.core.auto.CaptureTimeline.Stage
 import kapi.core.auto.CaptureTimeline.Reason
@@ -45,6 +43,7 @@ import kapi.ledger.data.AutoDraftEntity
 import kapi.ledger.data.LedgerRepository
 import kapi.ledger.sync.LocalEditWriter
 import androidx.room.withTransaction
+import kapi.ledger.sync.asJsonString
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -141,6 +140,10 @@ class BillOverlayService : Service() {
     private var visibleVisit: String? = null
     private var explicitlyEditing = false
     private var recordingAgain = false
+    private data class MerchantCheck(val source: kapi.ledger.data.TxnEntity, val candidate: String, val visit: String)
+    private var merchantCheck: MerchantCheck? = null
+    private var comparingMerchant = false
+    private var recordedSource: kapi.ledger.data.TxnEntity? = null
 
     private fun editing(): Boolean = !dismissingWindow && root != null && !compactWindow && (explicitlyEditing ||
         recordingAgain || currentDraftId?.let { it in confirmingDrafts } == true ||
@@ -148,6 +151,9 @@ class BillOverlayService : Service() {
             pickedMerchant != null || pickedTimeText != null || pickedTimeConfirmed)
 
     private fun resetFields() {
+        merchantCheck = null
+        comparingMerchant = false
+        recordedSource = null
         pickedCategory = null
         pickedNote = null
         pickedAmount = null
@@ -188,11 +194,37 @@ class BillOverlayService : Service() {
                     }
                 }
             }
+            "close_recorded", "review_recorded", "compare_merchant" -> {
+                if (presentation != null && presentation == ReceiptLiveNotification.currentPresentationToken(this) &&
+                    ReceiptLiveNotification.currentDraftId(this) == null && visit == ReceiptLiveDismissals.visit(this)) {
+                    val id = intent.getStringExtra("recorded_txn") ?: return START_NOT_STICKY
+                    val expired = System.currentTimeMillis() >= intent.getLongExtra("expires_at", 0L)
+                    if (!expired && intent.getStringExtra(EXTRA_MODE) != "close_recorded") {
+                        val compare = intent.getStringExtra(EXTRA_MODE) == "compare_merchant"
+                        val pending = merchantCheck?.takeIf { it.source.id == id && it.visit == visit }
+                        if (compare && pending == null) {
+                            ReceiptLiveNotification.cancel(this)
+                            android.widget.Toast.makeText(this, "请重新打开账单详情核对商户", android.widget.Toast.LENGTH_SHORT).show()
+                            return START_NOT_STICKY
+                        }
+                        if (!Settings.canDrawOverlays(this)) {
+                            android.widget.Toast.makeText(this, "请先允许归账显示悬浮窗，再核对账单", android.widget.Toast.LENGTH_LONG).show()
+                            return START_NOT_STICKY
+                        }
+                        ReceiptLiveNotification.cancel(this)
+                        removeWindow()
+                        showRecorded("", System.currentTimeMillis(), null, id, forceDetailed = true, pending = pending, compare = compare)
+                    } else {
+                        ReceiptLiveNotification.cancel(this)
+                        if (mode == Mode.RECORDED && compactWindow && recordedSource?.id == id) dismissWindow()
+                    }
+                }
+            }
             MODE_RECORDED -> {
                 val text = intent.getStringExtra(EXTRA_RAW_TEXT) ?: return START_NOT_STICKY
                 val at = intent.getLongExtra(EXTRA_OCCURRED_AT, System.currentTimeMillis())
                 val pkg = intent.getStringExtra(EXTRA_PKG)
-                if (visit == ReceiptLiveDismissals.visit(this)) showRecorded(text, at, pkg)
+                if (visit == ReceiptLiveDismissals.visit(this)) showRecorded(text, at, pkg, intent.getStringExtra("recorded_txn"))
             }
             MODE_AUTOPOST -> {
                 val draftId = intent.getStringExtra(EXTRA_DRAFT_ID) ?: return START_NOT_STICKY
@@ -265,7 +297,7 @@ class BillOverlayService : Service() {
         if (!refresh) {
             removeWindow()
             resetFields()
-            if (ReceiptLiveNotification.currentDraftId(this) != null) ReceiptLiveNotification.cancel(this)
+            if (ReceiptLiveNotification.currentPresentationToken(this) != null) ReceiptLiveNotification.cancel(this)
         }
         val request = ++cardRequestVersion
         val visit = ReceiptLiveDismissals.visit(this)
@@ -351,72 +383,130 @@ class BillOverlayService : Service() {
         }
     }
 
+    private fun correctMerchant(card: View, comparison: MerchantCheck) {
+        if (merchantCheck !== comparison || mode != Mode.RECORDED || recordingAgain || root !== card) return
+        val original = comparison.source
+        recordingAgain = true
+        scope.launch {
+            try {
+                container.db.withTransaction {
+                    check(container.db.txnDao().byId(original.id) == original &&
+                        original.ledgerId == container.repository.selectedLedger.value &&
+                        comparison.visit == ReceiptLiveDismissals.visit(this@BillOverlayService))
+                    check(container.editor.editField(original.id, "merchant", comparison.candidate.asJsonString(),
+                        container.familyLinks.deviceFor(original.ledgerId) ?: container.tokenStore.deviceId))
+                }
+                if (root === card) dismissWindow()
+                android.widget.Toast.makeText(this@BillOverlayService, "已更正原账商户", android.widget.Toast.LENGTH_SHORT).show()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (root === card) dismissWindow()
+                android.widget.Toast.makeText(this@BillOverlayService, "未更正，请重新打开账单核对", android.widget.Toast.LENGTH_SHORT).show()
+            } finally {
+                recordingAgain = false
+            }
+        }
+    }
+
     /**
      * 入口二：去重命中（这笔之前记过）之后调用。没有草稿行，信息从账单
      * 原文现解析；解析不出金额（非支付页/加载残屏）就静默跳过。
      */
-    private fun showRecorded(text: String, at: Long, pkg: String?) {
-        if (editing()) return
-        val result = LocalTextParser.parse(text, at) ?: return
-        if (!CaptureEntryPolicy.standard(result.direction.name) || result.amountConflict) return
-        removeWindow()
-        ReceiptLiveNotification.cancel(this)
-        resetFields()
-        mode = Mode.RECORDED
-        currentDraftId = null
-        if (!Settings.canDrawOverlays(this)) return
-        val request = cardRequestVersion
+    private fun showRecorded(text: String, at: Long, pkg: String?, txnId: String?, forceDetailed: Boolean = false,
+        pending: MerchantCheck? = null, compare: Boolean = false) {
+        if (editing() || recordingAgain) return
+        val style = container.autoBookStore.popupStyle
+        val capsule = !forceDetailed && txnId != null && style == AutoBookStore.POPUP_CAPSULE
+        val minimal = !forceDetailed && txnId != null && style == AutoBookStore.POPUP_MINIMAL
+        if (style == "off" || (!capsule && !Settings.canDrawOverlays(this))) return
+        val request = ++cardRequestVersion
         val visit = ReceiptLiveDismissals.visit(this)
-        visibleVisit = visit
         val ledger = container.repository.selectedLedger.value
         scope.launch {
+            val original = txnId?.let { id ->
+                val row = container.db.txnDao().byId(id) ?: return@launch
+                if (row.deleted || row.ledgerId != ledger || row.toAccountId != null ||
+                    row.amountMinor <= 0 || !CaptureEntryPolicy.standard(row.direction) ||
+                    !container.editor.canEdit(row)) return@launch
+                row
+            }
+            val comparison = when {
+                original == null -> null
+                forceDetailed -> pending?.takeIf { it.source == original && it.visit == visit }
+                else -> withContext(Dispatchers.Default) {
+                    ReceiptFieldReview.merchantDifference(original, kapi.core.auto.ReceiptEvidence.evaluate(pkg, text, at))
+                        ?.let { MerchantCheck(original, it, visit) }
+                }
+            }
+            if (compare && comparison == null) return@launch
+            val result = if (original == null) LocalTextParser.parse(text, at) else null
+            if (original == null && (result == null || !CaptureEntryPolicy.standard(result.direction.name) ||
+                    result.amountConflict)) return@launch
+            val direction = original?.direction ?: requireNotNull(result).direction.name
+            val categories = container.db.categoryDao().observeForLedger(ledger).first()
+                .filter { !it.deleted && it.kind == direction }
+            val accounts = container.db.accountDao().observeForLedger(ledger).first()
+                .filter { !it.deleted && !it.hidden && it.currency == "CNY" && it.availableIn(ledger) }
+            val account = accounts.firstOrNull { it.id == original?.accountId }
+            val storedCategory = categories.firstOrNull { it.id == original?.categoryId }
             val rd = AutoDraftEntity(
-                id = "",
-                ledgerId = ledger,
-                amountMinor = result.amountsMinor.firstOrNull() ?: 0L,
-                direction = result.direction.name,
-                occurredAt = result.occurredAt,
-                merchant = result.merchant,
-                note = NoteComposer.compose(text),
-                accountId = null,
-                source = LocalEditWriter.SOURCE_LOCAL_FALLBACK,
-                confidence = result.confidence,
-                fingerprint = "",
-                createdAt = System.currentTimeMillis(),
-                originPackage = pkg,
-                rawText = text.take(2000),
-                sources = "A11Y",
-                evidenceCount = 1,
+                id = "", ledgerId = ledger,
+                amountMinor = original?.amountMinor ?: requireNotNull(result).amountsMinor.first(),
+                direction = direction, occurredAt = original?.occurredAt ?: requireNotNull(result).occurredAt,
+                merchant = if (original != null) original.merchant else result?.merchant,
+                note = if (original != null) original.note else NoteComposer.compose(text),
+                accountId = account?.id, source = LocalEditWriter.SOURCE_LOCAL_FALLBACK,
+                confidence = original?.confidence ?: requireNotNull(result).confidence,
+                fingerprint = "", createdAt = System.currentTimeMillis(),
+                originPackage = pkg, rawText = text.take(2000), sources = "A11Y", evidenceCount = 1,
             )
-            val decision = withContext(Dispatchers.IO) {
-                runCatching {
-                    AutoCategory.decision(
-                        db = container.db,
-                        ledgerId = ledger,
-                        merchant = result.merchant,
-                        rawText = text,
-                        direction = result.direction.name,
-                    )
-                }.getOrNull()
-            }
-            val categories = withContext(Dispatchers.IO) {
-                container.db.categoryDao()
-                    .observeForLedger(ledger)
-                    .first()
-                    .filter { !it.deleted && it.kind == result.direction.name }
-            }
-            val accounts = withContext(Dispatchers.IO) {
-                container.db.accountDao()
-                    .observeForLedger(ledger)
-                    .first()
-                    .filter { !it.deleted && it.availableIn(ledger) }
+            val decision = if (storedCategory != null) null else withContext(Dispatchers.IO) {
+                AutoCategory.decision(container.db, ledger, rd.merchant, text, direction, rd.accountId)
             }
             if (request != cardRequestVersion || visit != ReceiptLiveDismissals.visit(this@BillOverlayService) ||
-                ledger != container.repository.selectedLedger.value) return@launch
+                ledger != container.repository.selectedLedger.value || editing() ||
+                style != container.autoBookStore.popupStyle || !container.autoBookStore.overlayConfirmEnabled ||
+                CaptureEntryPolicy.needsIndividualReview(rd)) return@launch
+            removeWindow()
+            ReceiptLiveNotification.cancel(this@BillOverlayService)
+            resetFields()
+            mode = Mode.RECORDED
+            currentDraftId = null
+            merchantCheck = comparison
+            comparingMerchant = compare
+            recordedSource = original
+            visibleVisit = visit
             categoryDecision = decision
             allAccounts = accounts
-            showWindow(rd, decision?.categoryId, categories, null)
-
+            if (original != null && (capsule || minimal)) {
+                val service = this@BillOverlayService
+                val category = storedCategory?.parentTextOrNull(categories)
+                val token = java.util.UUID.randomUUID().toString()
+                val expires = System.currentTimeMillis() + AUTO_HIDE_MS
+                val submitted = capsule && ReceiptLiveNotification.recorded(service, original, category, account?.name,
+                    token, visit, expires, comparison?.candidate)
+                val version = cardRequestVersion
+                fun current() = visibleVisit == visit && visit == ReceiptLiveDismissals.visit(service) &&
+                    ledger == container.repository.selectedLedger.value && container.autoBookStore.overlayConfirmEnabled &&
+                    style == container.autoBookStore.popupStyle && System.currentTimeMillis() < expires &&
+                    (!submitted || token == ReceiptLiveNotification.currentPresentationToken(service))
+                fun compact() {
+                    if (version != cardRequestVersion || !current()) return
+                    val promoted = submitted && ReceiptLiveNotification.promoted(service)
+                    kapi.ledger.diagnostics.DiagnosticLog.d("BillOverlay", "已记录提醒 live=$submitted promoted=$promoted compare=${comparison != null}")
+                    if (promoted || !Settings.canDrawOverlays(service)) return
+                    showCapsule(rd.amountMinor, false, pkg, text, status = "已记录", category = storedCategory?.name) {
+                        if (current()) {
+                            if (submitted) ReceiptLiveNotification.cancel(service)
+                            showRecorded(text, at, pkg, original.id, forceDetailed = true, pending = comparison)
+                        }
+                    }
+                }
+                if (submitted) handler.postDelayed({ compact() }, 350) else compact()
+                return@launch
+            }
+            showWindow(rd, storedCategory?.id ?: decision?.categoryId, categories, account?.name)
         }
     }
 
@@ -586,6 +676,9 @@ class BillOverlayService : Service() {
     }
 
     private fun closeReviewWindow() {
+        if (mode == Mode.RECORDED && compactWindow && ReceiptLiveNotification.currentDraftId(this) == null) {
+            visibleVisit?.let { ReceiptLiveNotification.cancelVisit(this, it) }
+        }
         CaptureDiagnostics.draft(currentDraftId,Stage.DISMISSED,Reason.USER_DISMISSED)
         if (container.autoBookStore.popupStyle == AutoBookStore.POPUP_CAPSULE) currentDraftId?.let { id ->
             ReceiptLiveDismissals.record(this,id)
@@ -690,6 +783,36 @@ class BillOverlayService : Service() {
                 this.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             }
 
+        val comparison = merchantCheck
+        if (recorded && comparingMerchant && comparison != null) {
+            val source = comparison.source
+            card.addView(title("核对商户", 17, "#171E2E", true).apply { gravity = Gravity.CENTER })
+            fun line(label: String, value: String, color: String) {
+                card.addView(title(label, 13, "#606A7C").apply { setPadding(0, dp(15), 0, dp(3)) })
+                card.addView(title(value, 18, color, true))
+            }
+            line("原账商户", source.merchant.orEmpty(), "#171E2E")
+            line("本页识别", comparison.candidate, "#246DEE")
+            card.addView(title("仅更正商户名称，金额、分类和账户不变。", 13, "#606A7C").apply {
+                setPadding(0, dp(12), 0, dp(18))
+            })
+            val actions = LinearLayout(ctx)
+            fun choice(label: String, primary: Boolean, perform: () -> Unit) {
+                actions.addView(title(label, 15, if (primary) "#FFFFFF" else "#485569", true).apply {
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor(if (primary) "#246DEE" else "#EDF1F7"))
+                        cornerRadius = dp(24).toFloat()
+                    }
+                    setOnClickListener { if (root === card && !recordingAgain && !dismissingWindow) perform() }
+                }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { if (primary) marginStart = dp(12) })
+            }
+            choice("保留原账", false) { closeReviewWindow() }
+            choice("确认更正", true) { correctMerchant(card, comparison) }
+            card.addView(actions)
+            return card
+        }
+
         // ---- 标题行：15sp 粗体居中（左右等权占位），✕ 靠右
         val head = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -733,7 +856,7 @@ class BillOverlayService : Service() {
         // ---- 已记录模式：浅黄提示条，把两种语义在视觉上彻底分开
         if (recorded || review) {
             val tip = title(if (commerceReview && draft.likelyDuplicateOf == null) "发现多笔可能关联的账，请先核对已有账单。暂不记不会新增；另记一笔会增加一笔支出。" else if (commerceReview) "发现一笔金额和付款时间相近的账，尚不能确认是同一笔。沿用原账不会新增；另记一笔会增加一笔支出。" else if (review) "微信已识别同金额付款，但还不能确认与本订单是同一笔。沿用微信不会新增；另记一笔会增加一笔支出。"
-                else "这笔已在账本里，可选择是否再记一次", 12, "#8A6D1F").apply {
+                else "关闭不会改动原账，点“再记一次”将新增一笔", 12, "#8A6D1F").apply {
                 setPadding(dp(12), dp(10), dp(12), dp(10))
             }
             val tb = GradientDrawable()
@@ -1000,7 +1123,13 @@ class BillOverlayService : Service() {
         minorPanel.addView(minorWrap)
 
         // ---- 字段行：商户 / 时间 / 账户 / 类目
-        if(recorded)plainRow("商户",draft.merchant ?: "（未识别）")
+        if (recorded) {
+            plainRow("商户", draft.merchant ?: "（未识别）")
+            if (comparison != null) fieldCard.addView(chip("本页识别为「${comparison.candidate}」 · 核对商户", true) {
+                if (root === card && !recordingAgain && !dismissingWindow)
+                    showRecorded("", System.currentTimeMillis(), null, comparison.source.id, true, comparison, true)
+            })
+        }
         else editableRow("商户",pickedMerchant ?: draft.merchant.orEmpty(),"编辑商户") {pickedMerchant=it}
         divider()
         val timeEvidence=kapi.core.auto.TransactionTime.resolve(draft.rawText.orEmpty(),draft.createdAt,draft.direction)
@@ -1015,7 +1144,7 @@ class BillOverlayService : Service() {
             }
         }
         if(recorded) {
-            plainRow(timeLabel,SimpleDateFormat("M月d日 HH:mm",Locale.CHINA).format(Date(draft.occurredAt)))
+            plainRow("原账时间",SimpleDateFormat("M月d日 HH:mm",Locale.CHINA).format(Date(draft.occurredAt)))
         } else {
             var timeReviewCheck: CheckBox? = null
             val timeEdit = editableRow(timeLabel,
@@ -1206,7 +1335,7 @@ class BillOverlayService : Service() {
         }
         if (recorded) {
             button("关闭", false) { closeReviewWindow() }
-            button("再记一次", true) { onReRecord(draft) }
+            button("再记一次", true) { if (card === root) onReRecord(draft, resolved) }
         } else {
             button(if (commerceReview && draft.likelyDuplicateOf == null) "暂不记" else if (commerceReview) "沿用原账" else if (review) "沿用微信" else "丢弃草稿", false) { onDiscard() }
             button(if (review) "另记一笔" else if(kapi.core.sync.SyncNamespace.isFamilyId(draft.ledgerId)) "确认入家庭账本" else "确认入账", true) { onConfirm(draft) }
@@ -1400,65 +1529,51 @@ class BillOverlayService : Service() {
      * 已记录模式的「再记一次」：绕过去重，按窗上信息（金额可改/类目可改/
      * 备注可改）直接入账。入账后落 90 天戳——别再反复提示。
      */
-    private fun onReRecord(draft: AutoDraftEntity) {
+    private fun onReRecord(draft: AutoDraftEntity, displayedCategory: CategoryEntity?) {
         if (CaptureEntryPolicy.needsIndividualReview(draft)) return
         if (recordingAgain || dismissingWindow || mode != Mode.RECORDED || root == null) return
-        if((kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(draft.originPackage) || kapi.core.sync.SyncNamespace.isFamilyId(draft.ledgerId)) && draft.accountId==null && pickedAccountId==null) {
-            android.widget.Toast.makeText(this,"请选择实际付款账户",android.widget.Toast.LENGTH_SHORT).show()
-            return
-        }
-        if(pickedCategory==null && categoryDecision?.needsReview==true) {android.widget.Toast.makeText(this,"请先核对并选择分类",android.widget.Toast.LENGTH_SHORT).show();return}
+        val original = recordedSource
+        val visit = visibleVisit
         val actionWindow = root
-        val pickedCategoryFinal = pickedCategory
-        val noteFinal = pickedNote ?: draft.note
-        val amountFinal = pickedAmount
-            ?.let { Money.parse(it)?.minor }
-            ?.takeIf { it > 0 }
-            ?: draft.amountMinor
+        val amount = confirmationAmount(pickedAmount ?: Money.toYuanDisplay(draft.amountMinor))
+            ?: return showConfirmationIssue("请填写有效金额", ConfirmationIssue.AMOUNT)
+        val account = pickedAccountId ?: draft.accountId ?: return showConfirmationIssue("请选择实际交易账户")
+        if (pickedCategory == null && categoryDecision?.needsReview == true) return showConfirmationIssue("请先核对并选择分类")
+        val category = pickedCategory ?: displayedCategory
+        val note = pickedNote ?: draft.note
+        if (original == null || visit != ReceiptLiveDismissals.visit(this) ||
+            draft.ledgerId != container.repository.selectedLedger.value) return showConfirmationIssue("请重新打开原账单详情")
         recordingAgain = true
-        val selectedAccount = pickedAccountId
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val accountFinal=selectedAccount ?: draft.accountId ?: if(kapi.core.sync.SyncNamespace.isFamilyId(draft.ledgerId)) error("请选择家庭账本的付款账户") else guessAccountId(draft.originPackage)
-                    val freshDecision = AutoCategory.decision(
-                            db = container.db,
-                            ledgerId = draft.ledgerId,
-                            merchant = draft.merchant,
-                            rawText = draft.rawText,
-                            direction = draft.direction, accountId=accountFinal,
-                        )
-                    check(pickedCategoryFinal!=null || !freshDecision.needsReview) {"请先核对并选择分类"}
-                    val categoryId=pickedCategoryFinal?.id ?: freshDecision.categoryId
-                    val txn = container.editor.createTransaction(
-                        amountMinor = amountFinal,
-                        direction = draft.direction,
-                        accountId = accountFinal,
-                        occurredAt = draft.occurredAt,
-                        ledgerId = draft.ledgerId,
+            try {
+                val txn = container.db.withTransaction {
+                    val current = container.db.txnDao().byId(original.id)
+                    check(current == original && !current.deleted && container.editor.canEdit(current) &&
+                        draft.ledgerId == container.repository.selectedLedger.value &&
+                        visit == ReceiptLiveDismissals.visit(this@BillOverlayService)) { "原账单已变化，请重新打开详情" }
+                    // A deliberate copy has its own ID. Keep the wallet transaction ID on the original only.
+                    container.editor.createTransaction(
+                        amountMinor = amount, direction = draft.direction, accountId = account,
+                        occurredAt = draft.occurredAt, ledgerId = draft.ledgerId,
                         deviceId = container.familyLinks.deviceFor(draft.ledgerId) ?: container.tokenStore.deviceId,
-                        note = noteFinal,
-                        merchant = draft.merchant,
-                        categoryId = categoryId,
-                        source = if (pickedCategoryFinal != null) LocalEditWriter.SOURCE_MANUAL
-                            else LocalEditWriter.SOURCE_LOCAL_FALLBACK,
-                        confidence = draft.confidence,
-                        captureText=draft.rawText,capturedAt=draft.createdAt,
+                        note = note, merchant = draft.merchant, categoryId = category?.id,
+                        source = LocalEditWriter.SOURCE_MANUAL, confidence = 1.0,
+                        excludeFromBudget = original.excludeFromBudget,
                     )
-                    // 「再记一次」产生的是新账：把它也纳入会话，后续内容判重
-                    // 可能命中这笔新的，不纳入会反复弹卡。
-                    container.autoBookStore.dupSessionIds.add(txn.id)
-                    if (draft.rawText != null) {
-                        val key = PaymentId.authoritative(draft.rawText)?.key
-                            ?: AutoBook.exactFingerprint(AutoBook.CaptureChannel.A11Y, draft.rawText!!)
-                        container.autoBookStore.markFingerprintSeen(key, System.currentTimeMillis())
-                    }
+                }
+                val store = container.autoBookStore
+                synchronized(store.dupSessionIds) {
+                    if (original.id in store.dupSessionIds) store.dupSessionIds.add(txn.id)
                 }
                 if (root === actionWindow) dismissWindow()
-            }.onFailure {
-                kapi.ledger.diagnostics.DiagnosticLog.w("BillOverlay", "再记一次失败：${it.javaClass.name}: ${it.message}", it)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                kapi.ledger.diagnostics.DiagnosticLog.w("BillOverlay", "再记一次失败：${e.javaClass.name}")
+                if (root === actionWindow) showConfirmationIssue("未能新增，请核对原账单、账户和分类")
+            } finally {
+                recordingAgain = false
             }
-            recordingAgain = false
         }
     }
 
@@ -1594,8 +1709,7 @@ class BillOverlayService : Service() {
             background = GradientDrawable().apply { setColor(Color.parseColor("#F2222937")); cornerRadius = dp(28).toFloat(); setStroke(dp(1), Color.parseColor("#40FFFFFF")) }
         }
         val badge = ImageView(this).apply {
-            setImageResource(kapi.ledger.ui.CategoryArt.resource(category) ?:
-                if (saved) R.drawable.ic_receipt_live_saved else R.drawable.ic_receipt_live_pending)
+            setImageBitmap(ReceiptLiveNotification.badge(this@BillOverlayService, category, saved || mode == Mode.RECORDED))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         val main = TextView(this).apply {
@@ -1825,10 +1939,11 @@ class BillOverlayService : Service() {
         }
 
         /** 去重命中（已记录）之后调用：弹「当前账单已记录」。 */
-        fun showRecorded(context: Context, rawText: String, occurredAt: Long, pkg: String?, visit: String = ReceiptLiveDismissals.visit(context)) {
+        fun showRecorded(context: Context, rawText: String, occurredAt: Long, pkg: String?, visit: String = ReceiptLiveDismissals.visit(context), txnId: String? = null) {
             val intent = Intent(context, BillOverlayService::class.java)
                 .putExtra("page_visit", visit)
                 .putExtra(EXTRA_MODE, MODE_RECORDED)
+                .putExtra("recorded_txn", txnId)
                 .putExtra(EXTRA_RAW_TEXT, rawText)
                 .putExtra(EXTRA_OCCURRED_AT, occurredAt)
                 .putExtra(EXTRA_PKG, pkg)

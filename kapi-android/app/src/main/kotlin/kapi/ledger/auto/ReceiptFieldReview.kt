@@ -10,6 +10,25 @@ import kapi.ledger.data.AutoDraftEntity
 
 /** Derived from the receipt; no schema migration or rewriting of old evidence. */
 internal object ReceiptFieldReview {
+    /** Only offer a comparison on a previously matched receipt. Never write a newer OCR result automatically. */
+    fun merchantDifference(original:kapi.ledger.data.TxnEntity, evidence:ReceiptEvidence.Assessment):String? {
+        if(original.deleted || original.toAccountId!=null || original.refundOfId!=null ||
+            original.currencyConversionJson!=null || original.direction!="EXPENSE" ||
+            !evidence.detail || evidence.completion || evidence.verdict!=ReceiptEvidence.Verdict.READY ||
+            evidence.parsed?.best?.amountMinor!=original.amountMinor || evidence.parsed?.direction?.name!=original.direction) return null
+        val merchant=evidence.fact(ReceiptEvidence.Field.MERCHANT)
+        if(merchant.confidence!=ReceiptEvidence.Confidence.VERIFIED || merchant.label=="个人交易")return null
+        val name=merchant.value ?: return null
+        if(!kapi.core.llm.OcrNameConsensus.similarName(original.merchant,name))return null
+        val key=evidence.identity?.provider ?: return null
+        val saved=kapi.ledger.data.LedgerDedupe.identity(original.externalKey,original.note)
+        if(saved!=key)return null
+        val timestamp=evidence.time ?: return null
+        if(timestamp.requiresReview || timestamp.source!="PAYMENT" || timestamp.precision!="SECOND" ||
+            timestamp.selectedAt/1000!=original.occurredAt/1000)return null
+        return name
+    }
+
     data class ManualReview(
         val assessment: ReceiptEvidence.Assessment?,
         val creationTime: TransactionTime.Evidence?,

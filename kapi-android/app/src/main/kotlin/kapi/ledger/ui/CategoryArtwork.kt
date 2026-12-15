@@ -134,7 +134,7 @@ internal object CategoryArt {
 
 // Mirrored cubic pairs meet the straight edges at zero curvature.
 // Use relative coordinates so the picker, editor and ledger share one outline.
-private val categoryShape = GenericShape { size, _ ->
+internal val categoryShape = GenericShape { size, _ ->
     val w = size.width
     val h = size.height
     val r = size.minDimension
