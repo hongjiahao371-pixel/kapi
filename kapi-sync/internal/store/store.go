@@ -594,4 +594,4 @@ func (s *Store) HealthInfo() Health {
 }
 
 // Version is stamped at build time.
-var Version = "0.5.12"
+var Version = "0.5.13"

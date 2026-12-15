@@ -1,17 +1,19 @@
-# 归账 NAS 0.5.12 部署
+# 归账 NAS 0.5.13 部署
+
+Android 0.1.201 新增同一台 NAS 的局域网 IPv4 换址。已配置自选 CA 的手机可在「设置 → NAS 同步 → 安全传输」验证并更新地址。服务器证书需由原 CA 签发并同时包含原配对 IP 和新 IP。地址未变的用户无需重新配对。
 
 ## 拉取镜像部署
 
-公开镜像托管于 [GitHub Container Registry](https://github.com/hongjiahao371-pixel/kapi/pkgs/container/kapi-nas)。当前支持 `linux/amd64`（x86-64 NAS），新部署和升级使用 `0.5.12`，镜像内置归账 Android 0.1.200。
+公开镜像托管于 [GitHub Container Registry](https://github.com/hongjiahao371-pixel/kapi/pkgs/container/kapi-nas)。当前支持 `linux/amd64`（x86-64 NAS），新部署和升级使用 `0.5.13`，镜像内置归账 Android 0.1.201。
 
-也可从 [Docker Hub](https://hub.docker.com/r/jvsheng/guizhang/tags) 拉取。在随附 Compose 对应的 `.env` 中设置 `KAPI_IMAGE=jvsheng/guizhang:0.5.12`，或在下方最小配置中直接替换 `image`。
+也可从 [Docker Hub](https://hub.docker.com/r/jvsheng/guizhang/tags) 拉取。在随附 Compose 对应的 `.env` 中设置 `KAPI_IMAGE=jvsheng/guizhang:0.5.13`，或在下方最小配置中直接替换 `image`。
 
 新部署可复制 `deploy/docker-compose.yml` 到一个独立部署目录，或保存下面的最小配置为 `docker-compose.yml`：
 
 ```yaml
 services:
   kapi-sync:
-    image: ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.12
+    image: ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.13
     container_name: kapi-sync
     restart: unless-stopped
     ports:
@@ -31,16 +33,16 @@ docker compose up -d
 
 现有部署升级请保留原部署目录、数据卷路径、容器名、端口、环境配置、家庭空间 URL 及配对信息，仅调整镜像地址后更新。不要另建空数据目录，不要清库或重新配对。先停机备份，再恢复启动并升级。
 
-## 0.5.12 离线部署
+## 0.5.13 离线部署
 
-下载[Compose 部署包](https://github.com/hongjiahao371-pixel/kapi/releases/download/nas-v0.5.12/Guizhang-NAS-0.5.12-Compose.zip)和[NAS 0.5.12 离线镜像与校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/nas-v0.5.12)，在同一目录中执行以下命令。已有实例保留原 Compose 和挂载路径。新安装需先解压部署包并按下文配置。
+下载[Compose 部署包](https://github.com/hongjiahao371-pixel/kapi/releases/download/nas-v0.5.13/Guizhang-NAS-0.5.13-Compose.zip)和[NAS 0.5.13 离线镜像与校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/nas-v0.5.13)，在同一目录中执行以下命令。已有实例保留原 Compose 和挂载路径。新安装需先解压部署包并按下文配置。
 
 ```sh
 sha256sum -c SHA256SUMS
-docker load -i Guizhang-NAS-0.5.12-linux-amd64.tar.gz
+docker load -i Guizhang-NAS-0.5.13-linux-amd64.tar.gz
 ```
 
-离线镜像标签为 `ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.12`。使用该标签，在部署目录中保留原来的 Compose 文件组合，启动时用 `up -d --pull never`。镜像不含用户账本、配对信息和 TLS 私钥。
+离线镜像标签为 `ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.13`。使用该标签，在部署目录中保留原来的 Compose 文件组合，启动时用 `up -d --pull never`。镜像不含用户账本、配对信息和 TLS 私钥。
 
 ## HTTPS
 
@@ -70,4 +72,4 @@ HTTP 8787 暂时保留旧设备兼容，尚未迁移设备仍是明文。双端�
 
 ## 从源码构建
 
-从 Android 0.1.200 Release 下载 APK、`release.json` 和 `SHA256SUMS` 到 `kapi-sync/android-release/`。通过校验后，从仓库根目录执行 `docker build -t kapi-sync:0.5.12 kapi-sync`。部署时可在 `.env` 设置 `KAPI_IMAGE=kapi-sync:0.5.12`。依赖官方 Go、Gradle/JDK 与 Temurin 基础镜像；读取器仅在导入时启动，不常驻运行。独立构建入口包含源文件摘要与第三方许可。当前发布的现成镜像只验收 linux/amd64；不要将可交叉编译等同于 ARM NAS 真机验收。
+从 Android 0.1.201 Release 下载 APK、`release.json` 和 `SHA256SUMS` 到 `kapi-sync/android-release/`。通过校验后，从仓库根目录执行 `docker build -t kapi-sync:0.5.13 kapi-sync`。部署时可在 `.env` 设置 `KAPI_IMAGE=kapi-sync:0.5.13`。依赖官方 Go、Gradle/JDK 与 Temurin 基础镜像；读取器仅在导入时启动，不常驻运行。独立构建入口包含源文件摘要与第三方许可。当前发布的现成镜像只验收 linux/amd64；不要将可交叉编译等同于 ARM NAS 真机验收。
