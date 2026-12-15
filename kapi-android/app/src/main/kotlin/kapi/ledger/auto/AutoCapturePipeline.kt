@@ -171,6 +171,7 @@ class AutoCapturePipeline(
         return matches.singleOrNull()
     }
 
+    internal suspend fun awaitIdle() = captureLock.withLock { Unit }
     suspend fun capture(input: CaptureInput): Outcome = captureLock.withLock {
         if (!kapi.ledger.privacy.PrivacyAccess.allowed) return@withLock Outcome.Ignored("用户尚未授权自动识别")
         input.rawText?.let(PaymentGate::hardBoundaryProblem)?.let { return@withLock Outcome.Ignored(it) }

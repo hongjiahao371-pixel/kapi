@@ -51,6 +51,13 @@ class LlmStore(context: Context) {
             .apply()
     }
 
+    internal fun receiveSettings(config: LlmConfig) {
+        load()
+        check(config.apiKey.isBlank() || isEncryptedAtRest())
+        save(config)
+        check(prefs.edit().commit() && load() == config)
+    }
+
     fun clear() {
         prefs.edit().clear().apply()
     }

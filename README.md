@@ -1,8 +1,10 @@
-# 归账 Android 0.1.206
+# 归账 Android 0.1.209
 
-[下载正式 APK](https://github.com/hongjiahao371-pixel/kapi/releases/download/android-v0.1.206/guizhang-android-0.1.206.apk) · [版本说明与校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.206) · [Android 工程和构建指南](kapi-android/README.md) · [NAS 与 Docker 部署](https://github.com/hongjiahao371-pixel/kapi/blob/main/kapi-sync/DEPLOYMENT.md)
+[下载正式 APK](https://github.com/hongjiahao371-pixel/kapi/releases/download/android-v0.1.209/guizhang-android-0.1.209.apk) · [版本说明与校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.209) · [Android 工程和构建指南](kapi-android/README.md) · [NAS 与 Docker 部署](https://github.com/hongjiahao371-pixel/kapi/blob/main/kapi-sync/DEPLOYMENT.md)
 
 手机可独立记账。GitHub 正式包名为 `kapi.ledger`，可覆盖升级同签名正式版。旧内测包 `kapi.ledger.debug` 请使用对应的升级包，切勿卸载清空原数据或同时启用两个包的自动记账和同步。
+
+[首次迁移及内测权益说明](kapi-android/APP-UPDATES.md)
 
 重新打开已入账的支付详情时，归账会按提醒偏好显示「已记录」。需要另记一笔时，点「再记一次」后核对并确认。微信扫码付款页会对商户名做局部复读。同一笔交易的商户名相差一个汉字时，可在「核对商户」中对比并选择是否更正原账。
 

@@ -18,6 +18,7 @@ import java.time.LocalDate
 
 class ReminderWorker(context: Context,params: WorkerParameters): CoroutineWorker(context,params) {
     override suspend fun doWork(): Result {
+        if (kapi.ledger.privacy.PrivacyAccess.migrationPaused) return Result.success()
         val container=(applicationContext as KapiApp).container
         val today=LocalDate.now()
         val manager=applicationContext.getSystemService(NotificationManager::class.java)

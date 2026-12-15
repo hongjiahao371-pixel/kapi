@@ -98,9 +98,14 @@ class SyncCoordinator(
     }
 
     /** 立即同步。没配 NAS 时返回 NotPaired，不报错——那是正常状态。 */
+    internal suspend fun awaitIdle() {
+        syncMutex.lock()
+        syncMutex.unlock()
+    }
     suspend fun syncNow(): SyncEngine.SyncResult {
         syncMutex.lock()
         try {
+            if (kapi.ledger.privacy.PrivacyAccess.migrationPaused) return SyncEngine.SyncResult.NotPaired
             familyConnector?.finishPendingJoin()
             if(!tokens.isPaired) return SyncEngine.SyncResult.NotPaired
             val results=mutableListOf(engine.sync(tokens.baseUrl,tokens.token,tokens.deviceId))

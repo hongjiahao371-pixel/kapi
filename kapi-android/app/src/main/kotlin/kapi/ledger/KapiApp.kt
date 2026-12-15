@@ -46,9 +46,41 @@ class KapiApp : Application(), Configuration.Provider {
             )
             .build()
 
+    internal lateinit var handoff: kapi.ledger.migration.Handoff
+        private set
+
+    internal fun pauseForHandoff() {
+        kapi.ledger.privacy.PrivacyAccess.migrationPaused = true
+        container.purchases.onBackground()
+        container.updates.cancel()
+        kapi.ledger.auto.KapiAccessibilityService.instance?.pauseForLedgerUi()
+        kapi.ledger.auto.ReceiptLiveNotification.cancel(this)
+        stopService(android.content.Intent(this,kapi.ledger.auto.BillOverlayService::class.java))
+        consentServicesStarted = false
+        runCatching {
+            val wm = WorkManager.getInstance(this)
+            listOf(SYNC_PERIODIC,SYNC_ONCE,"kapi-reminders","kapi-reminders-open").forEach { wm.cancelUniqueWork(it) }
+        }
+    }
+
+    internal fun reloadAfterHandoff() {
+        check(kapi.ledger.privacy.PrivacyAccess.migrationPaused && !container.db.isOpen)
+        container = AppContainer(this)
+    }
+
+    internal fun resumeAfterHandoff() {
+        kapi.ledger.privacy.PrivacyAccess.migrationPaused = false
+        if (kapi.ledger.privacy.PrivacyAccess.allowed) {
+            startConsentedServices()
+            container.purchases.onForeground()
+            kapi.ledger.auto.KapiAccessibilityService.instance?.onPrivacyAccepted()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
 
+        handoff = kapi.ledger.migration.Handoff(this)
         container = AppContainer(this)
         if (privacy.mode.value == kapi.ledger.privacy.PrivacyMode.ACCEPTED) startConsentedServices()
     }
@@ -62,6 +94,7 @@ class KapiApp : Application(), Configuration.Provider {
 
     fun useLocalOnly() {
         privacy.useLocalOnly()
+        container.updates.pause()
         container.purchases.onPrivacyChanged()
         kapi.ledger.privacy.PrivacyAccess.pauseOptionalSdkWork()
         consentServicesStarted = false

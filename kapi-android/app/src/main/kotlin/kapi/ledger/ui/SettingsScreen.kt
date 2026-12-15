@@ -1,6 +1,7 @@
 package kapi.ledger.ui
 
 import kapi.ledger.container
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.runtime.saveable.rememberSaveable
 
 import androidx.compose.foundation.background
@@ -281,6 +282,11 @@ fun SyncSettingsScreen(
                                 SettingsEntry(Icons.Filled.PieChart,"高级统计与年度报告","同比环比 · 商户排行 · 年度报告",onOpenAdvanced)
                                 SettingsEntry(Icons.Filled.WorkspacePremium,"归账 Pro",
                                     if(pro.enabled || pro.validUntil>0)pro.source else "权益 · 购买与恢复",onOpenPro)
+                            }
+                            val updates = LocalContext.current.container.updates
+                            val updateState by updates.state.collectAsStateWithLifecycle()
+                            SettingsGroup("关于归账") {
+                                SettingsEntry(Icons.Filled.SystemUpdate, "检查更新", updateState.summary, updates::open)
                             }
                             Text("版本 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）", color = visual.secondary,
                                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 12.dp, top = 18.dp))

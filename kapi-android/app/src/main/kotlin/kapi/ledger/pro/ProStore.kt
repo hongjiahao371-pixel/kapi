@@ -97,9 +97,48 @@ class ProStore(
         !info.id.startsWith("order-") && (info.installation == null || info.installation == installationCode())
     }
 
+    private fun invited(code: String) = license(code)?.let {
+        it.installation != null && it.id.startsWith("beta-")
+    } == true
+    val betaEligible get() = read().let { it.gift || invited(it.license) }
+
+    // Only the same-signer, on-device handoff calls these. Never import a seal
+    // or a private key. The receiving installation creates its own seal.
+    @Synchronized internal fun exportRights(): String {
+        val saved = read()
+        check(deviceKey != null && trustedApp && saved == readFields() &&
+            deviceKey.verifies(saved.payload(), prefs.getString("state_seal", "").orEmpty()))
+        val info = license(saved.license)
+        check(saved.license.isBlank() || info != null)
+        check(info?.installation == null || betaEligible) // regular bound licenses need reissue
+        return buildJsonObject {
+            put("gift", betaEligible)
+            put("license", if (info?.installation == null) saved.license else "")
+            put("orders", saved.receipts)
+            put("clock", prefs.getLong("purchase_clock",0))
+        }.toString()
+    }
+
+    @Synchronized internal fun receiveRights(payload:String) {
+        check(deviceKey != null && trustedApp)
+        val data = Json.parseToJsonElement(payload).jsonObject
+        val saved = Stored(data.getValue("gift").jsonPrimitive.boolean,
+            data.getValue("license").jsonPrimitive.content, data.getValue("orders").jsonPrimitive.content)
+        require(saved.license.isEmpty() || license(saved.license)?.installation == null && license(saved.license) != null)
+        val orders = Json.parseToJsonElement(saved.receipts).jsonObject
+        require(orders.size == verified(orders).size)
+        val current = read()
+        require(current == Stored() || current == saved)
+        val clock = maxOf(data.getValue("clock").jsonPrimitive.long, prefs.getLong("purchase_clock",0))
+        check(prefs.edit().putLong("purchase_clock",clock).commit())
+        check(save(saved) && read() == saved)
+        refresh()
+    }
+
     private fun load():ProStatus {
         val stored = read()
         val info = license(stored.license)
+        if (info != null && invited(stored.license)) return ProStatus(true,"内测永久赠送",info.holder,true)
         if (info != null) return ProStatus(true,"永久 Pro",info.holder,true)
         if (stored.gift) return ProStatus(true,"内测永久赠送","内测用户",true)
         val receipts=verified(receipts(stored));val access=ProOrderReceipt.access(receipts)
@@ -137,9 +176,9 @@ class ProStore(
         true
     }.getOrDefault(false)
     @Synchronized fun activate(code:String):Boolean {
-        val info = license(code.trim()) ?: return false
+        if (license(code.trim()) == null) return false
         val stored = read()
-        if (!save(stored.copy(license = code.trim(), gift = stored.gift && info.installation == null))) return false
+        if (!save(stored.copy(license = code.trim(), gift = stored.gift || invited(stored.license)))) return false
         refresh();return true
     }
 }

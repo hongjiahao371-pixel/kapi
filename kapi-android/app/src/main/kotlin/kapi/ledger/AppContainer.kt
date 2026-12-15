@@ -53,6 +53,10 @@ class AppContainer(context: Context) {
     val syncEngine = SyncEngine(db, syncClient)
 
     val tokenStore = TokenStore(context)
+    internal val updates by lazy {
+        kapi.ledger.update.AppUpdates(context.applicationContext, kapi.ledger.update.UpdateClient(
+            paired = { if (tokenStore.isPaired) tokenStore.baseUrl else null }, transport = nasTlsTransport)) { proStore.betaEligible }
+    }
     val familyLinks = kapi.ledger.sync.FamilyLinks(context,tokenStore)
     val familyConnector = kapi.ledger.sync.FamilyConnector(db,syncClient,tokenStore,familyLinks)
 

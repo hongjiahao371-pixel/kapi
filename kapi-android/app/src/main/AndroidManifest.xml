@@ -4,6 +4,7 @@
     <!-- 局域网访问 NAS 同步服务。Android 13+ 必须显式声明，
          否则 sync worker 会在连不上的时候静默失败。 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 移动数据下自动同步会被这个权限影响：不给就只有 WiFi 同步，
          而「回家连 WiFi 才同步」正是本产品的设定，所以默认不给。 -->
@@ -24,6 +25,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <queries>
+        <package android:name="kapi.ledger" />
+        <package android:name="kapi.ledger.debug" />
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
@@ -41,6 +44,9 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.Kapi">
 
+        <provider android:name=".migration.HandoffProvider"
+            android:authorities="${applicationId}.handoff" android:exported="true"
+            android:grantUriPermissions="false" />
         <activity android:name="kapi.ledger.pro.WechatPayCallbackActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity-alias android:name="${applicationId}.wxapi.WXPayEntryActivity" android:targetActivity="kapi.ledger.pro.WechatPayCallbackActivity" android:exported="true" />
 

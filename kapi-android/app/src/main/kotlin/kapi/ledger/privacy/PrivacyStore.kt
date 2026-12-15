@@ -47,7 +47,8 @@ object PrivacyAccess {
     @Volatile private var context: Context? = null
     @Volatile internal var ocrInitialized = false
         private set
-    val allowed: Boolean get() = !installed || accepted
+    @Volatile internal var migrationPaused = false
+    val allowed: Boolean get() = !migrationPaused && (!installed || accepted)
     fun install(context: Context, store: PrivacyStore) {
         this.context = context.applicationContext ?: context
         accepted = store.mode.value == PrivacyMode.ACCEPTED

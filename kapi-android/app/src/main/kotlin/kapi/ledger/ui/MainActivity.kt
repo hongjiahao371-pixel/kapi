@@ -149,7 +149,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         kapi.ledger.auto.KapiAccessibilityService.instance?.pauseForLedgerUi()
         // Track activity visibility even before consent; the coordinator gates all network work.
+        if (kapi.ledger.privacy.PrivacyAccess.migrationPaused) return
         applicationContext.container.purchases.onForeground()
+        applicationContext.container.updates.foreground()
     }
 
     override fun onPause() {
@@ -179,6 +181,11 @@ private sealed interface NavigationIntent {
 @Composable
 fun KapiRoot() {
     val app = LocalContext.current.applicationContext as kapi.ledger.KapiApp
+    val handoff by app.handoff.screen.collectAsState()
+    if (handoff.isNotEmpty()) {
+        kapi.ledger.migration.HandoffScreen(app,handoff)
+        return
+    }
     val privacyMode by app.privacy.mode.collectAsState()
     if (privacyMode == kapi.ledger.privacy.PrivacyMode.REVIEW) {
         PrivacyWelcomeScreen(onAccept = app::acceptPrivacy, onLocalOnly = app::useLocalOnly)
@@ -387,6 +394,8 @@ fun KapiRoot() {
                 onRecord = { if (current in tabOrder) push(Screen.Add) },
                 dockHeight = dockHeight, controlHeight = dockControlHeight, largeLabels = largeDockLabels)
         }
+        kapi.ledger.update.UpdateUi(container.updates, current == Screen.Ledger && dockVisible,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + dockHeight + 18.dp))
     }
 }
 
