@@ -478,7 +478,7 @@ fun NasManagementScreen(container: AppContainer, onDone: () -> Unit, onOpenPro: 
                                     onClick = {
                                         runCatching {
                                             context.startActivity(Intent(Intent.ACTION_VIEW,
-                                                Uri.parse(container.tokenStore.baseUrl.trimEnd('/') + "/panel/")))
+                                                Uri.parse(container.nasTlsTransport.panelUrl(container.tokenStore.baseUrl))))
                                         }.onFailure { message = "无法打开浏览器" }
                                     },
                                     modifier = Modifier.fillMaxWidth(), tone = KapiActionTone.Secondary,

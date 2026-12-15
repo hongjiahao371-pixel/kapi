@@ -68,7 +68,7 @@ internal fun FamilySection(vm:LedgerViewModel) {
                         ) { Text("切换至家庭账本") }
                     }
                     AppTextButton(onClick = {
-                        val address = link.baseUrl + "/panel/#access=" + Uri.encode(link.token)
+                        val address = c.nasTlsTransport.panelUrl(link.baseUrl) + "#access=" + Uri.encode(link.token)
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
                     }, enabled = !busy) { Text("在浏览器查看") }
                 }

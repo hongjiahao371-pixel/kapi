@@ -20,8 +20,8 @@ android {
         minSdk = if (legacySigningMigration) 28 else 26
         targetSdk = 36
         // 明确标识本轮修复版，避免同一天不同构建无法从系统版本辨认。
-        versionCode = 2073300
-        versionName = "0.1.200"
+        versionCode = 2073301
+        versionName = "0.1.201"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Only set these after the vendor approves this exact package/signature/scenario.
         // Identifiers are public configuration, never client_secret/API keys.

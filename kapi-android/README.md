@@ -1,6 +1,6 @@
-# 归账 Android 0.1.200
+# 归账 Android 0.1.201
 
-本分支提供归账 Android 0.1.200 的工程快照，版本码 2073300。可在 Android Studio 中打开 `kapi-android/`，同时保留仓库内的 `shared/recognition/` 供本地测试使用。根目录 README 中的正式 APK 链接对应已公开的 Release。
+本分支提供归账 Android 0.1.201 的工程快照，版本码 2073301。可在 Android Studio 中打开 `kapi-android/`，同时保留仓库内的 `shared/recognition/` 供本地测试使用。根目录 README 中的正式 APK 链接对应已公开的 Release。
 
 ## 查看界面与识别逻辑
 

@@ -74,6 +74,31 @@ internal fun NasTlsSection() {
                 color = visual.secondary, style = MaterialTheme.typography.bodySmall)
             FormField(target, { target = it }, label = { Text("NAS 的 HTTPS 地址") }, singleLine = true,
                 enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+            active?.let { saved ->
+                val address = target.trim().trimEnd('/')
+                if (address != saved.target && address.isNotEmpty()) {
+                    Text("仅更换同一台 NAS 的局域网地址。使用原 CA 验证新旧地址，保留个人与家庭账本的同步进度。",
+                        color = visual.secondary, style = MaterialTheme.typography.bodySmall)
+                    KapiVisualAction(onClick = {
+                        busy = true
+                        message = null
+                        scope.launch {
+                            try {
+                                active = withContext(Dispatchers.IO) { container.nasTlsTransport.moveEndpoint(saved, address) }
+                                error = false
+                                message = "HTTPS 地址已更新，可立即同步个人与家庭账本。"
+                            } catch (e: Exception) {
+                                error = true
+                                message = "换址失败，请核对地址、原 CA 和新旧地址证书。"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }, enabled = !busy, modifier = Modifier.fillMaxWidth(), tone = KapiActionTone.Secondary) {
+                        Text(if (busy) "校验中…" else "验证并更新 NAS 地址")
+                    }
+                }
+            }
             KapiVisualAction(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth(), tone = KapiActionTone.Utility) { Text("选择 NAS CA 证书") }
             if (cert != null) {
