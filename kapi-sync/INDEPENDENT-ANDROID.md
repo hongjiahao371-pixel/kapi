@@ -1,6 +1,6 @@
 # 安卓独立分发与爱发电购买
 
-从 [Android 0.1.202 Release](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.202) 下载正式 APK 和 SHA-256 校验文件。APK 的包名为 `kapi.ledger`，无需部署 NAS 即可安装使用。
+从 [Android 0.1.206 Release](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.206) 下载正式 APK 和 SHA-256 校验文件。APK 的包名为 `kapi.ledger`，无需部署 NAS 即可安装使用。
 
 已有 GitHub 正式版可直接覆盖安装。旧内测包名为 `kapi.ledger.debug`，请联系发行者获取对应的覆盖升级包。迁移到独立发行包前，请先保留旧版并导出完整备份；家庭账本使用原 NAS 和原成员身份重新连接。换机前还要在「归账 Pro」中保存购买凭据。
 
