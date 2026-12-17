@@ -1,6 +1,7 @@
 package kapi.ledger.llm
 
 import android.content.Context
+import kapi.core.llm.ReceiptFieldConsensus
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -460,8 +461,39 @@ object OcrRecognizer {
                     }
                 }
             }
+            // Wallet receipts often include many long non-financial product
+            // strings. Revisit only a numeric value aligned with an explicit
+            // platform ID label; leave the separate commerce pipeline intact.
+            val platformLabels=if(refineNumbers && refineBillNames)lines.filter {
+                it.text.trim().trimEnd(':','：') in setOf("交易单号","转账单号","交易号","支付宝交易号","微信支付交易单号","付款单号")
+            } else emptyList()
             if(refineNumbers) lines=lines.map { line ->
-                if(!Regex("""\d{10,}|[¥￥]""").containsMatchIn(line.text)) line else {
+                val currency=line.text.any {it=='¥' || it=='￥'}
+                if(platformLabels.isNotEmpty() && !currency) {
+                    if(!ReceiptFieldConsensus.numericId(line.text))return@map line
+                    val label=platformLabels.singleOrNull {it.right<=line.left &&
+                        kotlin.math.abs(it.top+it.bottom-line.top-line.bottom)<=maxOf(it.bottom-it.top,line.bottom-line.top)}
+                        ?: return@map line
+                    if(lines.any {it!==line && it.left>=label.right && it.left<line.left &&
+                        it.top<line.bottom && it.bottom>line.top})return@map line
+                    val reads=mutableListOf<String>()
+                    for((pad,factor) in listOf(12 to 1,20 to 2)) {
+                        val l=maxOf(line.left-pad,0);val t=maxOf(line.top-pad,0)
+                        val r=minOf(bitmap.width,line.right+pad);val b=minOf(bitmap.height,line.bottom+pad)
+                        if(r<=l || b<=t || (r-l).toLong()*(b-t)>350_000)return@map line
+                        val cell=Bitmap.createBitmap(bitmap,l,t,r-l,b-t)
+                        val enlarged=if(factor==1)cell else Bitmap.createScaledBitmap(cell,cell.width*factor,cell.height*factor,true)
+                        try {
+                            val result=recognizer.process(InputImage.fromBitmap(enlarged,0)).awaitImageRead()
+                            val reading=cellText(result,line,l,t,factor).trim()
+                            if(reading==line.text.trim() || !ReceiptFieldConsensus.numericId(reading))return@map line
+                            reads+=reading
+                        } catch(e:CancellationException) { throw e }
+                        catch(_:Exception) { return@map line }
+                        finally {if(enlarged!==cell)enlarged.recycle();cell.recycle()}
+                    }
+                    line.copy(text=ReceiptFieldConsensus.verifiedId(line.text,reads))
+                } else if(!currency && !Regex("""\d{10,}""").containsMatchIn(line.text)) line else {
                     val left=(line.left-12).coerceAtLeast(0);val top=(line.top-12).coerceAtLeast(0)
                     val right=(line.right+12).coerceAtMost(bitmap.width);val bottom=(line.bottom+12).coerceAtMost(bitmap.height)
                     if(right<=left || bottom<=top || (right-left).toLong()*(bottom-top)>350_000)return@map line
@@ -503,7 +535,12 @@ object OcrRecognizer {
         val dateLabels=setOf("支付时间","付款时间","收款时间","转账时间","退款时间","退款成功时间")
         val result=ocr.lines.toMutableList()
         val recognizer=chineseEngine ?: TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()).also {chineseEngine=it}
-        fun clean(value:String)=kapi.core.llm.ScreenshotBillParser.normalize(kapi.core.llm.ReceiptOcrScript.normalize(value)).trim()
+        // The same cells are checked for status, time and currency. Never retain
+        // any cropped text past this one OCR result.
+        val normalizedCells=mutableMapOf<String,String>()
+        fun clean(value:String)=normalizedCells.getOrPut(value) {
+            kapi.core.llm.ScreenshotBillParser.normalize(kapi.core.llm.ReceiptOcrScript.normalize(value)).trim()
+        }
         // A Chinese OCR model can read a large minus as 一. Re-read only that
         // isolated numeric cell with the Latin engine; never globally replace 一.
         suspend fun cellReads(target:OcrLine,engine:TextRecognizer, crops:List<Pair<Int,Int>> = listOf(16 to 1,24 to 2)):List<String> {
@@ -540,7 +577,7 @@ object OcrRecognizer {
         val damaged=ocr.lines.filter {Regex("^[一ー]\\s*[0-9]+(?:,[0-9]{3})*\\.[0-9]{1,2}$").matches(clean(it.text))}.singleOrNull()
         if(damaged!=null) {
             val numbers=latinEngine ?: TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).also {latinEngine=it}
-            val chosen=kapi.core.llm.ReceiptFieldConsensus.signedAmount(cellReads(damaged,numbers))
+            val chosen=ReceiptFieldConsensus.recoverSign(clean(damaged.text),cellReads(damaged,numbers))
             val index=result.indexOf(damaged)
             if(chosen!=null && index>=0)result[index]=damaged.copy(text=chosen)
             Log.d("ReceiptFieldRead","kind=AMOUNT result=${if(chosen!=null)"AGREED" else "UNRESOLVED"}")
@@ -588,20 +625,20 @@ object OcrRecognizer {
             if(status && kapi.core.llm.ReceiptFieldConsensus.knownStatus(original))continue
             if(!status && !Regex("\\d{4}[-/.年].*\\d{1,2}:\\d{2}").containsMatchIn(original))continue
             if(++cells>3)break
+            // At large font sizes, doubling the status cell can distort a
+            // single stroke. Read at native size with two different margins.
+            // Keep the old enlarged pass for tiny text and timestamp digits.
+            val crops=if(status && target.bottom-target.top>=40)
+                listOf(12 to 1,24 to 1) else listOf(16 to 1,24 to 2)
             val reads=mutableListOf<String>()
-            for((padding,factor) in listOf(16 to 1,24 to 2)) {
-                val left=(target.left-padding).coerceAtLeast(0);val right=(target.right+padding).coerceAtMost(bitmap.width)
-                val top=(target.top-padding).coerceAtLeast(0);val bottom=(target.bottom+padding).coerceAtMost(bitmap.height)
-                if(right<=left || bottom<=top || (right-left).toLong()*(bottom-top)>350_000)continue
-                val crop=Bitmap.createBitmap(bitmap,left,top,right-left,bottom-top)
-                val zoom=if(factor==1)crop else Bitmap.createScaledBitmap(crop,crop.width*factor,crop.height*factor,true)
-                try {reads+=clean(cellText(recognizer.process(InputImage.fromBitmap(zoom,0)).awaitImageRead(),target,left,top,factor))
-                    .removePrefix(label).trim().trimStart(':','：').trim()}
-                catch(e:kotlinx.coroutines.CancellationException){throw e}
-                catch(_:Exception){ /* Keep this cell unresolved; other valid fields remain usable. */ }
-                finally {if(zoom!==crop)zoom.recycle();crop.recycle()}
+            for(crop in crops) {
+                reads+=cellReads(target,recognizer,listOf(crop)).map {
+                    it.removePrefix(label).trim().trimStart(':','：').trim()
+                }
+                if(!status && ReceiptFieldConsensus.verifiedTime(original,reads)!=null)break
             }
-            val chosen=if(status)kapi.core.llm.ReceiptFieldConsensus.status(original,reads) else kapi.core.llm.ReceiptFieldConsensus.date(reads)
+            val chosen=if(status)ReceiptFieldConsensus.status(original,reads)
+                else ReceiptFieldConsensus.verifiedTime(original,reads)
             val index=result.indexOf(target)
             if(index>=0 && chosen!=null)result[index]=target.copy(text=if(joined.isNotBlank())"$label $chosen" else chosen)
             else if(index>=0 && !status)result[index]=target.copy(text=if(joined.isNotBlank())"$label 日期未读清" else "日期未读清")
@@ -612,7 +649,7 @@ object OcrRecognizer {
         ocr.copy(lines=result)
     }}
 
-    /** One visible name only, two small crops at most. Never re-read amount/date/id cells. */
+    /** One visible name only, with one bounded tie-break for conflicting crops. Never re-read amount/date/id cells. */
     private suspend fun refineBillHeading(bitmap:Bitmap,lines:List<OcrLine>,recognizer:TextRecognizer):List<OcrLine> {
         val rows=OcrText("",0,lines).rowText()
         val parsed=kapi.core.llm.ScreenshotBillParser.parse(rows) ?: return lines
@@ -634,7 +671,9 @@ object OcrRecognizer {
         // can agree on one invented glyph and overwrite a correct full-frame name.
         val readings=mutableListOf<String>()
         try {
-            for((padding,factor) in listOf(16 to 1,40 to 2)) {
+            for((padding,factor) in listOf(16 to 1,40 to 2,32 to 2)) {
+                if(readings.size==2 && (qr!=null || readings[0]==readings[1] || heading in readings ||
+                    readings.none {kapi.core.llm.OcrNameConsensus.similarName(heading,it)}))break
                 val left=(target.left-padding).coerceAtLeast(0);val right=(target.right+padding).coerceAtMost(bitmap.width)
                 val top=(target.top-padding).coerceAtLeast(0);val bottom=(target.bottom+padding).coerceAtMost(bitmap.height)
                 if(right<=left || bottom<=top || (right-left).toLong()*(bottom-top)>300_000)return lines
@@ -650,6 +689,7 @@ object OcrRecognizer {
         catch(_:Exception){return lines}
         val chosen=if(qr!=null) kapi.core.llm.OcrNameConsensus.qrHeading(heading,readings)
             else kapi.core.llm.OcrNameConsensus.choose(heading,readings)
+        if(readings.size==3 && !kapi.core.llm.OcrNameConsensus.similarName(heading,chosen))return lines
         return if(chosen==heading)lines else lines.map {if(it===target)it.copy(text=chosen) else it}
     }
 

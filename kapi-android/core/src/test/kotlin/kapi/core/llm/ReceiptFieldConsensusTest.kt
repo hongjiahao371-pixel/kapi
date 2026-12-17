@@ -11,6 +11,13 @@ class ReceiptFieldConsensusTest {
         for(status in listOf("支付失败","等待付款","交易关闭","退款处理中"))
             assertEquals(status,ReceiptFieldConsensus.status(status,listOf("支付成功","支付成功")))
     }
+    @Test fun aPartialReadOfTheStatusCannotPromoteAReversalOrUnpaidBill() {
+        for(status in listOf("支付已取消","交易退款中","已全额退款","部分退款成功","支付中","订单已关闭","待支付","付款中","未付款","对方已退回"))
+            assertEquals(status,ReceiptFieldConsensus.status(status,listOf("支付成功","支付成功")))
+        assertNull(ReceiptFieldConsensus.status("支付咸功",listOf("支付成功","支付失败")))
+        assertNull(ReceiptFieldConsensus.status("支付咸功",listOf("支付成功")))
+        assertEquals("支付成功",ReceiptFieldConsensus.status("支付咸功",listOf("支付成功","支付成功")))
+    }
     @Test fun timestampIsReadFromPixelsNotDeviceDateOrOrderNumber() {
         assertEquals("2026-11-03 15:02:08",ReceiptFieldConsensus.date(listOf("2026年11月03日 15:02:08","2026年11月03日15:02:08")))
         for(reads in listOf(listOf("2026年1月03日15:02:08","2026年11月03日15:02:08"),listOf("2026年11月31日15:02:08","2026年11月31日15:02:08"),listOf("2026-11-03 15:02:08")))
@@ -35,4 +42,43 @@ class ReceiptFieldConsensusTest {
             assertNull(ReceiptFieldConsensus.exchangeRate(reads))
     }
 
+    @Test fun noSignRepairWhenDigitsOrDirectionConflict() {
+        assertEquals("-100.00",ReceiptFieldConsensus.recoverSign("一100.00",listOf("-100.00","−100.00")))
+        for(reads in listOf(listOf("-10.00","-10.00"),listOf("-100.00","+100.00"),listOf("-100.00")))
+            assertNull(ReceiptFieldConsensus.recoverSign("一100.00",reads))
+        assertNull(ReceiptFieldConsensus.recoverSign("+100.00",listOf("-100.00","-100.00")))
+    }
+    @Test fun uncertainOrTruncatedReferencesCannotOverrideAFullLengthId() {
+        val original="0012345678901234567890123456"
+        val other=original.dropLast(1)+"9"
+        for(reads in listOf(listOf(other),listOf(other,original),List(2){other.drop(1)},
+            List(2){other+"7"}, List(2){"B"+other.drop(1)}, List(2){"1"+other.drop(1)}))
+            assertEquals(original,ReceiptFieldConsensus.verifiedId(original,reads))
+        assertEquals(other,ReceiptFieldConsensus.verifiedId(original,listOf(other,other)))
+    }
+    @Test fun exactSecondCanStopEarlyButCannotBeInventedOrChanged() {
+        val stamp="2026-11-03 15:02:08"
+        val minute=stamp.dropLast(3)
+        val changed=minute+":09"
+        assertEquals(stamp,ReceiptFieldConsensus.verifiedTime(stamp,listOf("2026年11月03日 15:02:08")))
+        assertNull(ReceiptFieldConsensus.verifiedTime(stamp,listOf(changed,changed)))
+        assertNull(ReceiptFieldConsensus.verifiedTime(stamp,listOf(minute,minute)))
+        assertEquals(minute,ReceiptFieldConsensus.verifiedTime(minute,listOf(minute,minute)))
+        assertNull(ReceiptFieldConsensus.verifiedTime(minute,listOf(minute,minute+":00")))
+    }
+    @Test fun merchantTieBreakRequiresTwoMatchingReadings() {
+        val raw="晨光利技有限公司"
+        val right="晨光科技有限公司"
+        val other="晨先科技有限公司"
+        assertEquals(raw,OcrNameConsensus.choose(raw,listOf(right,other)))
+        assertEquals(right,OcrNameConsensus.choose(raw,listOf(right,other,right)))
+        assertEquals(raw,OcrNameConsensus.choose(raw,listOf(right,other,"辰先科技有限公司")))
+    }
+    @Test fun nameRefinementCannotSubstitutePaymentFields() {
+        for((before,after) in listOf("支付成坊" to "支付成功","支付方试" to "支付方式",
+            "零浅" to "零钱","商户甲" to "商户*","收款方金称" to "收款方全称"))
+            assertEquals(before,OcrNameConsensus.choose(before,listOf(after,after)))
+        val qr="扫二维码付款-给支付成坊"
+        assertEquals(qr,OcrNameConsensus.qrHeading(qr,List(2){"扫二维码付款-给支付成功"}))
+    }
 }

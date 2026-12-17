@@ -16,13 +16,14 @@ internal class WalletVisualRecovery(
     private val current:()->WalletWindow?,
     private val capture:suspend(Int)->CommerceScreenReader.Capture,
     private val fingerprint:(Bitmap)->String,
-    private val recognize:suspend(WalletWindow,Bitmap)->String,
+    private val recognize:suspend(WalletWindow,Bitmap,WalletOcrPolicy.FrameChecks,WalletFrameOcr.Snapshot?)->String,
     private val submit:(String,String,Long)->Boolean,
     private val busy:()->Boolean = {false},
     private val ordinary:(String)->Unit = {},
     private val report:(String)->Unit = {},
     private val clock:()->Long = SystemClock::elapsedRealtime,
     private val pause:suspend(Long)->Unit = {delay(it)},
+    private val frames:WalletFrameOcr?=null,
 ) {
     private var job:Job?=null
     private var page:WalletWindow?=null
@@ -78,7 +79,13 @@ internal class WalletVisualRecovery(
                 val pixels=if(original.config==Bitmap.Config.HARDWARE)original.copy(Bitmap.Config.ARGB_8888,false) else original
                 try {
                     if(!expected.samePage(current()))return
-                    val signature=withContext(Dispatchers.Default){fingerprint(pixels)}
+                    if(expected.waitForBody && WalletBodyProbe.empty(pixels)) {
+                        nextPause=500L
+                        continue
+                    }
+                    val snapshot=if(frames!=null && !pixels.isMutable && pixels.config==Bitmap.Config.ARGB_8888)
+                        withContext(Dispatchers.Default){WalletFrameOcr.Snapshot.of(pixels,frames)} else null
+                    val signature=snapshot?.signature ?: withContext(Dispatchers.Default){fingerprint(pixels)}
                     if(!expected.samePage(current()))return
                     if(busy())continue
                     if(signature==previous) {
@@ -94,11 +101,12 @@ internal class WalletVisualRecovery(
                     pending=null;pendingIdentity=null
                     if(clock()<nextOcrAt)continue
                     nextOcrAt=clock()+1_200
-                    val text=recognize(expected,pixels)
+                    val checks=WalletOcrPolicy.FrameChecks(expected.pkg)
+                    val text=recognize(expected,pixels,checks,snapshot)
                     currentCoroutineContext().ensureActive()
                     if(!expected.samePage(current()))return
                     previous=signature;failures=0
-                    val decision=WalletOcrPolicy.inspectForWindow(expected.pkg,expected.activity,expected.nodeText,text,expected.opaqueNativeRoot)
+                    val decision=WalletOcrPolicy.inspectForWindow(expected.pkg,expected.activity,expected.nodeText,text,expected.opaqueNativeRoot,checks)
                     val accepted=decision.text
                     report("visual-recovery elapsedMs=${clock()-started} accepted=${accepted!=null} decision=${decision.evidence.verdict.name} reason=${decision.reason.name} reviewCount=${decision.evidence.reviewFields.size} chars=${text.length}")
                     // A transition can contain both outgoing rows and the

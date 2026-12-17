@@ -386,7 +386,7 @@ class KapiAccessibilityService : AccessibilityService() {
             onSubmitted = { page,text -> walletVisual.submitted(page,text) },
             submit = { pkg, text, now -> readScreen(pkg, now, text, forceReview = true) },
             report = { Log.d(TAG, "钱包截图识别 $it") },
-            recognizeFrame = {page,frame->walletFrames.read(page.pkg,frame)},
+            recognizeFrame = {page,frame,checks->walletFrames.read(page.pkg,frame,checks)},
             onUnreadable = { page ->
                 if (page.samePage(walletWindow())) readScreen(page.pkg, System.currentTimeMillis(), forceReview = true)
             },
@@ -396,7 +396,8 @@ class KapiAccessibilityService : AccessibilityService() {
         WalletVisualRecovery(scope,current={walletWindow()},
             capture={CommerceScreenReader.windowFrame(this,it)},
             fingerprint={walletFrames.fingerprint(it)},
-            recognize={page,frame->walletFrames.read(page.pkg,frame)},
+            frames=walletFrames,
+            recognize={page,frame,checks,snapshot->walletFrames.read(page.pkg,frame,checks,snapshot)},
             submit={pkg,text,now->readScreen(pkg,now,text,forceReview=true)},
             busy={walletJob?.isActive==true},
             ordinary={ leaveWalletReceipt() },report={Log.d(TAG,"钱包截图识别 $it")})
@@ -437,7 +438,7 @@ class KapiAccessibilityService : AccessibilityService() {
             container.autoBookStore.allowAutomaticScreenshot
 
     /** One dispatch path for both preferences; screenshots never bypass payment/dedup gates. */
-    private fun readCurrentWalletScreen(pkg: String, now: Long, permitPartialReview: Boolean = false): Boolean {
+    private fun readCurrentWalletScreen(pkg: String, now: Long, permitPartialReview: Boolean = false, departingLauncher:Boolean=false): Boolean {
         if (!kapi.ledger.privacy.PrivacyAccess.allowed) return false
         val nativeNodes = if (pkg in kapi.core.auto.WalletOcrPolicy.packages) collectTexts(pkg) else null
         nativeNodes?.joinToString("\n") { it.text }?.let { native ->
@@ -451,16 +452,16 @@ class KapiAccessibilityService : AccessibilityService() {
         walletVisual.observe(page)
         if (kapi.core.auto.WalletOcrPolicy.preferPixels(pkg,container.autoBookStore.preferAutomaticScreenshot)) {
             if (page != null && kapi.core.auto.WalletOcrPolicy.candidate(page.pkg, page.activity, page.nodeText, true)) {
-                scheduleWalletFallback(page)
+                scheduleWalletFallback(page,departingLauncher)
                 return true
             }
         }
         val handled = readScreen(pkg, now, forceReview = (permitPartialReview && walletJob?.isActive != true) || (pkg==kapi.core.auto.WechatPaymentResult.PACKAGE && kapi.core.auto.PeerPaymentReceipt.read(nativeNodes?.joinToString("\n") {it.text}.orEmpty())!=null), nativeNodes = nativeNodes)
-        if (!handled) scheduleWalletFallback(page)
+        if (!handled) scheduleWalletFallback(page,departingLauncher)
         return handled
     }
 
-    private fun scheduleWalletFallback(expected: WalletWindow? = null) {
+    private fun scheduleWalletFallback(expected: WalletWindow? = null, departingLauncher:Boolean=false) {
         if (!mayTakeAutomaticScreenshot()) return
         val page = expected ?: walletWindow() ?: return
         if (!kapi.core.auto.WalletOcrPolicy.candidate(page.pkg, page.activity, page.nodeText, page.preferScreenshot)) {
@@ -485,7 +486,7 @@ class KapiAccessibilityService : AccessibilityService() {
         }
         walletJob?.cancel(); walletJobPage = page
         walletJob = scope.launch(readerDispatcher) {
-            try { walletFallback.run(page) }
+            try { walletFallback.run(page,departingLauncher) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { Log.w(TAG, "钱包截图兜底失败：${e.javaClass.simpleName}") }
         }
@@ -715,7 +716,9 @@ class KapiAccessibilityService : AccessibilityService() {
         val explicitWalletNavigation=type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || opaqueWindowChanged || type==AccessibilityEvent.TYPE_VIEW_CLICKED
         val navigationPage=if(!refreshedWalletVisit && pkg==kapi.core.auto.WechatPaymentResult.PACKAGE && explicitWalletNavigation)walletWindow() else null
         if (!refreshedWalletVisit && explicitWalletNavigation && navigationPage?.let {
-            kapi.core.auto.WalletOcrPolicy.rearmOnNavigation(it.pkg,it.activity,it.opaqueNativeRoot)
+            (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                walletActivities.canRearmFromState(event.windowId, it.windowId)) &&
+                kapi.core.auto.WalletOcrPolicy.rearmOnNavigation(it.pkg,it.activity,it.opaqueNativeRoot)
         }==true) {
             walletGeneration++
             walletJob?.cancel()
@@ -753,7 +756,9 @@ class KapiAccessibilityService : AccessibilityService() {
         }
         val capturePkg=if(navigation && foreground in store.watchedPackages) foreground!! else pkg
         if(capturePkg !in store.watchedPackages) return
-        if (readCurrentWalletScreen(capturePkg, now)) return
+        val departingLauncher=type==AccessibilityEvent.TYPE_VIEW_CLICKED &&
+            navigationPage?.activity==kapi.core.auto.WalletOcrPolicy.OPAQUE_NATIVE_RECOVERY
+        if (readCurrentWalletScreen(capturePkg, now, departingLauncher=departingLauncher)) return
 
         // List repaint timers cannot own a subsequent receipt's recovery. Navigation
         // invalidates the old visit above; bounded reads use fresh foreground nodes.
@@ -795,7 +800,10 @@ class KapiAccessibilityService : AccessibilityService() {
             warnThrottled(pkg, "读不到 $pkg 的屏幕，无障碍这条路对它无效")
             return false
         }
-        val originalText = nodes.joinToString("\n") { it.text }
+        val sourceText = nodes.joinToString("\n") { it.text }
+        val refund=kapi.core.auto.AlipayRefundReceipt.canonical(pkg,sourceText)
+        if(refund!=null)nodes=refund.lines().map {PaymentShape.Node(it)}
+        val originalText=refund ?: sourceText
         if(kapi.core.auto.ReceiptSettlement.problem(originalText)!=null)return false
         if(pkg in kapi.core.auto.WalletPaymentCompletion.packages &&
             kapi.core.auto.WalletReceiptRecognition.status(pkg,kapi.core.auto.ScreenFields.collapse(originalText.lines())).blocked) {
@@ -973,8 +981,11 @@ class KapiAccessibilityService : AccessibilityService() {
                     ),receiptSessionId,dispatchWindow,dispatchGeneration,visit
                 ) ?: return@launch
                 // A recognition result that outlives its owning visit must never open UI.
-                if (ReceiptLiveDismissals.visit(applicationContext) != visit) return@launch
-                if(receiptSessionId!=null && !store.receiptSession.isCurrent(receiptSessionId))return@launch
+                if (ReceiptLiveDismissals.visit(applicationContext) != visit ||
+                    (receiptSessionId!=null && !store.receiptSession.isCurrent(receiptSessionId))) {
+                    kapi.ledger.diagnostics.DiagnosticLog.d(TAG,"wallet-review reason=VISIT_CHANGED")
+                    return@launch
+                }
                 if(receiptSessionId!=null) {
                     val draft=when(outcome) {
                         is AutoCapturePipeline.Outcome.Drafted->outcome.draftId
@@ -982,7 +993,10 @@ class KapiAccessibilityService : AccessibilityService() {
                         is AutoCapturePipeline.Outcome.Linked->outcome.draftId
                         else->null
                     }
-                    if(draft!=null && !store.receiptSession.pending(receiptSessionId,draft))return@launch
+                    if(draft!=null && !store.receiptSession.pending(receiptSessionId,draft)) {
+                        kapi.ledger.diagnostics.DiagnosticLog.d(TAG,"wallet-review reason=STALE_DRAFT")
+                        return@launch
+                    }
                     val saved=when(outcome) {
                         is AutoCapturePipeline.Outcome.Posted->outcome.txnId
                         is AutoCapturePipeline.Outcome.Ignored->outcome.duplicateOf.takeIf {outcome.duplicate}
@@ -1099,7 +1113,13 @@ class KapiAccessibilityService : AccessibilityService() {
     private suspend fun presentDraft(draftId: String, forceReview: Boolean, visit: String) {
         val draft = container.db.autoDraftDao().byId(draftId) ?: return
         if (visit != ReceiptLiveDismissals.visit(applicationContext)) return
-        if (CaptureEntryPolicy.needsIndividualReview(draft)) return // Requires an explicit choice in the pending queue.
+        if (CaptureEntryPolicy.needsIndividualReview(draft) || CaptureEntryPolicy.bankRefund(draft)) {
+            if(container.autoBookStore.overlayConfirmEnabled && CaptureEntryPolicy.queueCard(draft)) {
+                kapi.ledger.diagnostics.DiagnosticLog.d(TAG,"wallet-review reason=QUEUE_ONLY")
+                BillOverlayService.show(applicationContext,draftId,visit)
+            } else kapi.ledger.diagnostics.DiagnosticLog.d(TAG,"wallet-review reason=QUEUE_DEFERRED")
+            return
+        }
         if (forceReview || draft.restoreTxnId != null || kapi.core.auto.PaymentLink.needsReview(draft.rawText) || (draft.originPackage==CommerceOrder.PDD && draft.accountId==null)) {
             if (container.autoBookStore.overlayConfirmEnabled) BillOverlayService.show(applicationContext, draftId, visit)
         } else if (container.autoBookStore.autoBookEligibleDrafts) {

@@ -247,6 +247,20 @@ class AutoCapturePipeline(
      * aliases only when captured from one owned screenshot/native pair, with the same
      * actual paid second, amount, direction and nonconflicting payment IDs. */
     private data class WalletReceiptEvidence(val key:String,val amount:Long?,val direction:String,val paidAt:Long,val paymentId:String?)
+    // A collapsed Alipay detail may not expose a provider ID. Compare the
+    // complete transaction section, retaining product, discount and account,
+    // but never let a changing rewards banner or a reversed tree split a draft.
+    private fun alipaySection(raw:String):String? {
+        val rows=ScreenFields.collapse(ReceiptEvidence.normalize(raw.substringBefore(RAW_SEPARATOR)).lines())
+        val ordered=if(ScreenFields.orientation(rows)==ScreenFields.Orientation.VALUE_BEFORE_LABEL)rows.asReversed() else rows
+        val end=ordered.indexOfFirst { it.startsWith("支付奖励") || it.startsWith("账单管理") }
+        if(end<5)return null
+        val body=ordered.take(end).filterNot {it=="返回" || it=="账单详情" || it=="网络连接较慢" || it=="查看更多" || it=="更多" ||
+            it.all {ch->Character.getType(ch)==Character.PRIVATE_USE.toInt()} }
+        if(body.count {it=="交易成功"}!=1 || body.none {it.startsWith("付款方式")} ||
+            body.none {it.startsWith("商品说明") || it.startsWith("对方账户")})return null
+        return body.joinToString("\n")
+    }
     private suspend fun walletReceiptEvidence(input:CaptureInput,text:String,
         evidenceFor:((String)->ReceiptEvidence.Assessment)?=null):WalletReceiptEvidence? {
         val pkg=input.originPackage ?: return null
@@ -255,8 +269,20 @@ class AutoCapturePipeline(
         if(!assessed.canPrompt)return null
         val p=assessed.parsed?.takeUnless { it.amountConflict || !CaptureEntryPolicy.standard(it.direction.name) } ?: return null
         val e=assessed.time ?: return null
-        if(e.requiresReview || e.precision!="SECOND" || e.source !in setOf("PAYMENT","REFUND"))return null
-        val key="wallet-detail/v2/${e.selectedAt}/${p.best?.amountMinor}/${p.direction}/"+captureKey(input.copy(nativePaymentVisitId=null,checkoutFlowId=null),text)
+        // Use the creation stamp only for identity, never as the credit time.
+        val section=if(pkg==AlipayPaymentResult.PACKAGE && assessed.detail && assessed.identity==null &&
+            e.precision=="SECOND" && e.source in setOf("PAYMENT","CREATION") && !e.malformed &&
+            p.direction.name=="EXPENSE" && assessed.fact(ReceiptEvidence.Field.PAID_AMOUNT).confidence==ReceiptEvidence.Confidence.VERIFIED)
+            alipaySection(text) else null
+        val bankReview=pkg==kapi.core.auto.AlipayPaymentResult.PACKAGE && e.source=="CREATION" &&
+            kapi.core.auto.AlipayRefundReceipt.REVIEW in assessed.text && p.direction.name=="INCOME"
+        if(e.precision!="SECOND" || (!bankReview && section==null && (e.requiresReview || e.source !in setOf("PAYMENT","REFUND"))))return null
+        val stableText=if(bankReview)assessed.text else text
+        if(section!=null) {
+            val hash=java.security.MessageDigest.getInstance("SHA-256").digest(section.toByteArray()).joinToString("") { "%02x".format(it) }
+            return WalletReceiptEvidence("ali-section/v1/${e.selectedAt}/${p.best?.amountMinor}/$hash",p.best?.amountMinor,p.direction.name,e.selectedAt,null)
+        }
+        val key="wallet-detail/v2/${e.selectedAt}/${p.best?.amountMinor}/${p.direction}/"+captureKey(input.copy(nativePaymentVisitId=null,checkoutFlowId=null),stableText)
         return WalletReceiptEvidence(key,p.best?.amountMinor,p.direction.name,e.selectedAt,PaymentId.importIdentity(text))
     }
     /** Compute once under captureLock; Android regex parsing is expensive. Only an
@@ -348,8 +374,9 @@ class AutoCapturePipeline(
         if (pkg == null) return Outcome.Ignored("读不到来源 App 包名")
         if (pkg !in autoStore.watchedPackages) return Outcome.Ignored("$pkg 不在监听名单里")
 
-        val rawInput = input.rawText ?: return Outcome.Ignored("没有文字")
+        val sourceText = input.rawText ?: return Outcome.Ignored("没有文字")
         val walletInput=channel==AutoBook.CaptureChannel.A11Y && pkg in kapi.core.auto.WalletOcrPolicy.packages
+        val rawInput=if(walletInput)kapi.core.auto.AlipayRefundReceipt.canonical(pkg,sourceText) ?: sourceText else sourceText
         val raw=if(walletInput)kapi.core.auto.ReceiptEvidence.normalize(rawInput) else rawInput
         val rawAssessment=if(walletInput)evidenceFor(rawInput) else null
         if(rawAssessment?.reason in setOf(kapi.core.auto.ReceiptEvidence.Reason.NOT_SETTLED,
@@ -520,7 +547,8 @@ class AutoCapturePipeline(
                 val draft=db.autoDraftDao().byId(id)
                 val sourceProof=draft?.rawText?.let {walletReceiptEvidence(input,it)}
                 if(draft!=null && compatibleDraft(draft) && draft.originPackage==pkg &&
-                    maxOf(now,System.currentTimeMillis())-draft.createdAt in 0 until DRAFT_ALIVE_MS &&
+                    (maxOf(now,System.currentTimeMillis())-draft.createdAt in 0 until DRAFT_ALIVE_MS ||
+                        (CaptureEntryPolicy.bankRefund(draft) && sourceProof?.key==key)) &&
                     sourceProof!=null && sourceProof.amount!=null && parsed!=null && sourceProof.amount==parsed.best?.amountMinor && sourceProof.direction==parsed.direction.name && sourceProof.paidAt==time.selectedAt) {
                     val recovered=correctedQrMerchant(draft,pkg,text,now)
                     val update=walletEvidence?.reviewFields?.contains(kapi.core.auto.ReceiptEvidence.Field.STATUS)==true &&
@@ -529,6 +557,42 @@ class AutoCapturePipeline(
                         rawText=if(update)text.take(MAX_RAW) else draft.rawText))
                     return Outcome.Drafted(id,"同次账单识别证据沿用待确认草稿")
                 }
+            }
+        }
+        // The pending queue survives expiry of the in-memory receipt index.
+        // Reopen only the exact normalized bank receipt, never match on amount
+        // or time alone. Leave previous user edits and old drafts intact.
+        if(pkg==AlipayPaymentResult.PACKAGE && kapi.core.auto.AlipayRefundReceipt.REVIEW in text &&
+            receiptKeys.isNotEmpty() && deletedReceiptId==null) {
+            val parsed=parseText(text)
+            val amount=parsed?.best?.amountMinor
+            if(amount!=null && parsed.direction.name=="INCOME") {
+                val normalized=ReceiptEvidence.normalize(text)
+                val existingRefund=db.autoDraftDao().observeAll().first().firstOrNull { d ->
+                    d.ledgerId==ledgerId && d.amountMinor==amount && d.direction=="INCOME" &&
+                        d.source==channel.name && CaptureEntryPolicy.bankRefund(d) && d.restoreTxnId==null &&
+                        LedgerDedupe.compatibleAccount(accountId,d.accountId) &&
+                        ReceiptEvidence.normalize(d.rawText.orEmpty().substringBefore(RAW_SEPARATOR))==normalized
+                }
+                if(existingRefund!=null)return Outcome.Drafted(existingRefund.id,"相同退款凭据沿用待确认草稿")
+            }
+        }
+        // Older versions indexed the entire changing page. Reuse a strictly
+        // matching pending draft without rewriting user edits or deleting aliases.
+        if(pkg==AlipayPaymentResult.PACKAGE && deletedReceiptId==null && receiptKeys.any {it.startsWith("ali-section/")}) {
+            val section=alipaySection(text)
+            val p=parseText(text)
+            if(section!=null && p!=null) {
+                val time=kapi.core.auto.TransactionTime.resolve(text,now,p.direction.name)
+                val found=db.autoDraftDao().observeAll().first().asSequence().filter {
+                    it.originPackage==pkg && it.ledgerId==ledgerId && it.source==channel.name &&
+                        it.amountMinor==p.best?.amountMinor && it.direction==p.direction.name && it.restoreTxnId==null &&
+                        it.currencyConversionJson==null && LedgerDedupe.compatibleAccount(accountId,it.accountId) &&
+                        PaymentId.importIdentity(it.rawText.orEmpty())==null &&
+                        alipaySection(it.rawText.orEmpty())==section &&
+                        kapi.core.auto.TransactionTime.resolve(it.rawText.orEmpty().substringBefore(RAW_SEPARATOR),now,it.direction).selectedAt==time.selectedAt
+                }.maxByOrNull {it.createdAt}
+                if(found!=null)return Outcome.Drafted(found.id,"相同交易明细沿用待确认草稿")
             }
         }
         val nativeBaseFingerprint=if(input.nativePaymentVisitId!=null && isNativeResult(pkg,text))
@@ -974,7 +1038,7 @@ class AutoCapturePipeline(
         val postAccountAllowed = (!kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(pkg) || draft.accountId!=null) && db.accountDao().byId(postAccountId)?.let {
             !it.deleted && it.currency == "CNY" && it.availableIn(ledgerId)
         } == true
-        if (direction in setOf("EXPENSE", "INCOME") && autoStore.autoBookEligibleDrafts && routed is AutoBook.AutoOutcome.Post && postAccountAllowed && weakTwin == null && !reviewRequired && !weakOnly && !kapi.core.auto.TransactionTime.historyNeedsReview(text,direction,now)) {
+        if (direction in setOf("EXPENSE", "INCOME") && autoStore.autoBookEligibleDrafts && routed is AutoBook.AutoOutcome.Post && kapi.core.auto.AlipayRefundReceipt.REVIEW !in text && postAccountAllowed && weakTwin == null && !reviewRequired && !weakOnly && !kapi.core.auto.TransactionTime.historyNeedsReview(text,direction,now)) {
             val txn = editor.createTransaction(
                 amountMinor = draft.amountMinor,
                 direction = draft.direction,

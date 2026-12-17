@@ -5,6 +5,11 @@ package kapi.ledger.auto
 internal class WalletActivityContexts(private val capacity:Int = 32) {
     private val owners=LinkedHashMap<Pair<String,Int>,String>()
 
+    // A late state from the previous Activity is not a new visit to the front
+    // window. Preserve generic events without an ID and explicit navigation.
+    fun canRearmFromState(eventId:Int, visibleId:Int):Boolean =
+        eventId < 0 || visibleId < 0 || eventId == visibleId
+
     @Synchronized fun observe(pkg:String,windowId:Int,activity:String) {
         if(windowId<0 || !(activity.startsWith("$pkg.") ||
                 (pkg=="com.eg.android.AlipayGphone" && activity.startsWith("com.alipay."))))return

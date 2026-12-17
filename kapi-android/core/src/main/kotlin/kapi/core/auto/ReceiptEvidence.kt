@@ -31,7 +31,7 @@ object ReceiptEvidence {
         val gate:PaymentGate.Verdict get()=if(canPrompt)PaymentGate.Verdict.LooksLikePayment else PaymentGate.Verdict.NotPayment("账单证据：${reason.name}")
         val reviewMessage:String? get()=reviewFields.takeIf {it.isNotEmpty()}?.joinToString("、") {when(it) {
             Field.MERCHANT->"商户名称";Field.PAYMENT_TIME->"交易时间";Field.CURRENCY->"币种与人民币金额"
-            Field.ACCOUNT->"收付款账户";Field.STATUS->if("部分退款" in text)"部分退款，按原支出核对，退款到账另记" else "交易状态";Field.PAID_AMOUNT->"实付金额"
+            Field.ACCOUNT->"收付款账户";Field.STATUS->if(AlipayRefundReceipt.REVIEW in text)"退款到账情况和时间" else if("部分退款" in text)"部分退款，按原支出核对，退款到账另记" else "交易状态";Field.PAID_AMOUNT->"实付金额"
             Field.PAYMENT_ID->"交易凭证";Field.ORIGINAL_AMOUNT->"原币金额";Field.DIRECTION->"收支方向"
         }}?.let {"请核对：$it"}
         fun fact(field:Field)=fields[field] ?: Fact(null,Confidence.MISSING)
@@ -43,7 +43,7 @@ object ReceiptEvidence {
     private val methods=listOf("付款方式","支付方式","收款方式","退款方式")
     private val signed=Regex("^[+\\-−]\\s*(?:[¥￥]\\s*)?(\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?)\\s*元?$")
     fun evaluate(pkg:String?,raw:String,now:Long=0):Assessment {
-        val text=normalize(raw);val lines=ScreenFields.collapse(text.lines());val order=ScreenFields.orientation(lines)
+        val text=normalize(AlipayRefundReceipt.canonical(pkg,raw) ?: raw);val lines=ScreenFields.collapse(text.lines());val order=ScreenFields.orientation(lines)
         val fields=linkedMapOf<Field,Fact>();val reviews=linkedSetOf<Field>()
         fun result(verdict:Verdict,reason:Reason,p:LocalTextParser.LocalParseResult?=null,t:TransactionTime.Evidence?=null,
             id:Identity?=null,detail:Boolean=false,completion:Boolean=false,proof:Boolean=false)=
@@ -167,6 +167,7 @@ object ReceiptEvidence {
         if(gate!=PaymentGate.Verdict.LooksLikePayment && !proof)return result(Verdict.REJECT,Reason.WRONG_PAGE,p,time,identity,detail,completed!=null)
         if(merchant==null && merchantEvidence.label!="个人交易")reviews+=Field.MERCHANT
         if(detail && fields[Field.PAYMENT_TIME]?.confidence!=Confidence.VERIFIED)reviews+=Field.PAYMENT_TIME
+        if(AlipayRefundReceipt.REVIEW in text)reviews+=Field.STATUS
         return result(if(reviews.isEmpty())Verdict.READY else Verdict.REVIEW,
             if(reviews.isEmpty())Reason.COMPLETE else Reason.FIELDS_NEED_REVIEW,p,time,identity,detail,completed!=null,proof)
     }

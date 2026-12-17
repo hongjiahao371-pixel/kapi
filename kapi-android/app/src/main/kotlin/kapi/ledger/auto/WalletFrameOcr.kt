@@ -14,8 +14,8 @@ import kapi.core.auto.WalletOcrPolicy
  */
 internal class WalletFrameOcr(
     private val scope:CoroutineScope,
-    private val recognize:suspend (Bitmap)->String = CommerceScreenReader::walletText,
-    private val retain:(String,String)->Boolean = {pkg,text->WalletOcrPolicy.accepted(pkg,text)!=null},
+    private val recognize:(suspend (Bitmap)->String)? = null,
+    private val retain:((String,String)->Boolean)? = null,
     private val clock:()->Long = SystemClock::elapsedRealtime,
     private val report:(String)->Unit = {},
 ) {
@@ -31,8 +31,20 @@ internal class WalletFrameOcr(
     private var cached:Cached?=null
     private var pending:Pending?=null
 
-    suspend fun read(pkg:String,frame:Bitmap):String {
-        require(pkg in WalletOcrPolicy.packages)
+    // Only the immutable copy used for this visual check may supply its
+    // fingerprint. Never accept a free-standing hash for a different bitmap.
+    class Snapshot private constructor(val pixels:Bitmap,val signature:String) {
+        companion object {
+            fun of(pixels:Bitmap,reader:WalletFrameOcr):Snapshot {
+                require(!pixels.isMutable && pixels.config==Bitmap.Config.ARGB_8888)
+                return Snapshot(pixels,reader.fingerprint(pixels))
+            }
+        }
+    }
+    suspend fun read(pkg:String,frame:Bitmap,checks:WalletOcrPolicy.FrameChecks=WalletOcrPolicy.FrameChecks(pkg),
+                     snapshot:Snapshot?=null):String {
+        require(snapshot==null || snapshot.pixels===frame)
+        require(pkg in WalletOcrPolicy.packages && pkg==checks.pkg)
         var owned:Bitmap?=null
         try {
             val started=clock()
@@ -40,7 +52,7 @@ internal class WalletFrameOcr(
                 // The caller may cancel/recycle its frame while the shared model is
                 // finishing. Its worker must own an independent software bitmap.
                 owned=requireNotNull(frame.copy(Bitmap.Config.ARGB_8888,false))
-                "$pkg/${fingerprint(requireNotNull(owned))}"
+                "$pkg/${snapshot?.signature ?: fingerprint(requireNotNull(owned))}"
             }
             currentCoroutineContext().ensureActive()
             val choice=synchronized(guard) {
@@ -54,9 +66,9 @@ internal class WalletFrameOcr(
                         val pixels=requireNotNull(owned);owned=null
                         val visitEpoch=epoch
                         val task=scope.async(start=CoroutineStart.LAZY) {
-                            val text=recognize(pixels)
+                            val text=recognize?.invoke(pixels) ?: CommerceScreenReader.walletText(pixels,checks)
                             currentCoroutineContext().ensureActive()
-                            if(retain(pkg,text)) synchronized(guard) {
+                            if(retain?.invoke(pkg,text) ?: (checks.acceptedText(text)!=null)) synchronized(guard) {
                                 if(epoch==visitEpoch)cached=Cached(key,text,clock())
                             }
                             text
@@ -78,7 +90,7 @@ internal class WalletFrameOcr(
                 is Choice.Wait -> {choice.result.start();choice.result.await()}
                 Choice.Direct -> {
                     owned?.recycle();owned=null
-                    recognize(frame)
+                    recognize?.invoke(frame) ?: CommerceScreenReader.walletText(frame,checks)
                 }
             }
         } finally {owned?.recycle()}
@@ -95,12 +107,15 @@ internal class WalletFrameOcr(
         // are the same regions excluded by CommerceScreenReader.walletText.
         val height=minOf(32,end-top)
         val pixels=IntArray(bitmap.width*height)
-        val bytes=ByteBuffer.allocate(pixels.size*4)
+        // Digest is private to this process. Native order avoids swapping
+        // four bytes per pixel on every frame. Hash all content as before.
+        val bytes=ByteBuffer.allocate(pixels.size*4).order(java.nio.ByteOrder.nativeOrder())
+        val ints=bytes.asIntBuffer()
         var y=top
         while(y<end) {
             val rows=minOf(height,end-y);val length=bitmap.width*rows
             bitmap.getPixels(pixels,0,bitmap.width,0,y,bitmap.width,rows)
-            bytes.clear();bytes.asIntBuffer().put(pixels,0,length)
+            ints.clear();ints.put(pixels,0,length)
             digest.update(bytes.array(),0,length*4);y+=rows
         }
         return digest.digest().joinToString("") {"%02x".format(it.toInt() and 255)}

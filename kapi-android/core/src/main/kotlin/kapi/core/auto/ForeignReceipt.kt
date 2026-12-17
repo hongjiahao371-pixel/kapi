@@ -48,12 +48,21 @@ object ForeignReceipt {
     private val monetary=Regex("^([+\\-−]?)\\s*((?:(?:$tokens)\\s*){0,2})($number)((?:\\s*(?:$tokens)){0,2})$",RegexOption.IGNORE_CASE)
     private val labels=Regex("^(?:实付金额|支付金额|付款金额|实际付款|实付款|交易金额|实付|总计|total|amount|收入金额|退款金额|已退款金额|到账金额|实际退款|实退金额|退回金额|退款总金额|金额)\\s*[:：]?\\s*",RegexOption.IGNORE_CASE)
     private val currencyField=Regex("^(?:交易币种|结算币种|支付币种|币种|currency)\\s*[:：]?\\s*(.*)$",RegexOption.IGNORE_CASE)
+
+    private val signAfterCurrency=Regex("^((?:(?:$tokens)\\s*){1,2})([+\\-−])\\s*(?=[0-9])",RegexOption.IGNORE_CASE)
+    private val ineligibleStatus=Regex("^(?:(?:当前状态|交易状态|退款状态)\\s*[:：]?\\s*)?(?:退款成功|退款处理中|已退款|交易关闭|已关闭|转账已退还|待收款)$")
+    private val otherSignedAmount=Regex("^[+\\-−]\\s*[0-9]+(?:\\.[0-9]{1,2})?$")
+    private val referenceLabel=Regex("^(?:原价|标价|原币金额|商品原价)\\s*[:：]?\\s*")
+
     private fun codes(token:String)=aliases.entries.firstOrNull {it.key.equals(token,true)}?.value.orEmpty()
     private data class Context(val choices:List<String> = emptyList(),val uncertain:Boolean=false,val present:Boolean=false)
     private data class Value(val amount:String,val candidates:List<String>,val income:Boolean,val uncertain:Boolean=false,val byPrecision:Boolean=false)
     private fun monetary(row:String,context:Context = Context()):Value? {
+        // Every supported monetary token contains an ASCII digit. Most
+        // receipt rows are labels, not amounts. Don't scan all currency aliases.
+        if(row.none { it in '0'..'9' })return null
         val stripped=row.trim().replace('，',',').replace(labels,"")
-        val s=stripped.replace(Regex("^((?:(?:$tokens)\\s*){1,2})([+\\-−])\\s*(?=[0-9])",RegexOption.IGNORE_CASE),"$2$1")
+        val s=stripped.replace(signAfterCurrency,"$2$1")
         val m=monetary.matchEntire(s) ?: return null
         val a=m.groupValues[2];val b=m.groupValues[4]
         if(a.isEmpty() && b.isEmpty() && context.choices.isEmpty())return null
@@ -124,7 +133,7 @@ object ForeignReceipt {
         if(raw.length>8000)return null
         val clean=ScreenshotBillParser.normalize(raw);val lines=clean.lines()
         if(listOf("按住说话","聊天记录","发送给朋友","选择联系人","选择聊天","全部会话","账单列表","支付失败","等待付款","待付款","未支付","取消支付","输入支付密码","输入短信验证码","请验证支付密码","确认付款").any(clean::contains))return null
-        if(lines.any {Regex("^(?:(?:当前状态|交易状态|退款状态)\\s*[:：]?\\s*)?(?:退款成功|退款处理中|已退款|交易关闭|已关闭|转账已退还|待收款)$").matches(it.trim())})return null
+        if(lines.any {ineligibleStatus.matches(it.trim())})return null
         // This statement proves a posted consumption by reconciled fields rather
         // than a cashier caption. Its bare yen sign still needs currency review.
         UnionPayReceipt.read(clean)?.let {bank->
@@ -144,7 +153,7 @@ object ForeignReceipt {
         val refs=ReceiptCurrency.referenceRows(lines)+ReceiptSettlement.referenceRows(lines);val ctx=context(lines)
         val candidates=lines.mapIndexedNotNull {i,row->if(i in refs || currencyField.matches(row.trim()))null else monetary(row,amountContext(lines,i,ctx))?.let {i to it}}
         if(candidates.size!=1)return null
-        if(lines.mapIndexed {i,row->i to row}.any {(i,row)->i !in refs && i!=candidates.single().first && Regex("^[+\\-−]\\s*[0-9]+(?:\\.[0-9]{1,2})?$").matches(row.trim())})return null
+        if(lines.mapIndexed {i,row->i to row}.any {(i,row)->i !in refs && i!=candidates.single().first && otherSignedAmount.matches(row.trim())})return null
         val (i,v)=candidates.single();val code=v.candidates.singleOrNull()?.takeUnless {v.uncertain}
         return Receipt(code,v.amount,clean,i,now,v.candidates,v.income,automaticCny=code=="CNY" && v.byPrecision)
     }
@@ -171,7 +180,7 @@ object ForeignReceipt {
     private fun paidRefundStatus(row:String):String=if(refundSuccess.matches(row.trim()))"当前状态 交易成功" else row
     fun fromSettlement(raw:String,baseMinor:Long,at:Long):CurrencyConversion?=runCatching {
         val lines=ScreenshotBillParser.normalize(raw).lines();val refs=ReceiptCurrency.referenceRows(lines)
-        val candidates=refs.mapNotNull {monetary(lines[it].replace(Regex("^(?:原价|标价|原币金额|商品原价)\\s*[:：]?\\s*"),""))}.distinct()
+        val candidates=refs.mapNotNull {monetary(lines[it].replace(referenceLabel,""))}.distinct()
         val value=candidates.singleOrNull() ?: return null
         val code=value.candidates.singleOrNull()?.takeUnless {it=="CNY"} ?: return null
         val effective=java.math.BigDecimal(baseMinor).movePointLeft(2).divide(ForeignMoney.amount(value.amount,code),12,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()

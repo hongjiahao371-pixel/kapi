@@ -7,6 +7,10 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 internal data class WalletWindow(val pkg: String, val activity: String, val windowId: Int, val generation: Long, val nodeText: String, val preferScreenshot: Boolean = false, val opaqueNativeRoot:Boolean=false) {
+    val waitForBody:Boolean get() = opaqueNativeRoot && nodeText.isBlank() &&
+        pkg==kapi.core.auto.WechatPaymentResult.PACKAGE &&
+        activity=="com.tencent.mm.plugin.webview.ui.tools.MMWebViewUI"
+
     // A wallet may reuse one Activity/window for many bills. Exhausting the first
     // bill's attempts must not disable OCR on every subsequent bill in that window.
     val key: String get() = "$pkg/$windowId/$generation/$preferScreenshot/$activity/${kapi.core.auto.PaymentPageIdentity.key(nodeText,0)}"
@@ -24,7 +28,7 @@ internal class WalletOcrFallback(
     private val recognize: suspend (android.graphics.Bitmap) -> String = CommerceScreenReader::walletText,
     private val onUnreadable: (WalletWindow) -> Unit = {},
     private val pause: suspend (Long) -> Unit = { delay(it) },
-    private val recognizeFrame:(suspend (WalletWindow,android.graphics.Bitmap)->String)?=null,
+    private val recognizeFrame:(suspend (WalletWindow,android.graphics.Bitmap,WalletOcrPolicy.FrameChecks)->String)?=null,
     private val firstCapture:suspend (Int)->CommerceScreenReader.Capture = capture,
     private val onOrdinary: () -> Unit = {},
     private val onSubmitted:(WalletWindow,String)->Unit = {_,_->},
@@ -35,8 +39,8 @@ internal class WalletOcrFallback(
         if (expected.samePage(current()) && (expected.preferScreenshot || WalletOcrPolicy.reviewableDetail(expected.pkg,expected.nodeText)))
             onUnreadable(expected)
     }
-    suspend fun run(expected: WalletWindow) {
-        try { runOcr(expected) }
+    suspend fun run(expected: WalletWindow, departingLauncher:Boolean=false) {
+        try { runOcr(expected,departingLauncher) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
             report("local-ocr-failed error=${e.javaClass.simpleName} stack=" +
@@ -50,10 +54,10 @@ internal class WalletOcrFallback(
         return expected.samePage(active) && WalletOcrPolicy.candidate(expected.pkg,expected.activity,active!!.nodeText,expected.preferScreenshot)
     }
 
-    private suspend fun reserve(expected:WalletWindow,loadingRecovery:Boolean=false):Long? {
+    private suspend fun reserve(expected:WalletWindow,loadingRecovery:Boolean,profileRetry:Boolean,bodyRetry:Boolean):Long? {
         var at=clock()
-        if(budget.acquire(expected.key,at,loadingRecovery))return at
-        val wait=budget.retryAfter(expected.key,at,loadingRecovery)
+        if(budget.acquire(expected.key,at,loadingRecovery,profileRetry,bodyRetry))return at
+        val wait=budget.retryAfter(expected.key,at,loadingRecovery,profileRetry,bodyRetry)
         if(wait==null) {
             report("local-ocr-skipped reason=page-attempt-budget window=${expected.windowId} generation=${expected.generation}")
             return null
@@ -65,16 +69,26 @@ internal class WalletOcrFallback(
         currentCoroutineContext().ensureActive()
         if(!stillEligible(expected))return null
         at=clock()
-        return at.takeIf {budget.acquire(expected.key,it,loadingRecovery)}
+        return at.takeIf {budget.acquire(expected.key,it,loadingRecovery,profileRetry,bodyRetry)}
     }
 
-    private suspend fun runOcr(expected: WalletWindow) {
+    // Learn a stricter OEM interval once for this service. Never spend an
+    // extra failed screenshot on every visit or across unrelated windows.
+    @Volatile private var conservativeBodyInterval=false
+    private suspend fun runOcr(expected: WalletWindow, departingLauncher:Boolean) {
         val visitStarted=clock()
         var previousOrdinary=false
         var previousLoading=false
         var settleOnce=false
         var nextFrameAt=0L
-        repeat(5) { attempt ->
+        var profileRetry=false
+        var allowEarlyProfile=android.os.Build.VERSION.SDK_INT>=34
+        var attempt=-1
+        var awaitingBody=false
+        var fastBody=!conservativeBodyInterval && expected.waitForBody && expected.pkg==kapi.core.auto.WechatPaymentResult.PACKAGE &&
+            android.os.Build.VERSION.SDK_INT>=34
+        var bodyRetry=false
+        while(++attempt<5) {
             // Early frames may contain only the wallet's loading spinner. Keep
             // the normal second attempt, then only explicitly loading frames may
             // continue. Slow cold WebViews can finish after the first three probes.
@@ -82,16 +96,44 @@ internal class WalletOcrFallback(
             val readyAt=listOf(0L,600L,1_400L,3_000L,5_500L)[attempt]
             val target=if(nextFrameAt!=0L) nextFrameAt else visitStarted+readyAt
             nextFrameAt=0L
-            pause(if(attempt==0)80L else maxOf(80L,target-clock()))
+            // A click on the opaque WeChat feed can precede its new window by
+            // ~100 ms. Let it replace the outgoing page before reserving the
+            // global capture slot. Reused windows still get their normal read.
+            pause(if(attempt==0 && !awaitingBody) {
+                if(departingLauncher && expected.pkg==kapi.core.auto.WechatPaymentResult.PACKAGE &&
+                    expected.activity==WalletOcrPolicy.OPAQUE_NATIVE_RECOVERY && expected.opaqueNativeRoot) 190L else 80L
+            } else maxOf(80L,target-clock()))
             if (!stillEligible(expected)) return
-            reserve(expected,loadingRecovery=attempt>=3) ?: run {unreadable(expected);return}
+            reserve(expected,loadingRecovery=attempt>=3,profileRetry=profileRetry,bodyRetry=bodyRetry) ?: run {unreadable(expected);return}
             val started = clock()
             report("capture-start window=${expected.windowId} generation=${expected.generation}")
-            val frame = if(attempt==0)firstCapture(expected.windowId) else capture(expected.windowId)
+            val frame = if(attempt==0 && !awaitingBody)firstCapture(expected.windowId) else capture(expected.windowId)
             report("capture-finished elapsedMs=${clock()-started} success=${frame.bitmap!=null}")
             val bitmap = frame.bitmap
             if (bitmap == null) {
                 report("capture-failed error=${frame.error}")
+                // Some OEMs require longer between window reads. Use the
+                // remaining normal slot at a conservative interval, once.
+                if(bodyRetry && frame.error==android.accessibilityservice.AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                    bodyRetry=false
+                    fastBody=false
+                    conservativeBodyInterval=true
+                    if(clock()-visitStarted<5500 && budget.deferEmpty(expected.key,rapid=true)) {
+                        nextFrameAt=started+550L
+                        attempt--
+                        continue
+                    }
+                    budget.stop(expected.key)
+                    return
+                }
+                if(profileRetry && frame.error==android.accessibilityservice.AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                    profileRetry=false
+                    allowEarlyProfile=false
+                    if(attempt<2) {
+                        nextFrameAt=started+550L
+                        continue
+                    }
+                }
                 // Cashier protection, a short API interval and a transient compositor
                 // failure get only the existing second attempt through the same API.
                 val retryable = frame.error == CommerceScreenReader.CAPTURE_TIMEOUT ||
@@ -105,19 +147,43 @@ internal class WalletOcrFallback(
                 }
                 // The single terminal fallback below owns recovery after the
                 // bounded retry. Calling it here as well dispatches recovery twice.
-                return@repeat
+                continue
             }
+            val checks=WalletOcrPolicy.FrameChecks(expected.pkg)
             val text = try {
                 currentCoroutineContext().ensureActive()
                 if (!expected.samePage(current())) return
-                recognizeFrame?.invoke(expected,bitmap) ?: recognize(bitmap)
+                val state=if(attempt==0 && expected.waitForBody) WalletBodyProbe.state(bitmap) else WalletBodyProbe.READY
+                bodyRetry=false
+                if(state!=WalletBodyProbe.READY) {
+                    val elapsed=clock()-visitStarted
+                    report("body-wait elapsedMs=$elapsed")
+                    if(elapsed>=5500 || !budget.deferEmpty(expected.key,rapid=fastBody)) {
+                        budget.stop(expected.key)
+                        return
+                    }
+                    awaitingBody=true
+                    // Only poll a still-owned window faster once the receipt has begun to
+                    // paint. The loading mask still blocks OCR and all UI actions.
+                    bodyRetry=fastBody && (state==WalletBodyProbe.COVERED || elapsed>=1200)
+                    nextFrameAt=started+if(bodyRetry) kapi.core.auto.WalletOcrBudget.BODY_INTERVAL_MS else 500L
+                    attempt--
+                    continue
+                }
+                if(expected.waitForBody)report("body-ready elapsedMs=${clock()-visitStarted}")
+                recognizeFrame?.invoke(expected,bitmap,checks) ?: recognize(bitmap)
             } finally { bitmap.recycle() }
             currentCoroutineContext().ensureActive()
             if (!stillEligible(expected)) return
-            val decision=WalletOcrPolicy.inspectForWindow(expected.pkg,expected.activity,expected.nodeText,text,expected.opaqueNativeRoot)
+            val decision=WalletOcrPolicy.inspectForWindow(expected.pkg,expected.activity,expected.nodeText,text,expected.opaqueNativeRoot,checks)
             val accepted = decision.text
-            val loading=WalletOcrPolicy.loadingFrame(text)
-            val headerRecovery=attempt==1 && expected.opaqueNativeRoot && WalletOcrPolicy.sparseHeaderFrame(text)
+            val loading=accepted==null && (WalletOcrPolicy.loadingFrame(text) ||
+                (expected.waitForBody && decision.reason==kapi.core.auto.ReceiptEvidence.Reason.LOADING &&
+                    "加载中" in text && !kapi.core.auto.PaymentGate.authenticationPending(text)))
+            val partial=accepted==null && attempt<2 && WalletOcrPolicy.partialMerchantPage(
+                expected.pkg,expected.activity,expected.opaqueNativeRoot,text,decision.reason)
+            val headerRecovery=attempt==1 && expected.opaqueNativeRoot &&
+                (WalletOcrPolicy.sparseHeaderFrame(text) || partial)
             report("local-ocr elapsedMs=${clock()-started} accepted=${accepted != null} decision=${decision.evidence.verdict.name} reason=${decision.reason.name} reviewCount=${decision.evidence.reviewFields.size} loading=$loading headerRecovery=$headerRecovery chars=${text.length} attempt=${attempt+1} activity=${expected.activity} nodeChars=${expected.nodeText.length} opaque=${expected.opaqueNativeRoot}")
             if (accepted != null) {
                 budget.stop(expected.key)
@@ -144,8 +210,20 @@ internal class WalletOcrFallback(
                 ) && !kapi.core.auto.PaymentGate.authenticationPending(text)
             previousLoading=loading
             if(transition)settleOnce=true
-            if(transition || (expected.opaqueNativeRoot && loading && attempt<3)) {
+            // A WeChat merchant title may precede the receipt by a few frames.
+            // Bring the existing third probe forward; never grant a new attempt.
+            val earlyHeader=headerRecovery && expected.pkg==kapi.core.auto.WechatPaymentResult.PACKAGE
+            // Move existing window reads only. Do not extend the budget,
+            // combine fields or apply shortened spacing to unrelated pages.
+            profileRetry=allowEarlyProfile && partial && expected.nodeText.isBlank()
+            if(profileRetry) {
+                nextFrameAt=started+WalletOcrBudget.PROFILE_INTERVAL_MS
+            } else if(transition || earlyHeader || (expected.opaqueNativeRoot && loading && (attempt<3 || expected.waitForBody))) {
                 nextFrameAt=started+500L
+            }
+            if(expected.waitForBody && loading && clock()-visitStarted>=5500) {
+                budget.stop(expected.key)
+                return
             }
             if(attempt>=1 && !loading && !headerRecovery && !transition) {
                 budget.stop(expected.key)
@@ -155,5 +233,56 @@ internal class WalletOcrFallback(
         }
         budget.stop(expected.key)
         unreadable(expected)
+    }
+}
+
+// A blank WeChat WebView often has only a close button and a centered spinner.
+// Ignore system chrome and the spinner. Any legible detail outside that box
+// releases the gate. This check can defer work, never authorize a receipt.
+internal object WalletBodyProbe {
+    const val READY=0
+    const val EMPTY=1
+    const val COVERED=2
+    suspend fun empty(frame:android.graphics.Bitmap):Boolean = state(frame)!=READY
+    suspend fun state(frame:android.graphics.Bitmap):Int {
+        if(frame.width<320 || frame.height<frame.width)return READY
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val small=android.graphics.Bitmap.createScaledBitmap(frame,144,288,true)
+            try {
+                val pixels=if(small.config==android.graphics.Bitmap.Config.HARDWARE)
+                    small.copy(android.graphics.Bitmap.Config.ARGB_8888,false) ?: return@withContext READY else small
+                try {
+                    val rgb=IntArray(144*288)
+                    pixels.getPixels(rgb,0,144,0,0,144,288)
+                    // Some builds paint a translucent loading HUD *over* the
+                    // receipt before the final layout. Two sustained, symmetric
+                    // edges distinguish that HUD from a price or a line of text.
+                    fun green(x:Int,y:Int)=android.graphics.Color.green(rgb[y*144+x])
+                    var covered=false
+                    edges@ for(half in 17..34) {
+                        val left=72-half
+                        val right=71+half
+                        var rows=0
+                        for(y in 102..177) {
+                            val l=green(left+2,y)
+                            val r=green(right-2,y)
+                            if(kotlin.math.abs(l-r)<20 && green(left-2,y)-l>30 && green(right+2,y)-r>30) {
+                                if(++rows>=19){covered=true;break@edges}
+                            }
+                        }
+                    }
+                    var detail=0
+                    for(y in 38..264) for(x in 5..138) {
+                        if(y in 94..185 && x in 34..109)continue
+                        val i=y*144+x
+                        val value=android.graphics.Color.green(rgb[i])
+                        if(kotlin.math.abs(value-android.graphics.Color.green(rgb[i-1]))>26 ||
+                            kotlin.math.abs(value-android.graphics.Color.green(rgb[i-144]))>26)
+                            if(++detail>=12)return@withContext if(covered) COVERED else READY
+                    }
+                    EMPTY
+                } finally {if(pixels!==small)pixels.recycle()}
+            } finally {small.recycle()}
+        }
     }
 }

@@ -5,6 +5,14 @@ import kapi.core.llm.Money
 
 /** Positive evidence for native peer receipts. Chat cards and unopened packets are not receipts. */
 object PeerPaymentReceipt {
+
+    private val businessHeader=Regex("^商家转账[-－—]来自.{1,45}$")
+    private val packetHeader=Regex("^微信红包[-－—](?:发给|来自).{1,45}$")
+    private val peerNumber=Regex("[0-9]{16,64}")
+    private val sentHeader=Regex("^微信红包[-－—]发给.{1,45}$")
+    private val receivedHeader=Regex("^微信红包[-－—]来自.{1,45}$")
+    private val businessNumber=Regex("[0-9]{16,80}")
+
     enum class Kind { TRANSFER, RED_PACKET }
     data class Receipt(val kind:Kind,val amountMinor:Long,val direction:Direction,val merchant:String?,val text:String)
     private val forbidden=listOf("按住说话","更多功能按钮","选择聊天","选择联系人","发送给朋友","转发给","全部会话","搜索聊天记录")
@@ -17,8 +25,8 @@ object PeerPaymentReceipt {
     fun rejectionReason(text:String):String? {
         val lines=ScreenFields.collapse(text.lines())
         val peer=lines.any { it.startsWith("转账-转给") || it.startsWith("转账-来自") ||
-            it=="微信红包-发出群红包" || it.matches(Regex("^商家转账[-－—]来自.{1,45}$")) ||
-            it.matches(Regex("^微信红包[-－—](?:发给|来自).{1,45}$")) ||
+            it=="微信红包-发出群红包" || it.matches(businessHeader) ||
+            it.matches(packetHeader) ||
             it in setOf("微信转账","转账详情","红包说明","对方账户") ||
             listOf("红包说明","对方账户").any {key->it.startsWith("$key：")||it.startsWith("$key:")||it.startsWith("$key ")} }
         if(!peer)return null
@@ -58,7 +66,7 @@ object PeerPaymentReceipt {
         val keys=listOf("交易单号","转账单号","支付时间","转账时间","收款时间","领取时间","发送时间")
         return keys.mapNotNull {key ->
             ScreenFields.valueNear(lines,key,orientation) {value->
-                if(key.endsWith("单号")) Regex("[0-9]{16,64}").matches(value) else date.containsMatchIn(value)
+                if(key.endsWith("单号")) peerNumber.matches(value) else date.containsMatchIn(value)
             }?.let {"$key：$it"}
         }.joinToString("\n").let {if(it.isEmpty()) "" else "\n$it"}
     }
@@ -71,7 +79,7 @@ object PeerPaymentReceipt {
         // not 发红包/红包已发出. Its negative amount is the payment itself, not a coupon.
         // Require the specific title, receipt field, paid-time field and settled status;
         // never exempt arbitrary screens merely because they contain 红包详情.
-        val sentBill=lines.singleOrNull { it.matches(Regex("^微信红包[-－—]发给.{1,45}$")) || it=="微信红包-发出群红包" }
+        val sentBill=lines.singleOrNull { it.matches(sentHeader) || it=="微信红包-发出群红包" }
         if(sentBill!=null && lines.any { it in setOf("红包详情","红包详情 查看","红包详情：查看","红包详情:查看") } &&
             lines.none {it in setOf("支付失败","付款失败","等待付款","已退回","已退款","退款成功","交易关闭")}) {
             val orientation=ScreenFields.orientation(lines)
@@ -86,7 +94,7 @@ object PeerPaymentReceipt {
                 (hasMethod || PaymentId.authoritative(text)!=null))
                 return Receipt(Kind.RED_PACKET,values.single(),Direction.EXPENSE,sentBill,lines.joinToString("\n"))
         }
-        val receivedBill=lines.singleOrNull {it.matches(Regex("^微信红包[-－—]来自.{1,45}$"))}
+        val receivedBill=lines.singleOrNull {it.matches(receivedHeader)}
         if(receivedBill!=null && lines.any {it in setOf("红包详情","红包详情 查看","红包详情：查看","红包详情:查看")}) {
             val orientation=ScreenFields.orientation(lines)
             val status=ScreenFields.valueNear(lines,"当前状态",orientation) {
@@ -100,7 +108,7 @@ object PeerPaymentReceipt {
         }
         // Merchant payouts have no success caption. Only the dated, signed WeChat
         // receipt with payer, credited wallet and platform payout ID establishes settlement.
-        val business=lines.singleOrNull {it.matches(Regex("^商家转账[-－—]来自.{1,45}$"))}
+        val business=lines.singleOrNull {it.matches(businessHeader)}
         if(business!=null) {
             val orientation=ScreenFields.orientation(lines)
             val payer=ScreenFields.valueNear(lines,"付款商家",orientation,::validBusinessPayer)
@@ -108,7 +116,7 @@ object PeerPaymentReceipt {
             val time=ScreenFields.valueNear(lines,"转账时间",orientation,date::containsMatchIn)
             val id=PaymentId.ofKind(text,PaymentId.Kind.WECHAT_TXN)
             val values=lines.mapNotNull(::amount)
-            if(payer!=null && method!=null && time!=null && id!=null && id.value.matches(Regex("[0-9]{16,80}")) && values.size==1 &&
+            if(payer!=null && method!=null && time!=null && id!=null && id.value.matches(businessNumber) && values.size==1 &&
                 lines.count {it.startsWith("+") && amount(it)!=null}==1 &&
                 lines.none {it in setOf("待收款","转账中","处理中","交易失败","已退还","已退回")})
                 return Receipt(Kind.TRANSFER,values.single(),Direction.INCOME,business,lines.joinToString("\n"))

@@ -9,6 +9,10 @@ object WalletOcrPolicy {
     // supplies it only for an active, empty, invisible native accessibility root.
     const val OPAQUE_NATIVE_RECOVERY = "guizhang:opaque-wechat-native"
     const val OPAQUE_ALIPAY_RECOVERY = "guizhang:opaque-alipay-native"
+
+    private val tabSpace=Regex("\\s+")
+    private val signedPrice=Regex("^[+-]\\s*(?:[¥￥]\\s*)?\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s*元?$")
+
     fun recoveredActivity(pkg: String, activity: String, opaqueRoot: Boolean): String =
         if (pkg == WechatPaymentResult.PACKAGE && opaqueRoot &&
             (activity.isBlank() || activity.substringAfterLast('.') == "LauncherUI"))
@@ -35,22 +39,22 @@ object WalletOcrPolicy {
         if(tab<=0)return false
         val profile=lines.take(tab)
         if(profile.size>12)return false
-        val chrome=profile.flatMap {it.split(Regex("\\s+"))}.toSet()
+        val chrome=profile.flatMap {it.split(tabSpace)}.toSet()
         return listOf("服务","会员","小程序").all(chrome::contains) ||
             (profile.any {it.contains("小程序")} && profile.any {it.contains("喜欢")})
     }
-    private fun merchantProfileReceipt(pkg:String,text:String):Boolean {
+    private fun merchantProfileReceipt(pkg:String,text:String,checks:FrameChecks):Boolean {
         if(pkg!=WechatPaymentResult.PACKAGE)return false
         val lines=ScreenFields.collapse(text.lines())
         if(!merchantTransactionTab(lines) || fields.count(text::contains)<3)return false
         val status=ScreenFields.valueNear(lines,"当前状态",ScreenFields.orientation(lines))
         if(!lines.any(PaymentGate::isSettledStatusLine) && status?.let(PaymentGate::isSettledStatusLine)!=true)return false
-        if(!readable(pkg,text))return false
+        if(!isReadable(checks.evidence(text)))return false
         val parsed=LocalTextParser.parse(text,0) ?: return false
         val name=parsed.merchant ?: return false
         val time=TransactionTime.resolve(text,0,parsed.direction.name)
         return !time.requiresReview && (time.paidAt!=null || time.refundAt!=null) &&
-            lines.count {Regex("^[+-]\\s*(?:[¥￥]\\s*)?\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s*元?$").matches(it)}==1 &&
+            lines.count {signedPrice.matches(it)}==1 &&
             lines.take(lines.indexOf("交易详情")).any {it==name || it.startsWith("$name ")}
     }
     private fun opaqueMerchantWindow(pkg:String,activity:String,text:String):Boolean =
@@ -58,8 +62,8 @@ object WalletOcrPolicy {
 
     /** Some builds report LauncherUI while this merchant tab owns an opaque root.
      * The merchant order is corroboration only, never an authoritative dedup key. */
-    private fun opaqueMerchantReceipt(pkg:String,receipt:String):Boolean {
-        if(!merchantProfileReceipt(pkg,receipt))return false
+    private fun opaqueMerchantReceipt(pkg:String,receipt:String,checks:FrameChecks):Boolean {
+        if(!merchantProfileReceipt(pkg,receipt,checks))return false
         val lines=ScreenFields.collapse(receipt.lines())
         val paymentMethod=ScreenFields.valueNear(lines,"支付方式",ScreenFields.orientation(lines))
             ?: ScreenFields.valueNear(lines,"付款方式",ScreenFields.orientation(lines))
@@ -70,6 +74,19 @@ object WalletOcrPolicy {
             val value=match.groupValues[1].ifBlank {lines.getOrNull(i+1).orEmpty()}
             value.matches(Regex("[A-Za-z0-9]{12,80}")) && value.any(Char::isDigit)
         }
+    }
+
+    // The WeChat applet often paints only its profile before the receipt.
+    // Spend the remaining normal probe at the next allowed slot, never on a
+    // list, login, price, chat or a foreground that changed after capture.
+    fun partialMerchantPage(pkg:String,activity:String,opaque:Boolean,text:String,reason:ReceiptEvidence.Reason):Boolean {
+        if(!opaque || !opaqueMerchantWindow(pkg,activity,"") ||
+            reason!=ReceiptEvidence.Reason.AMOUNT_UNVERIFIED || text.length !in 8..160 ||
+            nonPayment.any(text::contains) || PaymentGate.authenticationPending(text) ||
+            PaymentGate.hasAmount(text) || PaymentPageIdentity.isKnownNonDetail(text)) return false
+        val compact=text.filterNot {it.isWhitespace()}
+        return "交易详情" in compact ||
+            ("小程序" in compact && ("喜欢" in compact || ("会员" in compact && "服务" in compact)))
     }
 
     /** Explicit navigation can start another bounded read in a reused empty window. */
@@ -135,8 +152,21 @@ object WalletOcrPolicy {
         return clean.count {it in '\u4e00'..'\u9fff'}>=2 && clean.all {it.isLetter() || it=='·' || it==' '}
     }
 
-    fun readable(pkg: String, text: String): Boolean {
-        val evidence=ReceiptEvidence.evaluate(pkg,text)
+    // One fresh capture, one package. The OCR worker populates this before its
+    // caller resumes. No window decision is cached, even on a pixel cache hit.
+    class FrameChecks(val pkg:String) {
+        private val receipts=mutableMapOf<String,String?>()
+        fun acceptedText(raw:String):String? {
+            if (receipts.containsKey(raw)) return receipts[raw]
+            return accepted(pkg,raw,this).also { receipts[raw]=it }
+        }
+        private val seen=mutableMapOf<String,ReceiptEvidence.Assessment>()
+        fun evidence(text:String)=seen.getOrPut(text) { ReceiptEvidence.evaluate(pkg,text) }
+    }
+
+    fun readable(pkg: String, text: String) = isReadable(ReceiptEvidence.evaluate(pkg,text))
+
+    private fun isReadable(evidence:ReceiptEvidence.Assessment):Boolean {
         return evidence.canPrompt && evidence.fact(ReceiptEvidence.Field.MERCHANT).confidence==ReceiptEvidence.Confidence.VERIFIED &&
             ReceiptEvidence.Field.PAYMENT_TIME !in evidence.reviewFields
     }
@@ -148,7 +178,9 @@ object WalletOcrPolicy {
     }
 
     /** OCR is stricter than notification text. Never promote a price or a success caption alone. */
-    fun accepted(pkg: String, text: String): String? {
+    fun accepted(pkg: String, text: String): String? = accepted(pkg,text,FrameChecks(pkg))
+
+    private fun accepted(pkg:String,text:String,checks:FrameChecks):String? {
         if(pkg==UnionPayReceipt.PACKAGE)return UnionPayReceipt.read(
             ScreenshotBillParser.normalize(kapi.core.llm.ReceiptOcrScript.normalize(text)))?.text
         if (PaymentGate.authenticationPending(text) || pkg !in packages || text.length > 8_000 || nonPayment.any(text::contains)) return null
@@ -156,6 +188,7 @@ object WalletOcrPolicy {
             when {
                 line.trim().startsWith("收款方金称 ") -> line.replaceFirst("收款方金称", "收款方全称")
                 line.trim() == "交易详惰" -> "交易详情"
+                pkg==AlipayPaymentResult.PACKAGE && line.trim().matches(Regex("[く<〈‹] *账单详[情惰]")) -> "账单详情"
                 else -> line
             }
         }
@@ -171,6 +204,7 @@ object WalletOcrPolicy {
         val lines = if(normalizedLines.size > 1 && statusClock.matches(normalizedLines[0]) && normalizedLines[1] in titles)
             normalizedLines.drop(1) else normalizedLines
         val receiptText=lines.joinToString("\n")
+        AlipayRefundReceipt.canonical(pkg,receiptText)?.let {return it.takeIf { checks.evidence(it).canPrompt }}
         if(WalletReceiptRecognition.status(pkg,lines).blocked)return null
         if(ForeignReceipt.read(receiptText)?.candidates?.contains("CNY")==false)return receiptText
         val native = if (pkg == WechatPaymentResult.PACKAGE)
@@ -182,9 +216,9 @@ object WalletOcrPolicy {
         // Merchant profile chrome can precede an embedded transaction tab. A
         // title anywhere is insufficient: require independently readable, paid
         // single-receipt fields before admitting that alternative heading.
-        val embeddedWechat = merchantProfileReceipt(pkg,receiptText)
-        val detail = (header in titles || header?.matches(Regex("账单详情\\s+全部账单")) == true ||
-            embeddedWechat || PaymentId.authoritative(receiptText) != null) && fields.count(receiptText::contains) >= 3
+        val detail = native == null && fields.count(receiptText::contains) >= 3 &&
+            (header in titles || header?.matches(Regex("账单详情\\s+全部账单")) == true ||
+                PaymentId.authoritative(receiptText) != null || merchantProfileReceipt(pkg,receiptText,checks))
         if (native == null && !detail) return null
         // Share the screenshot heading parser rather than prefer a legal company over the
         // visible store. All source fields, including IDs and timestamps, remain intact.
@@ -195,24 +229,29 @@ object WalletOcrPolicy {
         } else null
         val normalized = native ?: if (!merchant.isNullOrBlank())
             lines.take(1).joinToString("\n") + "\n商户全称：$merchant\n" + lines.drop(1).joinToString("\n") else receiptText
-        return normalized.takeIf { ReceiptEvidence.evaluate(pkg,it).canPrompt }
+        return normalized.takeIf { checks.evidence(it).canPrompt }
     }
 
     data class FrameDecision(val text:String?,val evidence:ReceiptEvidence.Assessment,val reason:ReceiptEvidence.Reason) {
         val accepted get()=text!=null
     }
-    fun inspectForWindow(pkg:String,activity:String,nodeText:String,ocrText:String,opaqueNativeRoot:Boolean=false):FrameDecision {
-        val text=acceptedForWindow(pkg,activity,nodeText,ocrText,opaqueNativeRoot)
-        val evidence=ReceiptEvidence.evaluate(pkg,text ?: ocrText)
-        val conflict=ReceiptEvidence.conflict(ReceiptEvidence.evaluate(pkg,nodeText),evidence)
+    fun inspectForWindow(pkg:String,activity:String,nodeText:String,ocrText:String,opaqueNativeRoot:Boolean=false,
+                         checks:FrameChecks=FrameChecks(pkg)):FrameDecision {
+        require(checks.pkg==pkg)
+        val text=acceptedForWindow(pkg,activity,nodeText,ocrText,opaqueNativeRoot,checks)
+        val evidence=checks.evidence(text ?: ocrText)
+        val conflict=ReceiptEvidence.conflict(checks.evidence(nodeText),evidence)
         // A parseable quotation in a gallery/shared container is still the wrong page.
         return FrameDecision(text,evidence,conflict ?: if(text==null && evidence.canPrompt)ReceiptEvidence.Reason.WRONG_PAGE else evidence.reason)
     }
 
-    fun acceptedForWindow(pkg: String, activity: String, nodeText: String, ocrText: String, opaqueNativeRoot:Boolean=false): String? {
+    fun acceptedForWindow(pkg: String, activity: String, nodeText: String, ocrText: String, opaqueNativeRoot:Boolean=false): String? =
+        acceptedForWindow(pkg,activity,nodeText,ocrText,opaqueNativeRoot,FrameChecks(pkg))
+
+    private fun acceptedForWindow(pkg:String,activity:String,nodeText:String,ocrText:String,opaqueNativeRoot:Boolean,checks:FrameChecks):String? {
         if(pkg==UnionPayReceipt.PACKAGE) {
             if(activity!=UnionPayReceipt.ACTIVITY && !UnionPayReceipt.candidate(nodeText))return null
-            val accepted=accepted(pkg,ocrText) ?: return null
+            val accepted=checks.acceptedText(ocrText) ?: return null
             val image=UnionPayReceipt.read(accepted) ?: return null
             val native=UnionPayReceipt.read(nodeText)
             if(native!=null && listOf(native.paidMinor,native.paidAt,native.merchant,native.tail)!=
@@ -220,24 +259,39 @@ object WalletOcrPolicy {
             return accepted
         }
         if(excluded.any {activity.contains(it)})return null
-        val receipt = accepted(pkg, ocrText) ?: return null
-        val completion=WalletPaymentCompletion.read(pkg,receipt)
-        val foreign=opaqueNativeRoot && ForeignReceipt.read(receipt)?.candidates?.contains("CNY")==false
+        val receipt = checks.acceptedText(ocrText) ?: return null
+        val evidence=checks.evidence(receipt)
+        // Alipay can withhold the order number until "more" is expanded.
+        // Require its full detail layout, not just a success heading on a WebView.
+        val layoutProof=pkg==AlipayPaymentResult.PACKAGE && opaqueNativeRoot && nodeText.isBlank() &&
+            opaqueAlipayWebView(pkg,activity,nodeText) && evidence.detail && !evidence.completion &&
+            evidence.fact(ReceiptEvidence.Field.PAID_AMOUNT).confidence==ReceiptEvidence.Confidence.VERIFIED &&
+            evidence.fact(ReceiptEvidence.Field.ACCOUNT).confidence==ReceiptEvidence.Confidence.VERIFIED &&
+            evidence.time?.precision=="SECOND" && evidence.time?.source in setOf("PAYMENT","CREATION") &&
+            receipt.startsWith("账单详情\n") && receipt.lines().count { signedPrice.matches(it) }==1 &&
+            receipt.lines().count { it=="交易成功" }==1 && receipt.lines().any { it.startsWith("账单分类") } &&
+            receipt.lines().any { it.startsWith("收款方全称") || it.startsWith("对方账户") }
+        val reviewable=evidence.canPrompt && (evidence.strictDetailProof || layoutProof ||
+            (AlipayRefundReceipt.REVIEW in receipt && AlipayRefundReceipt.canonical(pkg,ocrText)==receipt))
+        val completion by lazy(LazyThreadSafetyMode.NONE) { WalletPaymentCompletion.read(pkg,receipt) }
+        val foreign by lazy(LazyThreadSafetyMode.NONE) {
+            opaqueNativeRoot && ForeignReceipt.read(receipt)?.candidates?.contains("CNY")==false
+        }
         val recovery=activity in setOf(OPAQUE_NATIVE_RECOVERY,OPAQUE_ALIPAY_RECOVERY)
         val web=opaqueWechatWebView(pkg,activity,nodeText) || opaqueAlipayWebView(pkg,activity,nodeText)
         if(recovery) {
             val expected=if(activity==OPAQUE_NATIVE_RECOVERY)WechatPaymentResult.PACKAGE else AlipayPaymentResult.PACKAGE
-            val merchant=opaqueNativeRoot && activity==OPAQUE_NATIVE_RECOVERY && opaqueMerchantReceipt(pkg,receipt)
-            if(pkg!=expected || nodeText.isNotBlank() || (!reviewableDetail(pkg,receipt) && completion==null && !merchant && !foreign))return null
+            if(pkg!=expected || nodeText.isNotBlank() || (!reviewable && completion==null && !foreign &&
+                    !(opaqueNativeRoot && activity==OPAQUE_NATIVE_RECOVERY && opaqueMerchantReceipt(pkg,receipt,checks))))return null
         }
         // A shared web container alone cannot legitimize a quoted success image.
         // Short results also need the service's verified empty native-root profile.
-        if(web && !reviewableDetail(pkg,receipt) && !(opaqueNativeRoot && completion!=null) && !foreign)return null
+        if(web && !reviewable && !(opaqueNativeRoot && completion!=null) && !foreign)return null
         // This known merchant container can expose no native nodes. A complete
         // dated, signed profile receipt with the same named merchant is independent
         // evidence; ordinary mini-program pages and short success captions are not.
-        if(opaqueMerchantWindow(pkg,activity,nodeText) && !reviewableDetail(pkg,receipt) && !merchantProfileReceipt(pkg,receipt) && !foreign)return null
-        if(ReceiptEvidence.conflict(ReceiptEvidence.evaluate(pkg,nodeText),ReceiptEvidence.evaluate(pkg,receipt))!=null)return null
+        if(opaqueMerchantWindow(pkg,activity,nodeText) && !reviewable && !merchantProfileReceipt(pkg,receipt,checks) && !foreign)return null
+        if(ReceiptEvidence.conflict(checks.evidence(nodeText),evidence)!=null)return null
         return receipt
     }
 
@@ -263,7 +317,9 @@ object WalletOcrPolicy {
 
     /** One sharper local pass only for a plausible receipt whose first read is incomplete.
      * Ordinary pages and explicitly rejected peer states must not double the OCR cost. */
-    fun needsSharperRead(text:String):Boolean {
+    fun needsSharperRead(text:String,checks:FrameChecks?=null):Boolean {
+        fun recognized(pkg:String,raw:String):Boolean =
+            if(checks!=null && checks.pkg==pkg)checks.acceptedText(raw)!=null else accepted(pkg,raw)!=null
         val clean=ScreenshotBillParser.normalize(text)
         if(UnionPayReceipt.candidate(clean))return UnionPayReceipt.read(clean)==null
         if(nonPayment.any(clean::contains) || PeerPaymentReceipt.rejectionReason(clean)!=null || !PaymentGate.hasAmount(clean))return false
@@ -275,7 +331,7 @@ object WalletOcrPolicy {
             lines.firstOrNull() in setOf("回首页","返回商家","微信支付","付款结果","支付结果","支付成功","付款成功","支付完成","转账成功","交易成功") &&
             lines.take(4).any {it in setOf("支付成功","付款成功","支付完成","转账成功","交易成功")} &&
             lines.lastOrNull() in setOf("完成","返回商家","返回小程序","完成并返回","返回应用")
-        if(shortResult || damagedExitAmount(lines)!=null)return packages.none {accepted(it,clean)!=null}
+        if(shortResult || damagedExitAmount(lines)!=null)return packages.none {recognized(it,clean)}
         val detail=lines.take(8).any {it in titles} || merchantTransactionTab(lines) || PaymentId.authoritative(clean)!=null
         if(!detail || fields.count(clean::contains)<2)return false
         // A usable amount is insufficient in an opaque WebView: OCR can read a
@@ -286,8 +342,31 @@ object WalletOcrPolicy {
         val settled=status?.let(PaymentGate::isSettledStatusLine)==true || lines.any(PaymentGate::isSettledStatusLine) ||
             PeerPaymentReceipt.read(clean)!=null || WalletRefundReceipt.read(clean)!=null || ForeignReceipt.review(clean)!=null
         if(!settled)return true
-        return packages.none {pkg->accepted(pkg,clean)!=null} ||
+        return packages.none {pkg->recognized(pkg,clean)} ||
             ScreenshotBillParser.needsRefinement(LocalTextParser.parse(clean,0),clean)
+    }
+
+    // A second scale of the SAME bitmap can resolve glyphs in a damaged status.
+    // Never repair a string or copy a field across reads. Require a complete,
+    // independent receipt with identical transaction, amount, time and direction.
+    fun retryStatus(checks:FrameChecks,first:String):Boolean {
+        if(checks.pkg!=WechatPaymentResult.PACKAGE || "当前状态" !in first ||
+            "加载中" in first || PaymentGate.authenticationPending(first))return false
+        val a=checks.evidence(first)
+        return a.reason==ReceiptEvidence.Reason.STATUS_UNVERIFIED && a.identity!=null &&
+            a.detail && a.fact(ReceiptEvidence.Field.PAYMENT_TIME).confidence==ReceiptEvidence.Confidence.VERIFIED &&
+            a.fact(ReceiptEvidence.Field.PAID_AMOUNT).confidence==ReceiptEvidence.Confidence.VERIFIED
+    }
+
+    fun verifiedStatusRead(checks:FrameChecks,first:String,alternate:String):Boolean {
+        if(!retryStatus(checks,first))return false
+        val a=checks.evidence(first)
+        val b=checks.evidence(alternate)
+        return b.verdict==ReceiptEvidence.Verdict.READY && b.detail && a.identity==b.identity &&
+            a.parsed?.direction==b.parsed?.direction &&
+            listOf(ReceiptEvidence.Field.PAID_AMOUNT,ReceiptEvidence.Field.CURRENCY,ReceiptEvidence.Field.PAYMENT_TIME)
+                .all { a.fact(it).confidence==ReceiptEvidence.Confidence.VERIFIED && a.fact(it)==b.fact(it) } &&
+            checks.acceptedText(alternate)!=null
     }
 
     /** Never replace an existing readable amount/direction or conflicting payment identity. */
@@ -332,7 +411,8 @@ object WalletOcrPolicy {
 }
 
 /** Three normal attempts, with at most two further loading-only recovery frames.
- * A 500 ms minimum capture interval applies across wallets.
+ * Cross-window and cross-wallet starts remain 500 ms apart. Only an
+ * unfinished merchant profile or verified loading mask may advance a same-visit probe.
  * A minute-wide quota made ordinary foreground navigation queue for tens of seconds.
  * The active-page checks and cancellation in WalletOcrFallback bound work to the visible
  * visit; the interval protects the screenshot API without starving the next receipt.
@@ -340,14 +420,35 @@ object WalletOcrPolicy {
  */
 class WalletOcrBudget {
     private val attempts = linkedMapOf<String, Int>()
-    private var last = Long.MIN_VALUE
-    /** Null means this page is finished. A new visit waits at most 500 ms. */
-    fun retryAfter(key:String, now:Long, loadingRecovery:Boolean=false):Long? {
-        if ((attempts[key] ?: 0) >= if(loadingRecovery)5 else 3) return null
-        return if(last==Long.MIN_VALUE) 0 else (500-(now-last)).coerceIn(0,500)
+    private val emptyFrames = linkedMapOf<String, Int>()
+    // Preserve the global screenshot interval and an absolute per-page bound,
+    // while charging only substantive frames to the recognition budget.
+    fun deferEmpty(key:String,rapid:Boolean=false):Boolean {
+        val n=attempts[key] ?: return false
+        val waits=emptyFrames[key] ?: 0
+        if(n!=1 || waits>=(if(rapid) 22 else 11))return false
+        attempts[key]=0
+        emptyFrames[key]=waits+1
+        while(emptyFrames.size>24)emptyFrames.remove(emptyFrames.keys.first())
+        return true
     }
-    fun acquire(key: String, now: Long, loadingRecovery:Boolean=false): Boolean {
-        if (retryAfter(key,now,loadingRecovery) != 0L) return false
+    companion object { const val PROFILE_INTERVAL_MS=385L; const val BODY_INTERVAL_MS=390L }
+    private var last = Long.MIN_VALUE
+    private var lastKey:String?=null
+    /** Null means this page is finished. A new visit waits at most 500 ms. */
+    fun retryAfter(key:String, now:Long, loadingRecovery:Boolean=false, profileRetry:Boolean=false, bodyRetry:Boolean=false):Long? {
+        if ((attempts[key] ?: 0) >= if(loadingRecovery)5 else 3) return null
+        val interval=when {
+            lastKey!=key -> 500L
+            bodyRetry -> BODY_INTERVAL_MS
+            profileRetry -> PROFILE_INTERVAL_MS
+            else -> 500L
+        }
+        return if(last==Long.MIN_VALUE) 0 else (interval-(now-last)).coerceIn(0,interval)
+    }
+    fun acquire(key: String, now: Long, loadingRecovery:Boolean=false, profileRetry:Boolean=false, bodyRetry:Boolean=false): Boolean {
+        if (retryAfter(key,now,loadingRecovery,profileRetry,bodyRetry) != 0L) return false
+        lastKey=key
         attempts[key] = (attempts[key] ?: 0) + 1
         while (attempts.size > 24) attempts.remove(attempts.keys.first())
         last = now

@@ -20,6 +20,12 @@ import kapi.core.auto.CaptureBoundary
  */
 object LocalTextParser {
 
+    private val receivedHeading=Regex("^(?:转账[-－—]来自|微信红包[-－—]?来自).{1,45}$")
+    private val signedRow=Regex("^[+\\-−]\\s*(?:[¥￥]\\s*)?\\d[\\d,]*(?:\\.\\d{1,2})?(?:元)?$")
+    private val refundedRow=Regex("^(?:当前状态|交易状态|退款状态)[:： ]+(?:退款成功|已退款)$")
+    private val dateOrNumber=Regex("\\d{8,}|\\d{4}[-/年]|\\d{1,2}:\\d{2}")
+
+
     /**
      * 金额候选。刻意宽松，宁可多给候选让用户选，也不要给错一个。
      *
@@ -334,7 +340,7 @@ object LocalTextParser {
         // Falling through to merchant defaults can turn an unsupported incoming status
         // into an expense (e.g. a newly introduced credited-to-savings label).
         if(t.lineSequence().map(String::trim).any {
-            it.matches(Regex("^(?:转账[-－—]来自|微信红包[-－—]?来自).{1,45}$"))
+            it.matches(receivedHeading)
         }) return null
         kapi.core.auto.WechatPaymentResult.read(t)?.let { receipt ->
             return LocalParseResult(listOf(receipt.amountMinor), Direction.EXPENSE,
@@ -383,12 +389,12 @@ object LocalTextParser {
         fun receiptField(key:String)=receiptLines.any {it==key || it.startsWith("$key：") || it.startsWith("$key:") || it.startsWith("$key ")}
         val peerFields=receiptField("对方账户") || receiptField("红包说明")
         val signedPeer=if(peerFields) receiptLines.take(8).singleOrNull {
-            Regex("^[+\\-−]\\s*(?:[¥￥]\\s*)?\\d[\\d,]*(?:\\.\\d{1,2})?(?:元)?$").matches(it)
+            signedRow.matches(it)
         }?.firstOrNull() else null
         // Alipay can omit the visible +/- in accessibility. The account-role field
         // belongs to the transaction; recommendation captions and nearby words do not.
         val refundDetail=receiptLines.any {it=="退款详情" || it=="退款成功" || it=="已退款" ||
-            it.matches(Regex("^(?:当前状态|交易状态|退款状态)[:： ]+(?:退款成功|已退款)$"))}
+            it.matches(refundedRow)}
         val fieldDirection=if(!refundDetail && receiptLines.any {it in setOf("账单详情","交易详情","收款详情","转账详情")} &&
             receiptLines.any(kapi.core.auto.PaymentGate::isSettledStatusLine)) {
             val incoming=receiptField("收款方式");val outgoing=receiptField("付款方式") || receiptField("支付方式")
@@ -739,7 +745,7 @@ object LocalTextParser {
         // 含货币符号说明这只是金额的修饰语，不是商户名
         if (head.any { it in CURRENCY_CHARS }) return null
         if (head.any { it.isDigit() } && (!allowDigits || !head.any(Char::isLetter) ||
-                Regex("\\d{8,}|\\d{4}[-/年]|\\d{1,2}:\\d{2}").containsMatchIn(head) ||
+                dateOrNumber.containsMatchIn(head) ||
                 kapi.core.auto.PaymentGate.hasAmount(head))) return null
         if (head.length !in 2..maxLength) return null
         // 命中字段标签（含"实付 ¥"这种标签被货币符号切剩的情况）

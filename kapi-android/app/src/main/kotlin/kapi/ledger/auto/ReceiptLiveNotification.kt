@@ -152,10 +152,16 @@ internal object ReceiptLiveNotification {
         true
     }.getOrDefault(false)
 
+    internal fun queueIntent(context:Context,id:String,token:String):PendingIntent =
+        PendingIntent.getActivity(context,0,Intent(context,kapi.ledger.ui.MainActivity::class.java)
+            .setAction(context.packageName+".OPEN_QUEUE")
+            .setData(Uri.parse("guizhang-queue://${context.packageName}/$id/$token"))
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     fun pending(context: Context, draft: AutoDraftEntity, category: String?, account: String?, vendorExtras: android.os.Bundle? = null,
         preview: ReceiptInlineReview.Preview? = null, lifetimeMillis: Long = 90_000,
         presentation: String = java.util.UUID.randomUUID().toString(),
-        pageVisit: String = ReceiptLiveDismissals.visit(context)): Boolean {
+        pageVisit: String = ReceiptLiveDismissals.visit(context),queueTarget:PendingIntent?=null): Boolean {
         require(lifetimeMillis in 1..90_000)
         if (pageVisit != ReceiptLiveDismissals.visit(context) || ReceiptLiveDismissals.contains(context, draft.id)) return false
         val nm = channel(context)
@@ -168,7 +174,11 @@ internal object ReceiptLiveNotification {
         val timeFormat = if (preview?.creationTime?.precision == "SECOND") "MM/dd HH:mm:ss" else "MM/dd HH:mm"
         val time = java.text.SimpleDateFormat(timeFormat, java.util.Locale.CHINA).format(java.util.Date(draft.occurredAt))
         val family=kapi.core.sync.SyncNamespace.isFamilyId(draft.ledgerId)
-        val text = listOfNotNull(preview?.warning, if(family) "将保存至家庭账本，家庭成员可见" else null,"分类：${category?.takeIf { it.isNotBlank() } ?: "待核对"}",
+        val text = if(queueTarget!=null) {
+            if(CaptureEntryPolicy.bankRefund(draft)) "银行已处理，请核对实际到账时间和金额"
+            else if(CaptureEntryPolicy.weakMatch(draft)) "发现相似账单，请核对是否重复"
+            else "请逐笔核对金额和收支信息"
+        } else listOfNotNull(preview?.warning, if(family) "将保存至家庭账本，家庭成员可见" else null,"分类：${category?.takeIf { it.isNotBlank() } ?: "待核对"}",
             kapi.core.llm.CurrencyConversion.decode(draft.currencyConversionJson)?.let {it.currency+" "+it.originalAmount+" · "+(if(it.kind=="IDENTIFIED")"币种已确认" else if(it.kind=="SETTLED")"人民币实付" else "参考换算，待核对")+" · "+it.rateDate},
             preview?.categoryReason?.takeIf {it.isNotBlank()}?.let {"依据：$it"},
             "${account ?: "账户待核对"} · ${preview?.timeLabel ?: "交易时间"} $time").joinToString("\n")
@@ -179,13 +189,15 @@ internal object ReceiptLiveNotification {
             .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_STATUS).setOngoing(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
-            .setContentIntent(card(context, draft.id))
+            .setContentIntent(queueTarget ?: card(context, draft.id))
             .setDeleteIntent(dismissal(context, draft.id,presentation,pageVisit,System.currentTimeMillis()+lifetimeMillis))
             .setTimeoutAfter(lifetimeMillis)
-        builder.addAction(action("修改", review(context, draft.id, presentation)))
-        // Missing essential fields still lead to review; the primary action never disappears.
-        val confirmLabel = if (preview?.creationTime != null && preview.warning == null) "按创建时间入账" else "确认入账"
-        builder.addAction(action(confirmLabel, if(preview != null) confirmation(context, draft.id, preview.token, presentation) else review(context, draft.id, presentation)))
+        if(queueTarget!=null)builder.addAction(action("去核对",queueTarget)) else {
+            builder.addAction(action("修改", review(context, draft.id, presentation)))
+            // Missing essential fields still lead to review; the primary action never disappears.
+            val confirmLabel = if (preview?.creationTime != null && preview.warning == null) "按创建时间入账" else "确认入账"
+            builder.addAction(action(confirmLabel, if(preview != null) confirmation(context, draft.id, preview.token, presentation) else review(context, draft.id, presentation)))
+        }
         builder.promote(context, "待确认")
         vendorExtras?.let { builder.addExtras(it) }
         return runCatching {

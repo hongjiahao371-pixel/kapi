@@ -145,6 +145,16 @@ private val screenStackSaver = listSaver<List<Screen>, String>(
 )
 
 class MainActivity : ComponentActivity() {
+    private var queueRequest by mutableStateOf<android.net.Uri?>(null)
+    private fun readQueueRequest(source:android.content.Intent?) {
+        if(source?.action!=packageName+".OPEN_QUEUE")return
+        queueRequest=source.data?.takeIf { it.scheme=="guizhang-queue" && it.host==packageName &&
+            it.pathSegments.size==2 && it.pathSegments.first().length in 1..128 }
+    }
+    override fun onNewIntent(intent:android.content.Intent) {
+        super.onNewIntent(intent)
+        readQueueRequest(intent)
+    }
     override fun onResume() {
         super.onResume()
         kapi.ledger.auto.KapiAccessibilityService.instance?.pauseForLedgerUi()
@@ -162,9 +172,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if(savedInstanceState==null)readQueueRequest(intent)
         setContent {
             KapiTheme {
-                KapiMotionPolicy { KapiRoot() }
+                KapiMotionPolicy { KapiRoot(queueRequest) {queueRequest=null} }
             }
         }
     }
@@ -179,7 +190,7 @@ private sealed interface NavigationIntent {
 }
 
 @Composable
-fun KapiRoot() {
+fun KapiRoot(queueRequest:android.net.Uri?=null,onQueueRead:()->Unit={}) {
     val app = LocalContext.current.applicationContext as kapi.ledger.KapiApp
     val handoff by app.handoff.screen.collectAsState()
     if (handoff.isNotEmpty()) {
@@ -249,6 +260,14 @@ fun KapiRoot() {
     val dark = LocalKapiDark.current
     val ledgerList = rememberLazyListState()
     val draftsList = rememberLazyListState()
+    var focusDraft by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(queueRequest) {
+        if(queueRequest!=null) {
+            focusDraft=queueRequest.pathSegments.first()
+            if(current!=Screen.Drafts)push(Screen.Drafts)
+            onQueueRead()
+        }
+    }
     val statsList = rememberLazyListState()
     val settingsScroll = rememberScrollState()
     val rootInk = kapiVisual()
@@ -354,7 +373,7 @@ fun KapiRoot() {
                                 autoBookStore = container.autoBookStore, transfer = container.transfer,
                                 deviceId = container.tokenStore.deviceId, scrollTail = if (page.screen == Screen.Settings) scrollTail else 0.dp,
                                 scrollState = if (page.screen == Screen.Settings) settingsScroll else rememberScrollState())
-                            Screen.Drafts -> DraftsScreen(container = container, contentPadding = detailPadding,
+                            Screen.Drafts -> DraftsScreen(container = container, focusDraft=focusDraft, contentPadding = detailPadding,
                                 onOpenAutoSettings = {
                                     if (Screen.AutoSettings in backStack) pop() else push(Screen.AutoSettings)
                                 }, onBack = pop, listState = draftsList)

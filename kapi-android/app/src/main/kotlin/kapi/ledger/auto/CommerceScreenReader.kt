@@ -78,7 +78,9 @@ internal object CommerceScreenReader {
         }
     }
 
-    suspend fun walletText(bitmap: Bitmap): String {
+    suspend fun walletText(bitmap: Bitmap): String = walletText(bitmap,null)
+
+    suspend fun walletText(bitmap:Bitmap,checks:kapi.core.auto.WalletOcrPolicy.FrameChecks?):String {
         val pixels = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
         return try {
             fun rows(result:OcrRecognizer.OcrText):String {
@@ -90,11 +92,35 @@ internal object CommerceScreenReader {
                 return normalized
             }
             // Status bar and bottom gesture bar cannot become payment amounts or names.
+            // Try the lighter pass only on high-resolution WeChat frames. A
+            // complete provider ID, exact time, method, amount and clean verdict
+            // are all mandatory. Otherwise retain the full existing path.
+            if(checks?.pkg==kapi.core.auto.WechatPaymentResult.PACKAGE && pixels.height>2400 &&
+                pixels.width>=1080 && pixels.height<=pixels.width*2.4) {
+                val quick=try { rows(OcrRecognizer.recognizeReceiptBitmap(pixels,1920)) }
+                    catch(e:OcrRecognizer.OcrFailed) { if(e.noText) "" else throw e }
+                val receipt=checks.acceptedText(quick)
+                if(receipt!=null) {
+                    val proof=checks.evidence(receipt)
+                    if(proof.strictDetailProof && !proof.requiresReview && proof.time?.precision=="SECOND" &&
+                        proof.time?.source in setOf("PAYMENT","REFUND") && proof.identity!=null &&
+                        proof.fact(kapi.core.auto.ReceiptEvidence.Field.ACCOUNT).confidence==kapi.core.auto.ReceiptEvidence.Confidence.VERIFIED &&
+                        proof.fact(kapi.core.auto.ReceiptEvidence.Field.PAID_AMOUNT).confidence==kapi.core.auto.ReceiptEvidence.Confidence.VERIFIED) {
+                        kapi.ledger.diagnostics.DiagnosticLog.d("WalletOcr","source=VERIFIED_DETAIL")
+                        return quick
+                    }
+                }
+            }
             val first=try {
                 rows(OcrRecognizer.recognizeReceiptBitmap(pixels))
             }
                 catch(e:OcrRecognizer.OcrFailed) {if(e.noText)return "" else throw e}
-            if(maxOf(pixels.width,pixels.height)>2400 && kapi.core.auto.WalletOcrPolicy.needsSharperRead(first)) {
+            if(maxOf(pixels.width,pixels.height)>2400 && kapi.core.auto.WalletOcrPolicy.needsSharperRead(first,checks)) {
+                if(checks!=null && kapi.core.auto.WalletOcrPolicy.retryStatus(checks,first)) {
+                    val alternate=try { rows(OcrRecognizer.recognizeReceiptBitmap(pixels,1920)) }
+                        catch(e:OcrRecognizer.OcrFailed) { if(e.noText) "" else throw e }
+                    if(kapi.core.auto.WalletOcrPolicy.verifiedStatusRead(checks,first,alternate))return alternate
+                }
                 val high=rows(OcrRecognizer.recognizeReceiptBitmap(pixels,3200))
                 kapi.core.auto.WalletOcrPolicy.clearerRead(first,high)
             } else first

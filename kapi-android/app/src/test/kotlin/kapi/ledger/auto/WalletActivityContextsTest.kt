@@ -9,6 +9,16 @@ class WalletActivityContextsTest {
     private val bill="$wx.plugin.appbrand.ui.AppBrandPluginUI"
     private val chat="$wx.ui.chatting.ChattingUI"
 
+    @Test fun lateLauncherStateDoesNotRestartMerchantOcr() {
+        val contexts=WalletActivityContexts()
+        contexts.observe(wx,12,bill)
+        contexts.observe(wx,11,"$wx.ui.LauncherUI")
+        assertFalse(contexts.canRearmFromState(11,12))
+        assertTrue(contexts.canRearmFromState(12,12))
+        assertTrue(contexts.canRearmFromState(-1,12))
+        assertTrue(contexts.canRearmFromState(11,11))
+    }
+
     @Test fun coveredChatEventCannotCancelVisibleReceiptOwner() {
         val contexts=WalletActivityContexts()
         contexts.observe(wx,11,chat)

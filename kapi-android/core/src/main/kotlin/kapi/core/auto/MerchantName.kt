@@ -14,12 +14,15 @@ object MerchantName {
     // anchored so shop names containing 服务/会员/主页 remain legitimate names.
     private val detailTabs=Regex("^(?:(?:主页|首页)\\s+)?[。0oO〇◯○]?\\s*交易详[情惰婧清信]$")
     private val memberTabs=Regex("^服务\\s+会员\\s+[。0oO〇◯○]?\\s*交易详[情惰婧清信]$")
+
+    private val tokenBreak=Regex("\\s+")
+
     fun isDetailNavigationRow(value:String):Boolean = value.trim().trimStart('|','丨','く','〈','‹','<',' ').let {
         detailTabs.matches(it) || memberTabs.matches(it)
     }
     fun isInterfaceLabel(value: String?): Boolean {
         val v=value?.trim()?.trimEnd(':','：') ?: return false
-        val tokens=v.split(Regex("\\s+")).filter(String::isNotEmpty)
+        val tokens=v.split(tokenBreak).filter(String::isNotEmpty)
         return v in chrome || isDetailNavigationRow(v) || card.matches(v) || v in ScreenFields.FIELD_LABELS ||
             (tokens.size>1 && tokens.all {it in chrome})
     }

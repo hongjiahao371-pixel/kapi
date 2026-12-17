@@ -42,7 +42,28 @@ object PaymentPageIdentity {
     }
 
     /** A half-loaded detail tree is not proof that the user navigated away. */
+    // On the WeChat Pay message feed, "交易详情" is a link on a message.
+    // Require the service header plus navigation or daily-report controls, never just a link or an
+    // amount. Mixed frames with settlement fields must keep the old session.
+    private fun wechatPaymentFeed(text:String):Boolean {
+        if (!text.contains("支付服务") && !text.contains("我的账单") && !text.contains("记账日报")) return false
+        val compact=text.filterNot { it.isWhitespace() }
+        if ("微信支付" !in compact.take(40)) return false
+        if (listOf("当前状态","交易状态","商户全称","交易单号","商户单号","支付时间","付款时间","交易时间",
+                "到账时间","退款时间","账单详情","支付成功","付款成功","支付完成","交易成功","转账详情","退款详情","红包详情",
+                "收款详情","加载中","请输入密码","验证码").any(compact::contains)) return false
+        val footer=compact.takeLast(36)
+        val menu=listOf("我的账单","支付服务","优惠").count(footer::contains)
+        val daily="记账日报" in compact && "昨日支出" in compact && "昨日入账" in compact
+        // Tall displays can lose the bottom menu when the gesture bar is cropped.
+        // The report and its controls are separate from the payment card.
+        val reportControls="本月统计" in compact || "日报设置" in compact || "查看明细" in compact
+        return (menu>=2 && ("交易详情" in compact || daily)) ||
+            (daily && reportControls && "交易详情" in compact)
+    }
+
     fun isKnownNonDetail(text: String): Boolean {
+        if (wechatPaymentFeed(text)) return true
         val lines=ScreenFields.collapse(text.lines()).toSet()
         if (isDetail(text)) return false
         if (monthlyStatement(text)) return true

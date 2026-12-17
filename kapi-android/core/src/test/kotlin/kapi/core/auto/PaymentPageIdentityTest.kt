@@ -4,6 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PaymentPageIdentityTest {
+    @Test fun wechatPaymentFeedDetailLinkIsNotAnOpenReceipt() {
+        val menu="我的账单 支付服务 优惠"
+        val link="微信支付\n合成商家\n使用零钱支付\n￥10.00\n交易详情"
+        val feed="$link\n$menu"
+        val daily="微信支付\n记账日报\n昨日支出\n昨日入账\n本月统计\n日报设置"
+        assertTrue(PaymentPageIdentity.isKnownNonDetail("$daily\n商家\n交易详情"))
+        assertFalse(PaymentPageIdentity.isKnownNonDetail(daily))
+        assertFalse(PaymentPageIdentity.isKnownNonDetail("$daily\n交易详情\n当前状态 支付成功"))
+        assertTrue(PaymentPageIdentity.isKnownNonDetail(feed))
+        assertTrue(PaymentPageIdentity.isKnownNonDetail("微信支付\n记账日报\n昨日支出\n昨日入账\n$menu"))
+        assertFalse(PaymentPageIdentity.keepsReceiptSession(feed,WechatPaymentResult.PACKAGE))
+        assertNull(WalletOcrPolicy.accepted(WechatPaymentResult.PACKAGE,feed))
+        for(partial in listOf(link,menu,"$link\n支付服务","微信支付\n$menu",
+            "$feed\n交易单号 1234","$feed\n当前状态 支付成功","$feed\n支付时间 12:35",
+            "$feed\n加载中","$feed\n退款详情","$feed\n$bill")) {
+            assertFalse(PaymentPageIdentity.isKnownNonDetail(partial))
+        }
+    }
+
     @Test fun monthlyListEndsVisitOnlyWithNavigationEvidence() {
         val bar="筛选交易\n查找交易\n收支统计"
         val row="2026年12月 支出￥10 收入￥22\n便利店 -10.00"

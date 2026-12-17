@@ -361,6 +361,7 @@ private fun formatTime(ms: Long): String = runCatching {
 @Composable
 fun DraftsScreen(
     container: kapi.ledger.AppContainer,
+    focusDraft:String?=null,
     listState: LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues,
     onOpenAutoSettings: () -> Unit,
@@ -375,6 +376,9 @@ fun DraftsScreen(
     }
     val vm: DraftsViewModel = viewModel(factory = factory)
     val drafts by vm.state.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(focusDraft) {
+        if(focusDraft!=null)listState.scrollToItem(0)
+    }
     var comparing by remember { mutableStateOf<AutoDraftEntity?>(null) }
     var reviewing by remember { mutableStateOf<AutoDraftEntity?>(null) }
     var currencyDraft by remember {mutableStateOf<AutoDraftEntity?>(null)}
@@ -464,7 +468,7 @@ fun DraftsScreen(
         if (drafts.isEmpty()) {
             item { DraftsEmptyState(ready, perm, container.autoBookStore.accessibilityEnabled, onOpenAutoSettings) }
         } else {
-            items(drafts, key = { it.id }) { d ->
+            items(if(focusDraft==null)drafts else drafts.sortedByDescending {it.id==focusDraft}, key = { it.id }) { d ->
                 DraftCard(
                     draft = d,
                     ledgerName = ledgerNames[d.ledgerId] ?: "原账本",

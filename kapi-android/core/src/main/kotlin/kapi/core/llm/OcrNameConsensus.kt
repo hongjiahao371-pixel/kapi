@@ -16,10 +16,13 @@ object OcrNameConsensus {
         val changed=a.indices.singleOrNull { a[it]!=b[it] } ?: return false
         return a[changed] in '一'..'鿿' && b[changed] in '一'..'鿿'
     }
+    private fun unsafeReplacement(value:String)=kapi.core.auto.MerchantName.isInterfaceLabel(value) ||
+        kapi.core.auto.MerchantName.isMetadataRow(value) || kapi.core.auto.MerchantName.isFundingValue(value) ||
+        kapi.core.auto.PaymentGate.isSettledStatusLine(value) || value.any {it in "*＊…"}
     fun qrHeading(original:String,reads:List<String>):String {
         val base=qrName(original) ?: return original
         val agreed=reads.map { qrName(it) ?: return original }
-        if(agreed.size!=2 || agreed[0]!=agreed[1] || !similarName(base,agreed[0]))return original
+        if(agreed.size!=2 || agreed[0]!=agreed[1] || unsafeReplacement(agreed[0]) || !similarName(base,agreed[0]))return original
         return original.replaceRange(original.lastIndexOf(base),original.lastIndexOf(base)+base.length,agreed[0])
     }
     private fun normalized(value:String):String {
@@ -36,7 +39,7 @@ object OcrNameConsensus {
         if(base.length !in 2..60 || base.contains('…') || base.contains("..."))return original
         val prefix=peerPrefixes.firstOrNull(base::startsWith)
         val candidates=readings.map(::normalized).filter {text->
-            text.length in 2..60 && text.none {it in "\uFFFD?？¥￥:："} &&
+            text.length in 2..60 && !unsafeReplacement(text) && text.none {it in "\uFFFD?？¥￥:："} &&
                 !text.contains("http",true) && text.any(Char::isLetter) &&
                 peerPrefixes.firstOrNull(text::startsWith)==prefix &&
                 Regex("\\d+").findAll(text).map{it.value}.toList()==Regex("\\d+").findAll(base).map{it.value}.toList() &&

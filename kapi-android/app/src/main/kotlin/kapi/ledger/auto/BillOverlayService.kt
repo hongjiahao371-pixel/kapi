@@ -310,7 +310,21 @@ class BillOverlayService : Service() {
                 container.db.autoDraftDao().byId(draftId)
             } ?: run {CaptureDiagnostics.draft(draftId,Stage.DEFERRED,Reason.STALE_RESULT);return@launch}
             if (request != cardRequestVersion || currentDraftId != draftId) return@launch
-            if (CaptureEntryPolicy.needsIndividualReview(draft) ||
+            if(!forceDetailed && CaptureEntryPolicy.queueCard(draft)) {
+                if(visit!=ReceiptLiveDismissals.visit(this@BillOverlayService) || ReceiptLiveDismissals.contains(this@BillOverlayService,draftId))return@launch
+                val token=java.util.UUID.randomUUID().toString()
+                val open=ReceiptLiveNotification.queueIntent(this@BillOverlayService,draftId,token)
+                if(capsule) {
+                    val extras=withContext(Dispatchers.IO) { ReceiptVendorNotifications.prepare(this@BillOverlayService,open) }
+                    if(request!=cardRequestVersion || currentDraftId!=draftId)return@launch
+                    ReceiptLiveNotification.pending(this@BillOverlayService,draft,null,null,extras,
+                        presentation=token,pageVisit=visit,queueTarget=open)
+                } else showCapsule(draft.amountMinor,false,draft.originPackage,draft.rawText,status="去核对") {
+                    runCatching { open.send() }
+                }
+                return@launch
+            }
+            if (CaptureEntryPolicy.needsIndividualReview(draft) || CaptureEntryPolicy.bankRefund(draft) ||
                 kapi.core.auto.ReceiptSettlement.problem(draft.rawText.orEmpty())!=null) {
                 ReceiptLiveNotification.cancel(this@BillOverlayService)
                 CaptureDiagnostics.draft(draftId,Stage.DEFERRED,Reason.WRONG_PAGE)
