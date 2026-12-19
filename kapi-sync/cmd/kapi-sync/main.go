@@ -151,6 +151,9 @@ func main() {
 			}
 		}()
 	}
+	if errors.Join(ph.Sample(), familyHub.Sample()) != nil {
+		log.Print("资产快照写入失败")
+	}
 	if _, err := st.CreateBackup(false); err != nil {
 		log.Printf("自动备份失败: %v", err)
 	}
@@ -165,6 +168,9 @@ func main() {
 		for {
 			select {
 			case <-ticker.C:
+				if errors.Join(ph.Sample(), familyHub.Sample()) != nil {
+					log.Print("资产快照写入失败")
+				}
 				if _, err := st.CreateBackup(false); err != nil {
 					log.Printf("自动备份失败: %v", err)
 				}

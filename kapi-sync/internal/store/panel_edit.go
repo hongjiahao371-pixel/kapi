@@ -99,13 +99,15 @@ func (s *Store) EditTransaction(actor string, e TransactionEdit) (*TransactionEd
 	}
 	prefix := "nas-edit/" + editHash(actor+"\x00"+e.RequestID) + "/"
 	changeID := prefix + editHash(e)
-	for i := len(s.log) - 1; i >= 0; i-- {
-		entry := s.log[i]
-		if strings.HasPrefix(entry.ChangeID, prefix) {
-			if entry.ChangeID != changeID || entry.EntityID != e.ID {
-				return nil, ErrEditRequestReuse
+	for _, history := range [][]LogEntry{s.log, s.retired} {
+		for i := len(history) - 1; i >= 0; i-- {
+			entry := history[i]
+			if strings.HasPrefix(entry.ChangeID, prefix) {
+				if entry.ChangeID != changeID || entry.EntityID != e.ID {
+					return nil, ErrEditRequestReuse
+				}
+				return &TransactionEditSaved{Record: r.Clone(), Revision: editHash(r), Cursor: s.seq, Replayed: true}, nil
 			}
-			return &TransactionEditSaved{Record: r.Clone(), Revision: editHash(r), Cursor: s.seq, Replayed: true}, nil
 		}
 	}
 	if e.Revision == "" || e.Revision != editHash(r) {

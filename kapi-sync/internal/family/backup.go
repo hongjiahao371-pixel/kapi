@@ -2,6 +2,7 @@ package family
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,18 +13,20 @@ import (
 // CreateBackups retains each member's snapshots inside that member's private
 // directory. A root phone's backup remains private to the owner; it never gains
 // access to everyone's records through a legacy /v1/backup token.
-func (h *Hub) CreateBackups() error {
+func (h *Hub) CreateBackups() (result error) {
+	var problems []error
+	defer func() { result = errors.Join(result, errors.Join(problems...)) }()
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	if !h.state.Enabled {
 		return nil
 	}
 	if _, err := h.shared.st.CreateBackup(false); err != nil {
-		return fmt.Errorf("family shared backup: %w", err)
+		problems = append(problems, fmt.Errorf("family shared backup: %w", err))
 	}
 	for id, space := range h.private {
 		if _, err := space.st.CreateBackup(false); err != nil {
-			return fmt.Errorf("family member %s backup: %w", id, err)
+			problems = append(problems, fmt.Errorf("family member %s backup: %w", id, err))
 		}
 	}
 	dir := filepath.Join(h.dir, "backups")
@@ -71,4 +74,17 @@ func (h *Hub) CreateBackups() error {
 		names = names[1:]
 	}
 	return nil
+}
+
+func (h *Hub) Sample() error {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if !h.state.Enabled {
+		return nil
+	}
+	result := h.shared.panel.Sample()
+	for _, space := range h.private {
+		result = errors.Join(result, space.panel.Sample())
+	}
+	return result
 }

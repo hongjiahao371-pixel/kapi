@@ -20,6 +20,7 @@
 package store
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
@@ -27,7 +28,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"io"
+	"sort"
+
 	"math/big"
 	"os"
 	"path/filepath"
@@ -41,9 +44,6 @@ import (
 
 // PairCodeTTL is how long a pairing code stays valid.
 const PairCodeTTL = 10 * time.Minute
-
-// maxLogWarnBytes is where replay starts complaining about an uncompacted log.
-const maxLogWarnBytes = 512 << 20
 
 var (
 	ErrPairCodeInvalid = errors.New("pair code is invalid or expired")
@@ -78,6 +78,11 @@ type LogEntry struct {
 type Device struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
+	Pulled     int64  `json:"pull_time,omitempty"`
+	Pushed     int64  `json:"push_time,omitempty"`
+	Cursor     int64  `json:"pull_cursor,omitempty"`
+	Problem    string `json:"problem,omitempty"`
+	ProblemAt  int64  `json:"problem_at,omitempty"`
 	TokenHash  string `json:"token_hash"`
 	PairedAt   int64  `json:"paired_at"`
 	LastSeenAt int64  `json:"last_seen_at"`
@@ -132,8 +137,13 @@ type Store struct {
 	pairCode string
 	pairExp  time.Time
 
-	logFile *os.File
-	logSize int64
+	logFile            *os.File
+	logSize            int64
+	retired            []LogEntry
+	backupProblem      string
+	metaProblem        bool
+	lastCheckpoint     int64
+	maintenanceProblem string
 
 	importMappings map[string]map[string]string
 	importFormats  map[string]map[string]int
@@ -204,7 +214,7 @@ func (s *Store) Close() error {
 	if s.logFile == nil {
 		return nil
 	}
-	err := s.logFile.Close()
+	err := errors.Join(s.saveMeta(), s.logFile.Close())
 	s.logFile = nil
 	return err
 }
@@ -222,58 +232,52 @@ func (s *Store) Close() error {
 // The earlier version of this function treated ANY unparseable final line as
 // torn, which meant a genuinely corrupt log was silently truncated on every
 // start — losing every change after the bad line, with no error anywhere.
-//
-// Note: the log is read whole. For a personal ledger that is a few MB, and
-// compaction is a v2 problem. A guard warns rather than silently ballooning.
 func (s *Store) replay() error {
 	path := filepath.Join(s.dir, "log.jsonl")
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return s.replayMeta()
 	}
 	if err != nil {
 		return err
 	}
-
-	if len(data) > maxLogWarnBytes {
-		log.Printf("kapi-sync: 日志已达 %d 字节,建议做一次压实(尚未实现)", len(data))
-	}
-
-	if len(data) > 0 && data[len(data)-1] != '\n' {
-		cut := bytes.LastIndexByte(data, '\n')
-		if cut < 0 {
-			data = nil
-		} else {
-			data = data[:cut+1]
+	defer file.Close()
+	rd := bufio.NewReader(file)
+	var size int64
+	for n := 1; ; n++ {
+		line, e := rd.ReadBytes('\n')
+		if e == io.EOF {
+			if len(line) > 0 {
+				if err := os.Truncate(path, size); err != nil {
+					return err
+				}
+			}
+			break
 		}
-		if err := os.Truncate(path, int64(len(data))); err != nil {
-			return err
+		if e != nil {
+			return e
 		}
-		s.logSize = int64(len(data))
-	} else {
-		s.logSize = int64(len(data))
-	}
-
-	for lineNo, line := range bytes.Split(data, []byte("\n")) {
+		size += int64(len(line))
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
-		var e LogEntry
-		if err := json.Unmarshal(line, &e); err != nil {
-			return fmt.Errorf("%w: line %d: %v", ErrLogCorrupt, lineNo+1, err)
+		var x LogEntry
+		if json.Unmarshal(line, &x) != nil || x.ChangeID == "" {
+			return fmt.Errorf("%w: line %d", ErrLogCorrupt, n)
 		}
-		if e.Snapshot != nil {
-			s.rows[key(e.Entity, e.EntityID)] = e.Snapshot
+		if x.Seq == 0 && x.Op == "retired" && x.Snapshot == nil {
+			s.retired = append(s.retired, x)
+		} else {
+			if x.Seq <= s.seq || x.Snapshot == nil || x.Snapshot.Entity != x.Entity || x.Snapshot.EntityID != x.EntityID {
+				return fmt.Errorf("%w: line %d", ErrLogCorrupt, n)
+			}
+			s.rows[key(x.Entity, x.EntityID)] = x.Snapshot
+			s.seq = x.Seq
+			s.log = append(s.log, x)
 		}
-		if e.ChangeID != "" {
-			s.seen[e.ChangeID] = struct{}{}
-		}
-		if e.Seq > s.seq {
-			s.seq = e.Seq
-		}
-		s.log = append(s.log, e)
+		s.seen[x.ChangeID] = struct{}{}
 	}
-
+	s.logSize = size
 	return s.replayMeta()
 }
 
@@ -436,10 +440,8 @@ func (s *Store) Changes(since int64, limit int) ([]LogEntry, int64, bool, error)
 	out := make([]LogEntry, 0, limit)
 	cursor := since
 	hasMore := false
-	for _, e := range s.log {
-		if e.Seq <= since {
-			continue
-		}
+	start := sort.Search(len(s.log), func(i int) bool { return s.log[i].Seq > since })
+	for _, e := range s.log[start:] {
 		if len(out) == limit {
 			hasMore = true
 			break
@@ -562,10 +564,16 @@ func (s *Store) appendEntries(entries []LogEntry) error {
 		buf.Write(b)
 		buf.WriteByte('\n')
 	}
-	if _, err := s.logFile.WriteString(buf.String()); err != nil {
-		return err
+	_, err := s.logFile.WriteString(buf.String())
+	if err == nil {
+		err = s.logFile.Sync()
 	}
-	if err := s.logFile.Sync(); err != nil {
+	if err != nil {
+		_, seekErr := s.logFile.Seek(s.logSize, io.SeekStart)
+		if e := errors.Join(seekErr, s.logFile.Truncate(s.logSize)); e != nil {
+			s.logFile.Close()
+			return errors.Join(err, e)
+		}
 		return err
 	}
 	s.logSize += int64(buf.Len())
@@ -594,4 +602,4 @@ func (s *Store) HealthInfo() Health {
 }
 
 // Version is stamped at build time.
-var Version = "0.5.15"
+var Version = "0.6.0"

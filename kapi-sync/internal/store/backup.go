@@ -33,13 +33,28 @@ func digest(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToStrin
 func (s *Store) CreateBackup(force bool) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.backupLocked(force)
+}
+func (s *Store) backupLocked(force bool) (name string, err error) {
+	defer func() {
+		if err != nil {
+			s.backupProblem = "备份写入失败，请检查空间与目录权限"
+		} else if force || name != "" {
+			s.backupProblem = ""
+		}
+	}()
+	if !force && s.logSize >= 16<<20 && len(s.log) > len(s.rows)*2 {
+		if _, e := s.compactLocked(); e != nil {
+			s.maintenanceProblem = "整理日志失败，请检查剩余空间"
+		}
+	}
 	dir := filepath.Join(s.dir, "backups")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "kapi-*.zip"))
 	sort.Strings(files)
-	if !force && len(files) > 0 {
+	if !force && len(files) > 0 && s.backupProblem == "" {
 		info, err := os.Stat(files[len(files)-1])
 		if err == nil && time.Since(info.ModTime()) < 24*time.Hour {
 			return files[len(files)-1], nil
@@ -56,6 +71,9 @@ func (s *Store) CreateBackup(force bool) (string, error) {
 		b, err := os.ReadFile(filepath.Join(s.dir, name))
 		if err != nil {
 			return "", err
+		}
+		if len(b) > 128<<20 {
+			return "", fmt.Errorf("超过快照大小限制，请先整理日志")
 		}
 		content[name] = b
 	}

@@ -170,3 +170,18 @@ func TestLatestSuccessfulQuoteAndStaleErrorAreDisplayedWithoutWrites(t *testing.
 		t.Fatal(a)
 	}
 }
+
+func TestDailySnapshotsUseOnlyCalibratedAccounts(t *testing.T) {
+	s, push := assetFixture(t)
+	push("account", "A1", fixtureAccount("现金", "CASH", 16800), merge.OpUpsert)
+	push("account", "A2", map[string]json.RawMessage{"kind": merge.V("CASH"), "name": merge.V("未校准")}, merge.OpUpsert)
+	for range 2 {
+		if err := s.SampleAssets(nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := s.History()
+	if err != nil || len(a) != 1 || len(a[0].Balances) != 1 || a[0].Balances["A1"] != 16800 || a[0].Net != 16800 || a[0].Excluded != 1 {
+		t.Fatal(a, err)
+	}
+}

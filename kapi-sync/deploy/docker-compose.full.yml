@@ -1,6 +1,6 @@
 services:
   guizhang:
-    image: "${KAPI_IMAGE:-ghcr.io/hongjiahao371-pixel/kapi-nas:0.5.15}"
+    image: "${KAPI_IMAGE:-ghcr.io/hongjiahao371-pixel/kapi-nas:0.6.0}"
     container_name: guizhang
     restart: unless-stopped
     ports:

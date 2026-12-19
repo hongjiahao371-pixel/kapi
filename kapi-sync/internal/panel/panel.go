@@ -42,11 +42,12 @@ import (
 	"kapi/sync/internal/store"
 )
 
-//go:embed web/index.html web/import.js web/family.js web/edit.js web/pro.js
+//go:embed web/index.html web/import.js web/family.js web/edit.js web/pro.js web/center.js web/center.css
 var assets embed.FS
 
 // Handler serves the panel shell and its JSON endpoints.
 type Handler struct {
+	scoped         bool
 	st             *store.Store
 	token          string
 	quotes         *quotes.Service
@@ -96,6 +97,22 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		http.Redirect(w, r, "/panel/", http.StatusFound)
 	})
 	mux.HandleFunc("/panel/", h.shell)
+	for path, mime := range map[string]string{"center.js": "text/javascript", "center.css": "text/css"} {
+		mux.HandleFunc("/panel/"+path, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "GET" {
+				w.WriteHeader(405)
+				return
+			}
+			b, _ := assets.ReadFile("web/" + path)
+			w.Header().Set("Content-Type", mime+"; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Write(b)
+		})
+	}
+	mux.HandleFunc("/v1/panel/monitor", h.auth(h.monitor))
+	mux.HandleFunc("/v1/panel/maintain", h.auth(h.maintain))
+	mux.HandleFunc("/v1/panel/insights", h.auth(h.insights))
+	mux.HandleFunc("/v1/panel/history", h.auth(h.history))
 	mux.HandleFunc("/panel/import.js", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.WriteHeader(405)
@@ -287,13 +304,16 @@ func (h *Handler) assets(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	writeJSON(w, 200, h.st.Assets(h.prices(), r.URL.Query().Get("account_id")))
+}
+func (h *Handler) prices() map[string]investment.Quote {
 	cached := map[string]investment.Quote{}
 	if h.quotes != nil {
 		for symbol, q := range h.quotes.Snapshot() {
 			cached[symbol] = investment.Quote{Symbol: q.Symbol, Price: q.Price, Date: q.Date, Source: q.Source, FetchedAt: q.FetchedAt, Error: q.Error}
 		}
 	}
-	writeJSON(w, http.StatusOK, h.st.Assets(cached, r.URL.Query().Get("account_id")))
+	return cached
 }
 
 func (h *Handler) facets(w http.ResponseWriter, r *http.Request) {

@@ -137,6 +137,9 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request, d *store.Device) {
+	problem := "拉取失败，请检查同步进度和分页参数"
+	var next int64
+	defer func() { s.st.Observe(d.ID, "pull", next, problem) }()
 	since, err := int64Param(r, "since", 0)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_since", "since 必须是非负整数")
@@ -152,6 +155,8 @@ func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request, d *store.
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	next = cursor
+	problem = ""
 	if entries == nil {
 		entries = []store.LogEntry{}
 	}
@@ -172,6 +177,8 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, d *store.Dev
 		methodNotAllowed(w, "POST")
 		return
 	}
+	problem := "上传内容异常，请更新客户端并重试"
+	defer func() { s.st.Observe(d.ID, "push", 0, problem) }()
 	var body pushRequest
 	if err := decode(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_body", err.Error())
@@ -191,11 +198,17 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, d *store.Dev
 		case errors.Is(err, store.ErrEmptyPush):
 			writeErr(w, http.StatusBadRequest, "empty_push", "changes 不能为空")
 		case errors.Is(err, store.ErrWriteForbidden):
+			problem = "家庭权限不足，需由原记账人修改"
 			writeErr(w, http.StatusForbidden, "family_permission", "只能修改或删除自己记录的家庭账单")
 		default:
+			problem = "写入失败，请检查 NAS 存储"
 			writeErr(w, http.StatusInternalServerError, "push_failed", err.Error())
 		}
 		return
+	}
+	problem = ""
+	if len(res.Rejected) > 0 {
+		problem = "部分字段冲突或格式异常，请在手机核对"
 	}
 	writeJSON(w, http.StatusOK, res)
 }

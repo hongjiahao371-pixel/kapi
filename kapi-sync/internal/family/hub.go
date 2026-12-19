@@ -145,6 +145,7 @@ func (h *Hub) openSpace(dir string) (*space, error) {
 		return nil, e
 	}
 	ui, token := panel.New(s, "")
+	ui.Scoped()
 	if h.quotes != nil {
 		ui.EnableQuotes(h.quotes)
 	}
@@ -483,6 +484,11 @@ func (h *Hub) connections(w http.ResponseWriter, r *http.Request) {
 		failure(w, 403, "家庭身份无效，请重新加入")
 		return
 	}
+	for id := range h.state.SharedDevices {
+		if !h.shared.st.HasDevice(id) {
+			delete(h.state.SharedDevices, id)
+		}
+	}
 	if len(h.state.SharedDevices) >= 400 {
 		failure(w, 409, "家庭设备数量已达上限，请在 NAS 连接维护页检查已连接设备")
 		return
@@ -542,7 +548,7 @@ func (h *Hub) serveSpace(w http.ResponseWriter, r *http.Request) {
 	var target *space
 	actor := ""
 	panelAPI := strings.HasPrefix(parts[2], "v1/panel/")
-	publicUI := r.Method == "GET" && (parts[2] == "panel/" || parts[2] == "panel/import.js" || parts[2] == "panel/family.js" || parts[2] == "panel/edit.js")
+	publicUI := r.Method == "GET" && (parts[2] == "panel/" || parts[2] == "panel/import.js" || parts[2] == "panel/family.js" || parts[2] == "panel/edit.js" || parts[2] == "panel/pro.js" || parts[2] == "panel/center.js" || parts[2] == "panel/center.css")
 	token := bearer(r)
 	if token == "" && panelAPI {
 		token = r.Header.Get("X-Panel-Token")
