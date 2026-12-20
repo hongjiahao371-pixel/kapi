@@ -36,3 +36,11 @@ h1,h2,h3{letter-spacing:-.025em}
 #view-tools>.card,#view-stats>.card,#view-tools .tool-card{min-width:0;overflow-wrap:anywhere}
 @media(max-width:740px){.metrics-lite{gap:6px}.metrics-lite>div{padding:12px 9px;font-size:12px}.metrics-lite strong{font-size:16px}.device-action{width:100%}.tools-grid{grid-template-columns:minmax(0,1fr)}.menu.glass{padding:5px}.nav-btn{min-width:0}.monitor-head .btn{font-size:13px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+
+#repair-info{white-space:pre-line;overflow-wrap:anywhere}
+.review-pair{padding:14px 0;border-top:1px solid #8291a329}
+.review-pair h4{margin:0 0 6px;font-size:14px}
+.review-pair .signal>div:last-child{display:flex;gap:6px;flex-shrink:0}
+.review-pair [data-maintain=remove]{color:#b83635}
+.review-pair .signal small{overflow-wrap:anywhere}
+@media(max-width:640px){.review-pair .signal{display:flex;flex-direction:column;align-items:flex-start}}

@@ -18,11 +18,14 @@ type SyncDevice struct {
 	ProblemAt int64  `json:"problem_at"`
 }
 type Finding struct {
-	ID      string `json:"id"`
-	Other   string `json:"other,omitempty"`
-	Message string `json:"message"`
+	Pair     []ReviewItem `json:"pair,omitempty"`
+	Revision string       `json:"revision,omitempty"`
+	ID       string       `json:"id"`
+	Other    string       `json:"other,omitempty"`
+	Message  string       `json:"message"`
 }
 type Monitor struct {
+	Archived     []Finding    `json:"archived,omitempty"`
 	Devices      []SyncDevice `json:"devices"`
 	Seq          int64        `json:"seq"`
 	Bytes        int64        `json:"bytes"`
@@ -71,6 +74,9 @@ func (s *Store) Monitor(inspect bool) Monitor {
 	defer s.mu.RUnlock()
 	m := Monitor{Seq: s.seq, Bytes: s.logSize, Shared: s.writeGuard != nil, Redundant: len(s.log) - len(s.rows), Alerts: []string{}, Devices: []SyncDevice{}, Findings: []Finding{}}
 	for _, d := range s.devices {
+		if !s.isolated && testClient(d.Name) {
+			continue
+		}
 		info := SyncDevice{ID: d.ID, Name: d.Name, Last: max(d.Pulled, d.Pushed), Pull: d.Pulled, Push: d.Pushed, Cursor: d.Cursor, Problem: d.Problem, ProblemAt: d.ProblemAt}
 		if d.Pulled > 0 && d.Cursor <= s.seq {
 			n := len(s.log) - sort.Search(len(s.log), func(i int) bool { return s.log[i].Seq > d.Cursor })
@@ -109,7 +115,7 @@ func (s *Store) Monitor(inspect bool) Monitor {
 	finding := func(id, other, msg string) {
 		m.Count++
 		if len(m.Findings) < 50 {
-			m.Findings = append(m.Findings, Finding{id, other, msg})
+			m.Findings = append(m.Findings, Finding{ID: id, Other: other, Message: msg})
 		}
 	}
 	ids := make([]string, 0)
@@ -129,7 +135,17 @@ func (s *Store) Monitor(inspect bool) Monitor {
 				continue
 			}
 			linked := s.rows[key(ref[0], ref[1])]
-			if linked == nil || linked.Deleted || ledgerOf(linked) != t.LedgerID {
+			if ref[0] == EntityAccount && accountInScope(linked, t.LedgerID) {
+				if linked.Deleted {
+					if strings.TrimSpace(jsonStr(linked.Values["name"])) == "" {
+						finding(t.ID, "", ref[2]+"已删除且名称缺失")
+					} else if len(m.Archived) < 50 {
+						m.Archived = append(m.Archived, Finding{ID: t.ID, Message: ref[2] + " · " + s.historicalNameLocked(t.LedgerID, ref[1])})
+					}
+				}
+				continue
+			}
+			if linked == nil || linked.Deleted || ledgerOf(linked) != t.LedgerID || ref[0] == EntityAccount {
 				finding(t.ID, "", ref[2]+"缺失、已删除或跨账本")
 			}
 		}
@@ -137,18 +153,18 @@ func (s *Store) Monitor(inspect bool) Monitor {
 			finding(t.ID, "", "金额或交易时间不完整")
 			continue
 		}
-		provider := jsonStr(r.Values["shortcut_external_key"])
-		label := "交易标识相同"
-		if provider == "" {
-			if strings.TrimSpace(t.Merchant) == "" || t.AccountID == "" {
-				continue
-			}
-			provider = editHash([]any{t.Merchant, t.OccurredAt, t.AmountMinor, t.AccountID, t.ToAccountID})
-			label = "商户、时间、账户和金额相同"
+		sig, label := duplicateSignature(r)
+		if sig == "" || (s.writeGuard != nil && jsonStr(r.Values["family_created_by"]) == "") {
+			continue
 		}
-		sig := editHash([]string{t.LedgerID, t.Direction, jsonStr(r.Values["family_created_by"]), provider})
 		if prev, ok := seen[sig]; ok {
+			before := len(m.Findings)
 			finding(t.ID, prev, label+"，请核对")
+			if before < len(m.Findings) {
+				ref := s.rows[key(TxnEntity, prev)]
+				m.Findings[before].Pair = []ReviewItem{s.reviewItemLocked(r), s.reviewItemLocked(ref)}
+				m.Findings[before].Revision = pairRevision(r, ref)
+			}
 		} else {
 			seen[sig] = t.ID
 		}

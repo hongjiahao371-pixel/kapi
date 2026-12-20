@@ -159,7 +159,6 @@ func (s *Store) ListTx(q TxQuery) TxPage {
 	defer s.mu.RUnlock()
 
 	catNames := s.refNamesLocked(EntityCategory)
-	acctNames := s.refNamesLocked(EntityAccount)
 	ledgerNames := s.ledgerNamesLocked()
 
 	out := make([]TxView, 0, q.Limit)
@@ -193,7 +192,10 @@ func (s *Store) ListTx(q TxQuery) TxPage {
 		// 名字按行补，id 原样留着。match() 已经在**原始 id** 上筛过了，
 		// 这里换成显示名不会影响筛选——否则用户选了"交通"却筛不出账。
 		v.CategoryName = resolveName(catNames, v.CategoryID)
-		v.AccountName = resolveName(acctNames, v.AccountID)
+		v.AccountName = s.historicalNameLocked(v.LedgerID, v.AccountID)
+		if v.ToAccountID != "" {
+			v.AccountName += " → " + s.historicalNameLocked(v.LedgerID, v.ToAccountID)
+		}
 		v.LedgerName = resolveName(ledgerNames, v.LedgerID)
 		out = append(out, v)
 	}

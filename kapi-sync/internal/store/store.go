@@ -50,6 +50,7 @@ var (
 	ErrUnauthorized    = errors.New("invalid token")
 	ErrBadSince        = errors.New("since must be >= 0")
 	ErrLimitOutOfRange = errors.New("limit must be between 1 and 1000")
+	ErrTestFixture     = errors.New("test fixtures require isolated instance")
 	ErrEmptyPush       = errors.New("no changes supplied")
 	ErrLogCorrupt      = errors.New("log file is corrupt beyond the final record")
 	ErrWriteForbidden  = errors.New("record write is not permitted")
@@ -112,19 +113,21 @@ type PushResult struct {
 // thing the Android pairing wizard calls, so a user stuck on "连不上" can be
 // told which of the five steps failed.
 type Health struct {
-	OK          bool   `json:"ok"`
-	ServerVer   string `json:"server_version"`
-	DBSeq       int64  `json:"db_seq"`
-	DeviceCount int    `json:"device_count"`
-	Rows        int    `json:"rows"`
-	PairCode    string `json:"pair_code,omitempty"`
+	TestInstance bool   `json:"test_instance,omitempty"`
+	OK           bool   `json:"ok"`
+	ServerVer    string `json:"server_version"`
+	DBSeq        int64  `json:"db_seq"`
+	DeviceCount  int    `json:"device_count"`
+	Rows         int    `json:"rows"`
+	PairCode     string `json:"pair_code,omitempty"`
 }
 
 // Store is safe for concurrent use.
 type Store struct {
-	Pro *pro.Manager // Local entitlements never enter journal rows or the sync outbox.
-	mu  sync.RWMutex
-	dir string
+	isolated bool
+	Pro      *pro.Manager // Local entitlements never enter journal rows or the sync outbox.
+	mu       sync.RWMutex
+	dir      string
 
 	seq  int64
 	rows map[string]*merge.Record // key: entity + "\x00" + entityID
@@ -381,11 +384,55 @@ type PairResult struct {
 	Cursor   int64  `json:"cursor"`
 }
 
+// OpenTest always owns a new directory. Never switch an existing data store into test mode.
+func OpenTest() (*Store, func(), error) {
+	d, e := os.MkdirTemp("", "kapi-e2e-")
+	if e != nil {
+		return nil, nil, e
+	}
+	cleanup := func() { _ = os.RemoveAll(d) }
+	s, e := Open(d)
+	if e != nil {
+		cleanup()
+		return nil, nil, e
+	}
+	s.isolated = true
+	return s, cleanup, nil
+}
+
+func (s *Store) TestDirectory() string {
+	if s.isolated {
+		return s.dir
+	}
+	return ""
+}
+
+func testClient(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	switch name {
+	case "full-book-test", "full-book-fresh", "offline-delete-regression", "offline-delete-fresh-reader", "investment-roundtrip":
+		return true
+	}
+	return strings.HasPrefix(name, "e2e-")
+}
+
+func reservedTestID(id string) bool {
+	for _, p := range []string{"e2e-", "test-wx-", "test-learn-", "learn-test-"} {
+		if strings.HasPrefix(id, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // Pair exchanges a pairing code for a long-lived device token.
 func (s *Store) Pair(code, deviceName string) (*PairResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if !s.isolated && testClient(deviceName) {
+		return nil, ErrPairCodeInvalid
+	}
 	code = strings.TrimSpace(code)
 	if s.pairCode == "" || s.now().After(s.pairExp) || code != s.pairCode {
 		return nil, ErrPairCodeInvalid
@@ -414,7 +461,7 @@ func (s *Store) Authenticate(token string) (*Device, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, ok := s.byHash[hex.EncodeToString(sum[:])]
-	if !ok {
+	if !ok || (!s.isolated && testClient(d.Name)) {
 		return nil, ErrUnauthorized
 	}
 	d.LastSeenAt = s.now().UnixMilli()
@@ -465,6 +512,27 @@ func (s *Store) Push(deviceID string, changes []merge.Change) (*PushResult, erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.isolated {
+		if d := s.devices[deviceID]; d != nil && testClient(d.Name) {
+			return nil, ErrUnauthorized
+		}
+		for _, c := range changes {
+			if c.Entity != TxnEntity || c.Op != merge.OpUpsert || !reservedTestID(c.EntityID) {
+				continue
+			}
+			if _, known := s.seen[c.ChangeID]; known {
+				continue
+			}
+			// Accept stale acknowledgements for an already cleaned fixture only when they cannot revive it.
+			old := s.rows[key(c.Entity, c.EntityID)]
+			if old != nil && old.Deleted {
+				if next, _ := merge.Apply(old, c); next.Deleted {
+					continue
+				}
+			}
+			return nil, ErrTestFixture
+		}
+	}
 	return s.pushLocked(deviceID, changes)
 }
 
@@ -592,14 +660,22 @@ func (s *Store) Row(entity, entityID string) (*merge.Record, bool) {
 func (s *Store) HealthInfo() Health {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return Health{
+	count := len(s.devices)
+	if !s.isolated {
+		for _, d := range s.devices {
+			if testClient(d.Name) {
+				count--
+			}
+		}
+	}
+	return Health{TestInstance: s.isolated,
 		OK:          true,
 		ServerVer:   Version,
 		DBSeq:       s.seq,
-		DeviceCount: len(s.devices),
+		DeviceCount: count,
 		Rows:        len(s.rows),
 	}
 }
 
 // Version is stamped at build time.
-var Version = "0.6.0"
+var Version = "0.6.2"

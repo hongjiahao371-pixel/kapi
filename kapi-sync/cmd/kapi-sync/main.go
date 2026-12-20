@@ -40,14 +40,15 @@ import (
 
 func main() {
 	var (
-		addr        = flag.String("addr", envOr("KAPI_ADDR", "0.0.0.0:8787"), "listen address")
-		dataDir     = flag.String("data", envOr("KAPI_DATA", "/data"), "data directory")
-		tlsAddr     = flag.String("tls-addr", os.Getenv("KAPI_TLS_ADDR"), "optional HTTPS listener, e.g. 0.0.0.0:8789")
-		tlsCert     = flag.String("tls-cert", os.Getenv("KAPI_TLS_CERT"), "HTTPS certificate chain PEM")
-		tlsKey      = flag.String("tls-key", os.Getenv("KAPI_TLS_KEY"), "HTTPS private key PEM")
-		panelToken  = flag.String("panel-token", os.Getenv("KAPI_PANEL_TOKEN"), "web panel token (generated if empty)")
-		restorePath = flag.String("restore-backup", "", "restore ZIP into an empty data directory and exit")
-		ver         = flag.Bool("version", false, "print version and exit")
+		addr         = flag.String("addr", envOr("KAPI_ADDR", "0.0.0.0:8787"), "listen address")
+		dataDir      = flag.String("data", envOr("KAPI_DATA", "/data"), "data directory")
+		tlsAddr      = flag.String("tls-addr", os.Getenv("KAPI_TLS_ADDR"), "optional HTTPS listener, e.g. 0.0.0.0:8789")
+		tlsCert      = flag.String("tls-cert", os.Getenv("KAPI_TLS_CERT"), "HTTPS certificate chain PEM")
+		tlsKey       = flag.String("tls-key", os.Getenv("KAPI_TLS_KEY"), "HTTPS private key PEM")
+		panelToken   = flag.String("panel-token", os.Getenv("KAPI_PANEL_TOKEN"), "web panel token (generated if empty)")
+		testInstance = flag.Bool("isolated-e2e", false, "use a new disposable data directory for instrumentation only")
+		restorePath  = flag.String("restore-backup", "", "restore ZIP into an empty data directory and exit")
+		ver          = flag.Bool("version", false, "print version and exit")
 	)
 	flag.Parse()
 	if zone, err := time.LoadLocation(envOr("TZ", "Asia/Shanghai")); err == nil {
@@ -59,6 +60,9 @@ func main() {
 		return
 	}
 
+	if *restorePath != "" && *testInstance {
+		log.Fatal("隔离测试实例不能恢复备份")
+	}
 	if *restorePath != "" {
 		if err := store.RestoreBackup(*restorePath, *dataDir); err != nil {
 			log.Fatal(err)
@@ -66,7 +70,18 @@ func main() {
 		log.Print("完整备份已恢复，请正常启动服务")
 		return
 	}
-	st, err := store.Open(*dataDir)
+	var st *store.Store
+	var err error
+	if *testInstance {
+		var cleanup func()
+		st, cleanup, err = store.OpenTest()
+		if err == nil {
+			defer cleanup()
+			*dataDir = st.TestDirectory()
+		}
+	} else {
+		st, err = store.Open(*dataDir)
+	}
 	if err != nil {
 		log.Fatalf("无法打开数据目录 %s: %v", *dataDir, err)
 	}

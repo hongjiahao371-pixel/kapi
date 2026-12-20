@@ -38,6 +38,7 @@ import (
 	"strings"
 
 	"kapi/sync/internal/investment"
+	"kapi/sync/internal/merge"
 	"kapi/sync/internal/quotes"
 	"kapi/sync/internal/store"
 )
@@ -342,7 +343,12 @@ func (h *Handler) row(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found", "message": "没有这一行"})
 		return
 	}
-	writeJSON(w, http.StatusOK, rec)
+	from, to := h.st.AccountLabels(rec)
+	writeJSON(w, http.StatusOK, struct {
+		*merge.Record
+		From string `json:"account_label"`
+		To   string `json:"to_account_label"`
+	}{rec, from, to})
 }
 
 func atoiDefault(s string, def int) int {

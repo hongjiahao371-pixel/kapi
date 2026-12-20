@@ -2,7 +2,7 @@
 
 自托管同步服务端。给一个「数据只存在自己 NAS 上」的记账 App 用的那一半。
 
-公开稳定镜像 **0.6.0** 内置 Android 0.1.223 正式版。支持同步健康检查、按空间预览与恢复、家庭成员净支出、预算与账户趋势。使用方法见 [版本说明](RELEASE-0.6.0.md) 和 [部署文档](DEPLOYMENT.md)。
+公开稳定镜像 **0.6.2** 内置 Android 0.1.229 正式版。可逐笔对比疑似重复账单，确认后先备份再移除选中的一笔。历史流水继续显示已归档账户名称及划转双方。使用方法见 [版本说明](RELEASE-0.6.2.md) 和 [部署文档](DEPLOYMENT.md)。
 
 ---
 
@@ -33,7 +33,7 @@
 
 多账本用户建议升级到 Android 0.1.42，新增分类的账本字段会随同步保留。费用、优惠和退款沿用手机端的保守识别规则；不同软件、不同导出版本未全部验证。图片、位置、完整债权债务与独立标签对象不在迁移范围。
 
-从 GitHub 构建：`docker build -t kapi-sync:0.5.6 kapi-sync`。多阶段 Dockerfile 会独立编译 `import-worker` 的纯 JVM 读取器与 Go 服务，不依赖 Android SDK、本地 Gradle 缓存或手机源码改动。`import-worker/SOURCE-MANIFEST.json` 记录其共享核心来源及内容摘要。完整镜像基于固定摘要的官方 Eclipse Temurin 17 JRE；首次部署需要下载基础镜像，可提前拉取。只运行 Go 二进制仍可同步与查看，未配置读取器时导入页会明确提示组件缺失。NAS 内没有长期驻留的 JVM，读取与去重结束后进程退出。
+从仓库根目录执行 `docker build -t kapi-sync:0.6.2 kapi-sync`。如需在镜像中提供 APK，请先按[部署文档](DEPLOYMENT.md#从源码构建)下载并校验正式发布附件。多阶段 Dockerfile 会独立编译 `import-worker` 的纯 JVM 读取器与 Go 服务，不依赖 Android SDK、本地 Gradle 缓存或手机源码改动。`import-worker/SOURCE-MANIFEST.json` 记录其共享核心来源及内容摘要。完整镜像基于固定摘要的官方 Eclipse Temurin 17 JRE；首次部署需要下载基础镜像，可提前拉取。只运行 Go 二进制仍可同步与查看，未配置读取器时导入页会明确提示组件缺失。NAS 内没有长期驻留的 JVM，读取与去重结束后进程退出。
 
 错误行旁的「修正」允许调整本次预览的金额、时间、收支与币种，显示修改前值，保留原文件。修改后重新读取、校验并去重，重置所选账单和手工分类，必须再次核对。不支持的交易不会因勾选确认而变成普通支出，不能修改交易号等身份字段。
 
@@ -49,7 +49,7 @@
 docker run -d --name kapi-sync \
   -v /volume1/docker/kapi-sync:/data \
   -p 8787:8787 \
-  kapi-sync
+  ghcr.io/hongjiahao371-pixel/kapi-nas:0.6.2
 ```
 
 默认以 HTTP 8787 兼容旧手机。面板地址为 `/panel/`，维护令牌可设置 `KAPI_PANEL_TOKEN`；未设置时自动生成并私密保存在 `/data/panel-token`，重启保持不变，日志不输出令牌或配对码。登录面板后再生成手机配对码。HTTPS 部署与家庭空间请见 [安全部署](DEPLOYMENT.md)。

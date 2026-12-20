@@ -1,6 +1,6 @@
 (()=>{
   const monitor=$("#monitor"), alert=$("#sync-alert"), audit=$("#audit"), modal=$("#repair-modal")
-  let generation=0, working=false,choice=null
+  let review=[],generation=0, working=false,choice=null
   const when=n=>n?stamp(n):"暂无记录"
   const bytes=n=>n<1048576?Math.round(n/1024)+" KB":(n/1048576).toFixed(1)+" MB"
   const button=(label,cmd,key="")=>'<button type="button" class="btn ghost" data-maintain="'+cmd+'" data-key="'+esc(key)+'">'+label+'</button>'
@@ -48,10 +48,18 @@
   }
   async function action(c,k){
     if(c==="check"){
+      const session=S.token
       const x=await api("/v1/panel/monitor",{inspect:1})
-      if(!S.token)return
-      audit.innerHTML='<h3>已检查 '+x.transactions+' 笔流水 · '+x.count+' 项待核对</h3><p>检查账户、分类、退款原单和重复线索。仅提示，不自动修改。最多显示 50 项。</p>'+
-      x.findings.map(f=>row(f.message,f.id+(f.other?" / "+f.other:""),'<div>'+button("查看","open",f.id)+(f.other?button("对比","open",f.other):"")+'</div>')).join("")
+      if(!session||session!==S.token)return
+      review=x.findings
+      const explain=t=>[t.direction==="INCOME"?"收入":"支出",money(t.amount),stamp(t.at)+":"+String(new Date(t.at).getSeconds()).padStart(2,"0"),t.account,t.source,t.note,"编号末尾 "+t.id.slice(-8)].filter(Boolean).join(" · ")
+      audit.innerHTML='<h3>已检查 '+x.transactions+' 笔流水 · '+x.count+' 项待核对</h3><p>同交易号或同账户同秒同商户同金额仅作提示。默认保留全部，最多显示 50 项。</p>'+
+      review.map((f,i)=>f.pair?'<section class="review-pair"><h4>'+esc(f.message)+'</h4>'+f.pair.map((t,n)=>row(t.merchant||"未命名",explain(t),'<div>'+button("详情","open",t.id)+button("移除这笔","remove",i+"-"+n)+'</div>')).join("")+'</section>':row(f.message,f.id,button("查看","open",f.id))).join("")+
+      ((x.archived||[]).length?'<h3>已归档账户 · 历史流水保留</h3>'+x.archived.map(f=>row(f.message,"不再用于新账单",button("查看","open",f.id))).join(""):"")
+    }else if(c==="remove"){
+      const [i,n]=k.split("-").map(Number),f=review[i],t=f.pair[n],keep=f.pair[1-n]
+      const brief=r=>[r.merchant,money(r.amount),stamp(r.at)+":"+String(new Date(r.at).getSeconds()).padStart(2,"0"),r.account,r.source,r.note,"编号末尾 "+r.id.slice(-8)].filter(Boolean).join(" · ")
+      confirmAction("确认只移除这一笔？","移除 · "+brief(t)+"\n\n保留 · "+brief(keep)+"\n\n会先备份，再将删除同步至其他设备。","确认移除",{action:"review-remove",id:t.id,keep:keep.id,revision:f.revision})
     }else if(c==="open"){await openRow(k)}
     else if(c==="compact")confirmAction("整理同步日志","历史快照会被精简。保留当前账本、同步进度与去重信息。","整理",{action:c})
     else if(c==="revoke")confirmAction("断开这台设备？","将撤销设备 "+k+" 在当前空间的连接。手机上的账单不会删除。个人和家庭连接独立，若设备遗失，请分别断开两处连接。","确认断开",{action:c,device:k})
@@ -62,10 +70,11 @@
     }else if(c==="apply"&&choice){
       const data=choice;choice=null
       const r=await post(data)
-      $("#maintenance-note").textContent=r.undo?"恢复完成。可预览恢复前的快照进行回滚。":r.freed!=null?"已释放 "+bytes(r.freed):"设备已断开"
+      $("#maintenance-note").textContent=data.action==="review-remove"?"已移除 1 笔，保留对照记录。":r.undo?"恢复完成。可预览恢复前的快照进行回滚。":r.freed!=null?"已释放 "+bytes(r.freed):"设备已断开"
       if(r.undo){$("#maintenance-note").insertAdjacentHTML("beforeend",button("预览回滚","preview",r.undo));audit.replaceChildren()}
       if(data.action==="revoke")$("#pair-code").textContent="— — —"
       await loadAll()
+      if(data.action==="review-remove")await action("check")
     }
   }
   function invoke(c,k){
@@ -109,7 +118,7 @@
     select.onchange=redraw;redraw()
   }
   function clear(){
-    generation++;choice=null;modal.close();alert.hidden=true
+    generation++;choice=null;review=[];modal.close();alert.hidden=true
     for(const e of [audit,monitor,$("#insights"),$("#asset-history"),$("#maintenance-note"),$("#backup-list")])e.replaceChildren()
   }
   window.SyncCenter={status,snapshots,stats,history,clear}

@@ -36,21 +36,7 @@ func (s *Store) billCatalogLocked(ledger string) ShortcutCatalog {
 	cats := []ShortcutOption{}
 	for _, a := range c.Accounts {
 		r := s.rows[key(EntityAccount, a.ID)]
-		var scope []string
-		raw := jsonStr(r.Values["ledger_scope_json"])
-		if raw == "" {
-			raw = "[]"
-		}
-		if json.Unmarshal([]byte(raw), &scope) != nil {
-			continue
-		}
-		valid := len(scope) == 0
-		for _, l := range scope {
-			if l == ledger {
-				valid = true
-			}
-		}
-		if valid {
+		if accountInScope(r, ledger) {
 			accounts = append(accounts, a)
 		}
 	}

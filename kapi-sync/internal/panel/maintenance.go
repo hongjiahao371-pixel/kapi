@@ -69,7 +69,7 @@ func (h *Handler) maintain(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
 		return
 	}
-	var cmd struct{ Action, Name, Revision, Device string }
+	var cmd struct{ Action, Name, Revision, Device, ID, Keep string }
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&cmd) != nil || dec.Decode(&struct{}{}) != io.EOF {
@@ -82,6 +82,17 @@ func (h *Handler) maintain(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(msg string) { writeJSON(w, 409, map[string]string{"message": msg}) }
 	switch cmd.Action {
+	case "review-remove":
+		if cmd.ID == "" || cmd.Keep == "" || cmd.Revision == "" || cmd.ID == cmd.Keep {
+			w.WriteHeader(400)
+			return
+		}
+		undo, err := h.st.ReviewRemove(actor, cmd.ID, cmd.Keep, cmd.Revision)
+		if err != nil {
+			fail("未移除。请重新检查版本、记账人、退款关联和备份状态。")
+			return
+		}
+		writeJSON(w, 200, map[string]string{"undo": undo})
 	case "preview", "restore":
 		if (cmd.Action == "restore") != (cmd.Revision != "") {
 			w.WriteHeader(400)

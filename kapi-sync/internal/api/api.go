@@ -195,6 +195,9 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, d *store.Dev
 	res, err := s.st.Push(d.ID, body.Changes)
 	if err != nil {
 		switch {
+		case errors.Is(err, store.ErrTestFixture):
+			problem = "测试数据不能写入正式账本"
+			writeErr(w, 409, "test_instance_required", problem)
 		case errors.Is(err, store.ErrEmptyPush):
 			writeErr(w, http.StatusBadRequest, "empty_push", "changes 不能为空")
 		case errors.Is(err, store.ErrWriteForbidden):
