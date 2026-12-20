@@ -30,7 +30,7 @@
       "title": "四、图片、文件与本机 OCR",
       "paragraphs": [
         "仅在你主动选择、分享图片或文件，或已授权的自动截图触发时，应用才处理对应内容。系统选图器和文件选择器按选定项目授予访问，应用不要求读取整个相册或全部文件。手动选择的原文件由你保留和管理。",
-        "Android 的文字识别使用内置模型的 Google ML Kit；图片识别在设备上进行。ML Kit 仍可能处理设备及应用信息、安装范围标识、运行环境、SDK 使用和性能诊断数据，不能把本机识别等同于 SDK 绝不通信。Android 0.1.168 起移除该 SDK 的启动自动初始化，在同意政策且实际识图时才初始化。iOS 的本机识别使用 Apple Vision，鸿蒙以系统识别接口为准。"
+        "Android 的文字识别使用内置模型的 Google ML Kit；图片识别在设备上进行。微信、支付宝账单可能使用内置的 PP-OCRv4 和 ONNX Runtime 在本机复核局部文字。ML Kit 仍可能处理设备及应用信息、安装范围标识、运行环境、SDK 使用和性能诊断数据，不能把本机识别等同于 SDK 绝不通信。Android 0.1.168 起移除该 SDK 的启动自动初始化，在同意政策且实际识图时才初始化。iOS 的本机识别使用 Apple Vision，鸿蒙以系统识别接口为准。"
       ]
     },
     {
@@ -125,6 +125,15 @@
     }
   ],
   "sdks": [
+    {
+      "name": "ONNX Runtime Android 与 PP-OCRv4",
+      "version": "1.22.0 / PP-OCRv4",
+      "provider": "Microsoft / PaddleOCR / RapidOCR",
+      "purpose": "复核账单中的商户、商品、状态和表头。",
+      "data": "在设备上处理局部图片，不向此模型提供方发送截图或识别结果。",
+      "timing": "同意隐私政策且账单识别需要复核时加载。",
+      "url": "https://github.com/microsoft/onnxruntime"
+    },
     {
       "name": "Google ML Kit 文字识别",
       "version": "中文/拉丁文 16.0.1",

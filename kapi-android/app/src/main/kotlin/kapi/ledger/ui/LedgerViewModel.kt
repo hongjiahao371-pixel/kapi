@@ -84,6 +84,15 @@ class LedgerViewModel(
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val historicalNames = selectedLedger.flatMapLatest { repo.historicalAccounts(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    suspend fun reviewBill(target:TxnEntity, peer:TxnEntity?, restore:Boolean) {
+        require(target.ledgerId==selectedLedger.value)
+        repo.editor.reviewBill(target,peer,restore,sync.deviceId)
+        if(!restore) autoBookStore?.forgetTxn(target.id)
+    }
+
     val accounts: StateFlow<List<AccountEntity>> = selectedLedger.flatMapLatest { id ->
         repo.observeAccounts(id.takeIf {kapi.core.sync.SyncNamespace.isFamilyId(it)} ?: LedgerRepository.DEFAULT_LEDGER_ID)
     }
@@ -158,8 +167,13 @@ class LedgerViewModel(
         for(id in ids) require(repo.editor.canEdit(id)) {"包含其他成员的家庭账单，请只选择自己的记录"}
     }
 
-    suspend fun correctTransaction(id:String,amount:Long,direction:String,account:String,category:String?,at:Long,merchant:String,note:String,currencyConversionJson:String?=null)=
-        repo.editor.correctTransaction(id,amount,direction,account,category,at,merchant,note,sync.deviceId,currencyConversionJson)
+    suspend fun correctTransaction(id:String,amount:Long,direction:String,account:String,category:String?,at:Long,merchant:String,note:String,currencyConversionJson:String?=null):Boolean {
+        val old=if(autoBookStore!=null)repo.receiptRow(id) else null
+        val saved=repo.editor.correctTransaction(id,amount,direction,account,category,at,merchant,note,sync.deviceId,currencyConversionJson)
+        if(saved && old!=null && autoBookStore!=null && old.merchant!=merchant && old.direction==direction &&
+            old.accountId==account && old.amountMinor==amount)repo.rememberMerchant(autoBookStore,id,old.merchant)
+        return saved
+    }
 
     /** 清空全部账单（软删+同步），并清自动记账草稿与去重戳。返回删掉的笔数。 */
     suspend fun clearAllBills(): Int {

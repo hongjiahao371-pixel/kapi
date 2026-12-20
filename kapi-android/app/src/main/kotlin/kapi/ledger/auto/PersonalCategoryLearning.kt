@@ -42,6 +42,7 @@ class PersonalCategoryLearning(private val db: KapiDatabase) {
     suspend fun list(ledger:String):List<PersonalLearnedCategory> {
         val samples=samples(ledger)
         val controls=db.merchantLearningControlDao().forLedger(ledger)
+            .filter { MerchantLearning.key(it.merchant)!=null }
         val learned=samples.groupBy {it.direction to MerchantLearning.key(it.merchant)!!}.map {(key,rows)->
             val result=kapi.core.auto.CategoryIntelligence.learn(key.second,key.first,rows)
             PersonalLearnedCategory(key.second,key.first,result?.categoryId,result?.sampleCount ?: 0,true,result?.reason.orEmpty())

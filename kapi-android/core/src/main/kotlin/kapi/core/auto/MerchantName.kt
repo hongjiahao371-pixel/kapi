@@ -12,13 +12,11 @@ object MerchantName {
         "当前状态","备注","收单机构","交易类别","账单分类","受理网络","优惠信息","支付时间","付款时间","交易时间","转账时间","收款时间")
     // A whole navigation row can be one OCR item, including its icon. Keep this
     // anchored so shop names containing 服务/会员/主页 remain legitimate names.
-    private val detailTabs=Regex("^(?:(?:主页|首页)\\s+)?[。0oO〇◯○]?\\s*交易详[情惰婧清信]$")
-    private val memberTabs=Regex("^服务\\s+会员\\s+[。0oO〇◯○]?\\s*交易详[情惰婧清信]$")
-
+    private val detailTabs=Regex("""^(?:(?:服务|会员|小程序|主页|首页)[\s　|丨｜·]*){0,4}[。0oO〇◯○●]?\s*交\s*易\s*详\s*[情惰婧清信]$""")
     private val tokenBreak=Regex("\\s+")
 
     fun isDetailNavigationRow(value:String):Boolean = value.trim().trimStart('|','丨','く','〈','‹','<',' ').let {
-        detailTabs.matches(it) || memberTabs.matches(it)
+        detailTabs.matches(it.trim('｜','丨','|',' '))
     }
     fun isInterfaceLabel(value: String?): Boolean {
         val v=value?.trim()?.trimEnd(':','：') ?: return false
@@ -51,6 +49,44 @@ object MerchantName {
             ScreenFields.Orientation.VALUE_BEFORE_LABEL -> label(index+1)
             null -> label(index-1) || label(index+1)
         }
+    }
+
+    // A branch in a marketplace item is useful only with the originating platform
+    // suffix. Product names, remarks, mini-program banners and plain "xxx店" do not qualify.
+    private val branch = Regex("""^([\p{L}0-9·&'’ .]{2,30}[(（][\p{L}0-9· .-]{1,24}店[)）])\s*[-－—]\s*(美团|饿了么|京东|淘宝|抖音|拼多多)(?:App|APP|外卖)?(?:[-－—]\d{6,40})?$""")
+    private fun store(product:String, platform:String?):String? {
+        val match=branch.matchEntire(product.trim()) ?: return null
+        if(platform!=null && match.groupValues[2]!=platform)return null
+        return match.groupValues[1].trim().takeUnless { isInterfaceLabel(it) || isMetadataRow(it) || it.startsWith("订单") }
+    }
+    fun branchFromNote(note:String?):String? {
+        val platform=platformFromNote(note) ?: return null
+        val product=note.orEmpty().substringAfter("平台消费·","")
+        return store(product.removeSuffix("-").removeSuffix("－").removeSuffix("—"),platform)
+    }
+
+    internal fun branchFromProduct(lines:List<String>, merchant:String?):String? {
+        val products=listOf("商品","商品说明","商品名称").flatMap {
+            ScreenFields.valuesNear(lines,it,ScreenFields.orientation(lines))
+        }.distinct()
+        val item=products.singleOrNull() ?: return null
+        // A long order number often wraps to the next OCR row. A line-ending
+        // separator belongs to the platform suffix only when followed by digits.
+        var linked=item
+        val complete=if(item.lastOrNull() in listOf('-','－','—')) {
+            val i=lines.indexOfFirst { it.endsWith(item) }
+            if(i<0 || lines.getOrNull(i+1)?.matches(Regex("[0-9]{6,40}"))!=true)return null
+            linked=item+lines[i+1]
+            item.dropLast(1)
+        } else item
+        store(complete,merchant)?.let {return it}
+        // A short storefront needs both the matching platform suffix and a full
+        // order number. Do not turn generic products, services or SKU names into shops.
+        if(merchant==null)return null
+        val match=Regex("""^([一-鿿·]{1,24}(?:寿司|餐厅|饭店|咖啡馆|面馆|火锅店|药房|超市|便利店|书店|酒店))[-－—](美团|饿了么|京东|淘宝|抖音|拼多多)(?:App|APP)[-－—][0-9]{12,40}$""").matchEntire(linked)
+            ?: return null
+        return match.groupValues[1].takeIf {match.groupValues[2]==merchant && MerchantConsensus.specific(it) &&
+            listOf("订单","套餐","外卖","优惠","代金","单人","双人","充值","商品").none(it::contains)}
     }
 
     /** Only recover a platform explicitly retained in a captured payment note. */

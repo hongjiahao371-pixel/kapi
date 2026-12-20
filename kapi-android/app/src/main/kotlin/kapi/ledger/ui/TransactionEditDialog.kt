@@ -50,6 +50,7 @@ internal fun TransactionEditDialog(txn:TxnEntity,vm:LedgerViewModel,onDismiss:()
     var currencyJson by rememberSaveable(txn.id) {mutableStateOf(txn.currencyConversionJson)}
     var calculator by remember {mutableStateOf(false)}
     var currencyChooser by remember {mutableStateOf(false)}
+    val suggestedStore=remember(txn) { recoveredBranch(txn) }
     var merchant by rememberSaveable(txn.id) {mutableStateOf(txn.merchant.orEmpty())}
     var note by rememberSaveable(txn.id) {mutableStateOf(txn.note.orEmpty())}
     var time by rememberSaveable(txn.id) {mutableStateOf(fmt.format(Instant.ofEpochMilli(txn.occurredAt).atZone(ZoneId.systemDefault())))}
@@ -127,6 +128,9 @@ internal fun TransactionEditDialog(txn:TxnEntity,vm:LedgerViewModel,onDismiss:()
                 SurfaceCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(horizontal=16.dp)) {
                         EditorTextField("商户或交易对方",merchant,{merchant=it},editable&&!busy&&!closing,"edit.merchant")
+                        if (suggestedStore!=null && merchant==txn.merchant && editable && !busy && !closing) {
+                            AppTextButton(onClick={merchant=suggestedStore}) { Text("从备注填入 · $suggestedStore") }
+                        }
                         HorizontalDivider(color=InkSoft.copy(alpha=.07f))
                         EditorTextField("交易时间",time,{time=it},editable&&!busy&&!closing,"edit.time")
                         HorizontalDivider(color=InkSoft.copy(alpha=.07f))

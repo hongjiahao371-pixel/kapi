@@ -317,8 +317,11 @@ class BillOverlayService : Service() {
                 if(capsule) {
                     val extras=withContext(Dispatchers.IO) { ReceiptVendorNotifications.prepare(this@BillOverlayService,open) }
                     if(request!=cardRequestVersion || currentDraftId!=draftId)return@launch
-                    ReceiptLiveNotification.pending(this@BillOverlayService,draft,null,null,extras,
+                    val posted = ReceiptLiveNotification.pending(this@BillOverlayService,draft,null,null,extras,
                         presentation=token,pageVisit=visit,queueTarget=open)
+                    pendingFallback(draft, visit, token, posted, status = "去核对") {
+                        runCatching { open.send() }
+                    }
                 } else showCapsule(draft.amountMinor,false,draft.originPackage,draft.rawText,status="去核对") {
                     runCatching { open.send() }
                 }
@@ -350,15 +353,10 @@ class BillOverlayService : Service() {
                 val previewVersion = cardRequestVersion
                 val preview = withContext(Dispatchers.IO) { ReceiptInlineReview.preview(this@BillOverlayService, shown) }
                 if (currentDraftId != draftId || previewVersion != cardRequestVersion || visit != ReceiptLiveDismissals.visit(this@BillOverlayService)) return@launch
-                ReceiptLiveNotification.pending(this@BillOverlayService, shown, preview.category, preview.account, vendorExtras, preview,
+                val posted = ReceiptLiveNotification.pending(this@BillOverlayService, shown, preview.category, preview.account, vendorExtras, preview,
                     presentation = presentation, pageVisit = visit)
-                if (Settings.canDrawOverlays(this@BillOverlayService)) {
-                    val checkVersion = cardRequestVersion
-                    handler.postDelayed({
-                        if (checkVersion == cardRequestVersion && currentDraftId == draftId &&
-                            visit == ReceiptLiveDismissals.visit(this@BillOverlayService) && !ReceiptLiveNotification.promoted(this@BillOverlayService))
-                            showCapsule(shown.amountMinor, false, shown.originPackage, shown.rawText, category=preview.category) { showConfirm(draftId, forceDetailed = true) }
-                    }, 250)
+                pendingFallback(shown, visit, presentation, posted, category = preview.category) {
+                    showConfirm(draftId, forceDetailed = true)
                 }
                 return@launch
             }
@@ -397,6 +395,37 @@ class BillOverlayService : Service() {
         }
     }
 
+    private fun canShowCapsule(): Boolean =
+        kapi.ledger.privacy.PrivacyAccess.allowed && Settings.canDrawOverlays(this) &&
+            getSystemService(android.os.PowerManager::class.java).isInteractive &&
+            !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+
+    /** Queue-only cards get the same fallback as ordinary drafts, with no confirm action.
+     * Promotion still counts if another system activity happens to be in front of our card. */
+    private fun pendingFallback(
+        draft: AutoDraftEntity, visit: String, token: String, posted: Boolean,
+        status: String? = null, category: String? = null, review: () -> Unit,
+    ) {
+        val version = cardRequestVersion
+        fun current() = currentDraftId == draft.id && visibleVisit == visit &&
+            visit == ReceiptLiveDismissals.visit(this) && !ReceiptLiveDismissals.contains(this, draft.id) &&
+            container.autoBookStore.overlayConfirmEnabled &&
+            container.autoBookStore.popupStyle == AutoBookStore.POPUP_CAPSULE &&
+            container.repository.selectedLedger.value == draft.ledgerId &&
+            (!posted || ReceiptLiveNotification.owns(this, draft.id, token))
+        fun compact() {
+            if (version != cardRequestVersion || !current() || !canShowCapsule()) return
+            if (posted && ReceiptLiveNotification.promoted(this)) return
+            showCapsule(draft.amountMinor, false, draft.originPackage, draft.rawText, status, category) {
+                if (current() && canShowCapsule()) {
+                    if (posted) ReceiptLiveNotification.cancel(this)
+                    review()
+                }
+            }
+        }
+        if (posted) handler.postDelayed({ compact() }, 350) else compact()
+    }
+
     private fun correctMerchant(card: View, comparison: MerchantCheck) {
         if (merchantCheck !== comparison || mode != Mode.RECORDED || recordingAgain || root !== card) return
         val original = comparison.source
@@ -410,6 +439,7 @@ class BillOverlayService : Service() {
                     check(container.editor.editField(original.id, "merchant", comparison.candidate.asJsonString(),
                         container.familyLinks.deviceFor(original.ledgerId) ?: container.tokenStore.deviceId))
                 }
+                container.autoBookStore.merchantCorrections.remember(container.db,original.id,original.merchant)
                 if (root === card) dismissWindow()
                 android.widget.Toast.makeText(this@BillOverlayService, "已更正原账商户", android.widget.Toast.LENGTH_SHORT).show()
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -464,6 +494,9 @@ class BillOverlayService : Service() {
                 .filter { !it.deleted && !it.hidden && it.currency == "CNY" && it.availableIn(ledger) }
             val account = accounts.firstOrNull { it.id == original?.accountId }
             val storedCategory = categories.firstOrNull { it.id == original?.categoryId }
+            // Merchant disagreement still vetoes corrections above and quick entry for
+            // new drafts. A matched record displays the saved merchant exclusively.
+            val recordedText = if (original == null) text else kapi.core.auto.MerchantConsensus.withoutReview(text)
             val rd = AutoDraftEntity(
                 id = "", ledgerId = ledger,
                 amountMinor = original?.amountMinor ?: requireNotNull(result).amountsMinor.first(),
@@ -473,9 +506,11 @@ class BillOverlayService : Service() {
                 accountId = account?.id, source = LocalEditWriter.SOURCE_LOCAL_FALLBACK,
                 confidence = original?.confidence ?: requireNotNull(result).confidence,
                 fingerprint = "", createdAt = System.currentTimeMillis(),
-                originPackage = pkg, rawText = text.take(2000), sources = "A11Y", evidenceCount = 1,
+                originPackage = pkg, rawText = recordedText.take(2000), sources = "A11Y", evidenceCount = 1,
             )
-            val decision = if (storedCategory != null) null else withContext(Dispatchers.IO) {
+            // Compact reminders show the original category only. Opening the editor
+            // re-enters with forceDetailed and resolves missing categories there.
+            val decision = if (storedCategory != null || capsule || minimal) null else withContext(Dispatchers.IO) {
                 AutoCategory.decision(container.db, ledger, rd.merchant, text, direction, rd.accountId)
             }
             if (request != cardRequestVersion || visit != ReceiptLiveDismissals.visit(this@BillOverlayService) ||
@@ -1524,6 +1559,8 @@ class BillOverlayService : Service() {
                     }
                 }
                 container.autoBookStore.receiptSession.confirmed(draft.id,postedId)
+                if(pickedMerchant!=null && merchantFinal!=draft.merchant && ReceiptFieldReview.assessment(draft)?.merchantProof!=null)
+                    container.autoBookStore.merchantCorrections.remember(container.db,postedId,draft.merchant)
                 CaptureDiagnostics.draft(draft.id,Stage.CONFIRMED)
                 if (root === actionWindow) {
                     if (ReceiptLiveNotification.currentDraftId(this@BillOverlayService) == draft.id)
@@ -1713,7 +1750,7 @@ class BillOverlayService : Service() {
 
     /** Compact fallback sits below the status bar; this is an app overlay, not a system island. */
     private fun showCapsule(amount: Long, saved: Boolean, pkg: String?, rawText: String?, status:String?=null, category:String?=null, review: () -> Unit) {
-        if (!Settings.canDrawOverlays(this)) return
+        if (!canShowCapsule()) return
         removeWindow()
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()

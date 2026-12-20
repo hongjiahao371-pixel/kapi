@@ -21,6 +21,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import kapi.ledger.ui.CategoryArt
 import kapi.ledger.ui.categoryHue
 import kapi.ledger.ui.categoryShape
+import kapi.core.auto.MerchantName
+import kapi.core.auto.PeerPaymentReceipt
+import kapi.core.auto.WechatPaymentResult
 import kapi.ledger.R
 import kapi.ledger.data.AutoDraftEntity
 
@@ -152,6 +155,59 @@ internal object ReceiptLiveNotification {
         true
     }.getOrDefault(false)
 
+    private val peerHeader = Regex("^(商家转账|微信红包|转账)[-－—](来自|转给|发给)(.{1,45})$")
+
+    /** A parsed counterparty is a display hint only, never a replacement merchant. */
+    private fun peerTitle(draft: AutoDraftEntity): String? {
+        if (draft.originPackage != WechatPaymentResult.PACKAGE || draft.source != "A11Y" ||
+            draft.sources.split(',').any { it.isNotBlank() && it.trim() != "A11Y" } ||
+            draft.currencyConversionJson != null || draft.likelyDuplicateOf != null ||
+            CaptureEntryPolicy.needsIndividualReview(draft)) return null
+        // Older drafts may contain the exact same capture many times.
+        // Distinct versions (including conflicting titles) still need review.
+        val raw = draft.rawText?.split(AutoCapturePipeline.RAW_SEPARATOR)?.distinct()?.singleOrNull() ?: return null
+        val peer = PeerPaymentReceipt.read(raw) ?: return null
+        if (peer.direction.name != draft.direction || peer.amountMinor != draft.amountMinor) return null
+        val header = raw.lineSequence().mapNotNull { peerHeader.matchEntire(it.trim()) }.singleOrNull() ?: return null
+        if (peer.merchant != header.value || (header.groupValues[2] == "来自") != (draft.direction == "INCOME")) return null
+        val other = header.groupValues[3].trim()
+        if (other.isBlank() || other.any(Char::isISOControl) || other in setOf("我", "本人", "对方", "微信") ||
+            MerchantName.isInterfaceLabel(other) || MerchantName.isMetadataRow(other)) return null
+        return header.value
+    }
+
+    /** Only presentation changes. Keep the full candidate on the draft for explicit review. */
+    internal fun reviewMerchant(draft: AutoDraftEntity): String {
+        val chosen = CaptureEntryPolicy.merchantChosen(draft)
+        if (!chosen && CaptureEntryPolicy.merchantDisputed(draft)) return "商户待核对"
+        if (draft.merchant.isNullOrBlank()) return peerTitle(draft) ?: "商户待核对"
+        val name = draft.merchant?.trim()?.takeUnless {
+            it.isEmpty() || it.any(Char::isISOControl) ||
+                !chosen && (MerchantName.isInterfaceLabel(it) || MerchantName.isMetadataRow(it))
+        } ?: return "商户待核对"
+        return name
+    }
+
+    internal fun queueMessage(draft: AutoDraftEntity): String {
+        if (CaptureEntryPolicy.bankRefund(draft)) return "银行已处理，请核对实际到账时间和金额"
+        val duplicate = CaptureEntryPolicy.weakMatch(draft)
+        val checkName = !CaptureEntryPolicy.merchantChosen(draft) &&
+            (CaptureEntryPolicy.merchantDisputed(draft) || draft.sources.split(',').any {
+                it.trim() == CaptureEntryPolicy.WEAK_MERCHANT || it.trim() == CaptureEntryPolicy.HISTORY
+            })
+        val collection = draft.direction=="INCOME" && draft.originPackage==kapi.core.auto.AlipayPaymentResult.PACKAGE &&
+            draft.rawText.orEmpty().let { "收钱码收款" in it && "创建时间" in it && "收款方式" in it &&
+                "到账时间" !in it && "收款时间" !in it && "支付时间" !in it }
+        return when {
+            collection && duplicate -> "收钱码收入，请核对重复记录和到账时间"
+            collection -> "收钱码收入，仅有创建时间，请核对付款人和到账时间"
+            duplicate && checkName -> "发现相似账单，请核对商户和重复记录"
+            duplicate -> "发现相似账单，请核对是否重复"
+            checkName -> "请核对商户、金额和收支方向"
+            else -> "请逐笔核对金额和收支信息"
+        }
+    }
+
     internal fun queueIntent(context:Context,id:String,token:String):PendingIntent =
         PendingIntent.getActivity(context,0,Intent(context,kapi.ledger.ui.MainActivity::class.java)
             .setAction(context.packageName+".OPEN_QUEUE")
@@ -174,31 +230,38 @@ internal object ReceiptLiveNotification {
         val timeFormat = if (preview?.creationTime?.precision == "SECOND") "MM/dd HH:mm:ss" else "MM/dd HH:mm"
         val time = java.text.SimpleDateFormat(timeFormat, java.util.Locale.CHINA).format(java.util.Date(draft.occurredAt))
         val family=kapi.core.sync.SyncNamespace.isFamilyId(draft.ledgerId)
-        val text = if(queueTarget!=null) {
-            if(CaptureEntryPolicy.bankRefund(draft)) "银行已处理，请核对实际到账时间和金额"
-            else if(CaptureEntryPolicy.weakMatch(draft)) "发现相似账单，请核对是否重复"
-            else "请逐笔核对金额和收支信息"
-        } else listOfNotNull(preview?.warning, if(family) "将保存至家庭账本，家庭成员可见" else null,"分类：${category?.takeIf { it.isNotBlank() } ?: "待核对"}",
+        // Some OEMs show only the first two lines. Keep essential warnings, amount,
+        // category, account and time ahead of the explanation for a suggested category.
+        val displayedMerchant = reviewMerchant(draft)
+        val reviewName = draft.merchant.isNullOrBlank() || displayedMerchant == "商户待核对"
+        val text = if (queueTarget != null) queueMessage(draft) else listOfNotNull(
+            if (reviewName && displayedMerchant != "商户待核对" && preview?.warning == "商户名称需要核对")
+                "对方来自账单标题，请核对名称和账户" else preview?.warning,
+            if (family) "将保存至家庭账本，家庭成员可见" else null,
             kapi.core.llm.CurrencyConversion.decode(draft.currencyConversionJson)?.let {it.currency+" "+it.originalAmount+" · "+(if(it.kind=="IDENTIFIED")"币种已确认" else if(it.kind=="SETTLED")"人民币实付" else "参考换算，待核对")+" · "+it.rateDate},
-            preview?.categoryReason?.takeIf {it.isNotBlank()}?.let {"依据：$it"},
-            "${account ?: "账户待核对"} · ${preview?.timeLabel ?: "交易时间"} $time").joinToString("\n")
+            "分类：${category?.takeIf { it.isNotBlank() } ?: "待核对"}",
+            "${account ?: "账户待核对"} · ${preview?.timeLabel ?: "交易时间"} $time",
+            preview?.categoryReason?.takeIf { it.isNotBlank() && it != preview.warning }?.let { "依据：$it" },
+        ).joinToString("\n")
+        val pendingState = if (queueTarget != null || reviewName) "待核对" else "待确认"
         val builder = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_receipt_status)
             .setLargeIcon(Icon.createWithBitmap(badge(context, category, saved = false)))
             .setColor(context.getColor(R.color.receipt_live_pending))
-            .setContentTitle("${if(draft.amountMinor<=0)kapi.core.auto.ForeignReceipt.review(draft.rawText.orEmpty())?.let {(it.currency ?: "币种待确认")+" "+it.amount} ?: "金额待核对" else amount(draft.amountMinor)} · ${draft.merchant ?: "待核对商户"}").setSubText(if(family)"家庭账本 · 待确认" else "待确认")
+            .setContentTitle("${if(draft.amountMinor<=0)kapi.core.auto.ForeignReceipt.review(draft.rawText.orEmpty())?.let {(it.currency ?: "币种待确认")+" "+it.amount} ?: "金额待核对" else amount(draft.amountMinor)} · $displayedMerchant")
+            .setSubText(if (family) "家庭账本 · $pendingState" else pendingState)
             .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_STATUS).setOngoing(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
             .setContentIntent(queueTarget ?: card(context, draft.id))
             .setDeleteIntent(dismissal(context, draft.id,presentation,pageVisit,System.currentTimeMillis()+lifetimeMillis))
             .setTimeoutAfter(lifetimeMillis)
-        if(queueTarget!=null)builder.addAction(action("去核对",queueTarget)) else {
+        if(queueTarget!=null || reviewName)builder.addAction(action("去核对",queueTarget ?: review(context, draft.id, presentation))) else {
             builder.addAction(action("修改", review(context, draft.id, presentation)))
             // Missing essential fields still lead to review; the primary action never disappears.
             val confirmLabel = if (preview?.creationTime != null && preview.warning == null) "按创建时间入账" else "确认入账"
             builder.addAction(action(confirmLabel, if(preview != null) confirmation(context, draft.id, preview.token, presentation) else review(context, draft.id, presentation)))
         }
-        builder.promote(context, "待确认")
+        builder.promote(context, pendingState)
         vendorExtras?.let { builder.addExtras(it) }
         return runCatching {
             nm.notify(ID, builder.build())

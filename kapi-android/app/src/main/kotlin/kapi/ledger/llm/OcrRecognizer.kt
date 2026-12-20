@@ -87,7 +87,25 @@ object OcrRecognizer {
         }
     }
 
+    // Accessed under engineLock only. A missing ABI/model falls back to the existing reader.
+    private var lineReader:ReceiptLineReader?=null
+    private var unavailable=false
+    private suspend fun secondReader(bitmap:Bitmap,ocr:OcrText):OcrText {
+        if(unavailable || !kapi.ledger.privacy.PrivacyAccess.allowed)return ocr
+        return try {
+            WalletLineRefinement.refine(bitmap,ocr) {
+                lineReader ?: try {ReceiptLineReader.open().also {lineReader=it}}
+                catch(e:Exception) {
+                    if(e !is CancellationException && kapi.ledger.privacy.PrivacyAccess.allowed)unavailable=true
+                    throw e
+                }
+            }
+        } catch(e:CancellationException){throw e}
+        catch(e:LinkageError){unavailable=true;ocr}
+        catch(e:Exception){Log.w(TAG,"本地复核跳过 "+e.javaClass.simpleName);ocr}
+    }
     private fun closeEngines() {
+        try {lineReader?.close()} catch(_:Exception){} finally {lineReader=null}
         chineseEngine?.close();latinEngine?.close()
         chineseEngine=null;latinEngine=null
     }
@@ -114,7 +132,7 @@ object OcrRecognizer {
         return kapi.core.llm.ScreenshotBillParser.cellText(lines,
             kapi.core.llm.ScreenshotBillParser.Line(target.text,target.left,target.top,target.right,target.bottom))
     }
-    data class OcrText(val text: String, val blockCount: Int, val lines: List<OcrLine> = emptyList()) {
+    data class OcrText(val text: String, val blockCount: Int, val lines: List<OcrLine> = emptyList(), val merchantDisputed:Boolean=false) {
         fun holdingCandidates() = kapi.core.investment.HoldingScreenshotParser.parse(rowText().ifBlank { text },
             lines.map { kapi.core.investment.HoldingScreenshotParser.Line(it.text,it.left,it.top,it.right,it.bottom) })
         /** 按可见行拼接左右字段，避免 OCR 把整列标签与整列金额分开。 */
@@ -128,7 +146,8 @@ object OcrRecognizer {
                     maxOf(line.bottom-line.top,anchor.bottom-anchor.top)/2) row += line
                 else rows += mutableListOf(line)
             }
-            return rows.joinToString("\n") { row -> row.sortedBy { it.left }.joinToString(" ") { it.text } }
+            val body=rows.joinToString("\n") { row -> row.sortedBy { it.left }.joinToString(" ") { it.text } }
+            return if(merchantDisputed && body.isNotEmpty()) body+"\n"+kapi.core.auto.MerchantConsensus.OCR_REVIEW else body
         }
     }
 
@@ -301,11 +320,12 @@ object OcrRecognizer {
     }
 
     private fun billResult(ocr: OcrText): BillResult {
-        val text = kapi.core.llm.ScreenshotBillParser.rows(ocr.lines.map {
+        val rows = kapi.core.llm.ScreenshotBillParser.rows(ocr.lines.map {
             kapi.core.llm.ScreenshotBillParser.Line(it.text,it.left,it.top,it.right,it.bottom)
         },ocr.text)
         // Return the same normalized text that was parsed, so account/category/time use consistent evidence.
-        val ordered=OcrText(text,ocr.blockCount)
+        val text=if(ocr.merchantDisputed)rows+"\n"+kapi.core.auto.MerchantConsensus.OCR_REVIEW else rows
+        val ordered=OcrText(text,ocr.blockCount,merchantDisputed=ocr.merchantDisputed)
         val result = kapi.core.llm.ScreenshotBillParser.parse(text)
         kapi.ledger.diagnostics.DiagnosticLog.page(TAG, "用户主动截图", text)
         Log.i(TAG, "账单解析：金额=${result?.best?.isUsable==true}，商户=${!result?.merchant.isNullOrBlank()}，方向=${result?.direction}，置信度=${result?.confidence}")
@@ -330,7 +350,11 @@ object OcrRecognizer {
                 catch(e:CancellationException){throw e} catch(_:OcrFailed){return@withContext first}
             // Never select a nicer-looking second pass with different money,
             // direction, currency or transaction identity.
-            if(kapi.core.llm.ScreenshotBillParser.clearerRead(first.ocr.text,high.ocr.text)==high.ocr.text)high else first
+            val chosen=if(kapi.core.llm.ScreenshotBillParser.clearerRead(first.ocr.text,high.ocr.text)==high.ocr.text)high else first
+            if(!chosen.ocr.merchantDisputed && (first.ocr.merchantDisputed || high.ocr.merchantDisputed))
+                chosen.copy(ocr=chosen.ocr.copy(merchantDisputed=true,
+                    text=chosen.ocr.text+"\n"+kapi.core.auto.MerchantConsensus.OCR_REVIEW))
+            else chosen
         } finally {bitmap.recycle()}
     }
 
@@ -354,7 +378,10 @@ object OcrRecognizer {
         try {
             suspend fun read(pixels:Bitmap):OcrText {
                 val full=recognizeBitmap(pixels,maxEdge,refineNumbers=refineReceiptFields,refineBillNames=refineBillNames)
-                return if(refineReceiptFields)refineWalletFields(pixels,full) else full
+                return if(refineReceiptFields) {
+                    val cells=refineWalletFields(pixels,full)
+                    withContext(Dispatchers.Default) {withEngine {secondReader(pixels,cells)}}
+                } else full
             }
             val ratio=if(light.width<700)minOf(2f,maxEdge.toFloat()/maxOf(light.width,light.height)) else 1f
             if(ratio<=1f)return read(light)
@@ -370,7 +397,8 @@ object OcrRecognizer {
                 val restored=ocr.copy(lines=ocr.lines.map {line -> line.copy(left=(line.left/ratio).toInt(),top=(line.top/ratio).toInt(),
                     right=(line.right/ratio).toInt(),bottom=(line.bottom/ratio).toInt())})
                 if(native==null)return restored
-                return if(kapi.core.llm.ScreenshotBillParser.clearerRead(native.rowText(),restored.rowText())==restored.rowText())restored else native
+                val best=if(kapi.core.llm.ScreenshotBillParser.clearerRead(native.rowText(),restored.rowText())==restored.rowText())restored else native
+                return best.copy(merchantDisputed=native.merchantDisputed || restored.merchantDisputed)
             } finally {if(zoom!==light)zoom.recycle()}
         } finally {if(light!==bitmap)light.recycle()}
     }

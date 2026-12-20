@@ -802,6 +802,7 @@ class KapiAccessibilityService : AccessibilityService() {
         }
         val sourceText = nodes.joinToString("\n") { it.text }
         val refund=kapi.core.auto.AlipayRefundReceipt.canonical(pkg,sourceText)
+            ?: kapi.core.auto.MeituanOrder.completedRefund(pkg,sourceText)
         if(refund!=null)nodes=refund.lines().map {PaymentShape.Node(it)}
         val originalText=refund ?: sourceText
         if(kapi.core.auto.ReceiptSettlement.problem(originalText)!=null)return false

@@ -57,6 +57,11 @@ data class SyncedRow(
     val hasPending: Boolean get() = pending.isNotEmpty()
 
     /** 账单是否对用户可见（未删除且没有未推送的删除）。 */
+    // Legacy rows may be hidden locally but still have unsent creation fields.
+    // A newer remote tombstone already covers stale edits and needs no manual review.
+    fun needsDeleteReview(): Boolean = entity == "txn" && deleted && hasPending &&
+        DELETED_FIELD !in pending && delFv <= (pending.values.map { it.stamp } + serverFv.values).maxOrNull()!!
+
     fun isVisible(): Boolean = !deleted && !pending.containsKey(DELETED_FIELD)
 }
 
@@ -110,7 +115,7 @@ object LocalMerge {
             serverFv = newServerFv,
             delFv = deletion,
             // 本地还挂着未推送的删除时，不接受服务端的「行还活着」。
-            deleted = if (localDeletePending) true else serverDeleted,
+            deleted = current.needsDeleteReview() || localDeletePending || serverDeleted,
             lamport = maxOf(current.lamport, remote.lamport),
         )
     }
@@ -155,7 +160,7 @@ object LocalMerge {
      * 决定这次编辑是复活一行还是接受一次删除。
      */
     fun buildOutboxChange(current: SyncedRow, deviceId: String): OutboxChange? {
-        if (current.pending.isEmpty()) return null
+        if (current.pending.isEmpty() || current.needsDeleteReview()) return null
 
         val data = LinkedHashMap<String, String>(current.pending.size)
         val fv = LinkedHashMap<String, FieldVersion>(current.pending.size)
@@ -202,7 +207,7 @@ object LocalMerge {
         val deletion = if (sent.op == OP_DELETE) maxOf(current.delFv,sentDelete) else current.delFv
         if (sent.op == OP_DELETE && newPending[DELETED_FIELD]?.stamp == (sent.localDeleteStamp ?: sentDelete)) newPending.remove(DELETED_FIELD)
         val newest = (newServerFv.values + newPending.filterKeys { it != DELETED_FIELD }.values.map { it.stamp }).maxOrNull() ?: FieldVersion()
-        return current.copy(serverFv = newServerFv, pending = newPending, delFv=deletion, deleted=DELETED_FIELD in newPending || deletion>newest)
+        return current.copy(serverFv = newServerFv, pending = newPending, delFv=deletion, deleted=current.needsDeleteReview() || DELETED_FIELD in newPending || deletion>newest)
     }
 
     /**

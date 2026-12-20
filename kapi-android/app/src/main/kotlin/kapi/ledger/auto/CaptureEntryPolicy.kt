@@ -5,6 +5,11 @@ import kapi.ledger.data.AutoDraftEntity
 
 /** Missing direction is not evidence of spending and never permits a quick or automatic save. */
 internal object CaptureEntryPolicy {
+    const val DISPUTED_MERCHANT="MERCHANT_OCR_DISPUTED"
+    fun merchantDisputed(draft:AutoDraftEntity)=draft.sources.split(',').any {it.trim()==DISPUTED_MERCHANT} ||
+        kapi.core.auto.MerchantConsensus.OCR_REVIEW in draft.rawText.orEmpty()
+    const val WEAK_MERCHANT="MERCHANT_REVIEW"
+    const val HISTORY="MERCHANT_SUGGESTION"
     const val CHOSEN_BY_USER = "MANUAL_DIRECTION"
     const val MERCHANT_CHOSEN_BY_USER = "MANUAL_MERCHANT"
     fun merchantChosen(draft:AutoDraftEntity):Boolean = draft.sources.split(',').any {it.trim()==MERCHANT_CHOSEN_BY_USER}
@@ -23,6 +28,6 @@ internal object CaptureEntryPolicy {
     }
 
     fun needsIndividualReview(draft: AutoDraftEntity): Boolean =
-        !standard(draft.direction) || merchantChosen(draft) || weakMatch(draft) || draft.rawText.orEmpty().startsWith(ReceiptEvidence.AMOUNT_REVIEW_TAG) ||
-            draft.sources.split(',').any { it.trim() == CHOSEN_BY_USER }
+        !standard(draft.direction) || merchantChosen(draft) || merchantDisputed(draft) || weakMatch(draft) || draft.rawText.orEmpty().startsWith(ReceiptEvidence.AMOUNT_REVIEW_TAG) ||
+            draft.sources.split(',').any { it.trim() == CHOSEN_BY_USER || it.trim()==HISTORY || it.trim()==WEAK_MERCHANT }
 }

@@ -30,7 +30,6 @@ object ScreenshotBillParser {
     private val waitingStatus=Regex("^当前状态[ :：]+等侍对方确认收[钱款]$")
     private val billTitle=Regex("^[く〈‹< ]*账单详[情惰婧清](?:\\s+全[部都]账单)?$")
     private val billTabs=Regex("^账单详情\\s+全部账单$")
-    private val merchantTabs=Regex("^[|丨 ]*服务[ \\t|丨]+会员[ \\t|丨]+[。0oO〇◯○]?\\s*交易详情$")
     private val dateSpaces=Regex("[ \\t]")
     private val dateRow=Regex(".*\\d{4}[-/.年]\\s*\\d{1,2}[-/.月]\\s*\\d{1,2}日?$")
     private val clockRow=Regex("^\\d{1,2}:\\d{2}(?::\\d{2})?$")
@@ -75,9 +74,6 @@ object ScreenshotBillParser {
                 if(billTabs.matches(line)) line="账单详情"
                 // WeChat renders its two tabs on one baseline; OCR includes the small green icon.
                 if(kapi.core.auto.MerchantName.isDetailNavigationRow(line)) line="交易详情"
-                // Merchant receipts render all three tabs on one baseline. Match
-                // the complete navigation row only, never a title quoted in prose.
-                if(merchantTabs.matches(line)) line="交易详情"
                 // OCR can split a date digit (2026-1 0-01). Join only a whole date
                 // or labelled timestamp, with a valid calendar date; never monetary digits.
                 splitDate.matchEntire(line)?.let {m->

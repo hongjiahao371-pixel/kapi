@@ -245,10 +245,37 @@ class LocalEditWriter(private val db: KapiDatabase,private val familyIdentity:((
      * 这行活着**。真删本地行的话，推送失败时就永远没有机会把删除告诉服务端，
      * 回家一同步这行又冒出来。
      */
+    /** Stale previews and linked transactions must be reviewed separately. */
+    suspend fun reviewBill(target:TxnEntity, peer:TxnEntity?, restore:Boolean, device:String) = db.withTransaction {
+        val dao=db.txnDao()
+        require(dao.byId(target.id)==target) { "账单已更新，请重新核对" }
+        requireEditable(target)
+        if (peer==null) {
+            require(target.toSyncedRow().needsDeleteReview()) { "删除状态已变化" }
+        } else {
+            require(!restore && dao.byId(peer.id)==peer && !peer.deleted && !target.deleted &&
+                peer.id!=target.id && target.ledgerId==peer.ledgerId) { "对照记录已变化，请重新核对" }
+            requireEditable(peer)
+        }
+        if (!restore) {
+            require(target.toAccountId==null && target.refundOfId==null && target.attachmentCount==0 &&
+                dao.allNotDeleted().none {it.refundOfId==target.id}) { "含划转、附件或关联退款，请单独核对" }
+        }
+        val row=target.toSyncedRow()
+        val latest=maxOf(state().lamportCounter,row.lamport,row.delFv.lamport,
+            row.pending.values.maxOfOrNull {it.stamp.lamport} ?: 0L,row.serverFv.values.maxOfOrNull {it.lamport} ?: 0L)
+        require(latest < Long.MAX_VALUE)
+        val clock=LamportClock(latest)
+        val resolved=LocalMerge.applyLocalEdit(row,if(restore) "amount_minor" else DELETED_FIELD,
+            if(restore) target.amountMinor.toString() else "true",clock,device.ifBlank {"local-device"},"")
+        dao.update(resolved.toEntity(target))
+        saveLamport(clock.current)
+    }
+
     suspend fun softDelete(entityId: String, deviceId: String): Boolean = db.withTransaction {
         val existing = db.txnDao().byId(entityId) ?: return@withTransaction false
         requireEditable(existing)
-        val clock = LamportClock(state().lamportCounter)
+        val clock = LamportClock(maxOf(state().lamportCounter,existing.lamport))
         val row = LocalMerge.applyLocalEdit(
             existing.toSyncedRow(), DELETED_FIELD, "true", clock, deviceId,
             "$deviceId:txn/$entityId:0",

@@ -45,6 +45,7 @@ object PrivacyAccess {
     @Volatile private var installed = false
     @Volatile private var accepted = false
     @Volatile private var context: Context? = null
+    internal fun receiptAssets() = context?.assets?.takeIf { allowed }
     @Volatile internal var ocrInitialized = false
         private set
     @Volatile internal var migrationPaused = false

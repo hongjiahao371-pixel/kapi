@@ -29,6 +29,8 @@ import kapi.core.llm.Money
 import kapi.ledger.AppContainer
 import kapi.ledger.data.*
 import kapi.ledger.sync.ConfigSync
+import kapi.ledger.sync.toSyncedRow
+import kapi.ledger.sync.familyAuthor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -314,14 +316,25 @@ fun BillReviewScreen(
         else -> ""
     }
     val names=remember(categories) { categories.associate { it.id to it.name } }
-    val accountNames=remember(accounts) { accounts.associate { it.id to it.name } }
-    val duplicateIds=remember(all) { all.filter { !it.merchant.isNullOrBlank() }.groupBy { listOf(it.merchant?.lowercase()?.trim(),it.amountMinor.toString(),it.direction,(it.occurredAt/60000).toString()) }.values.filter { it.size>1 }.flatten().map { it.id }.toSet() }
-    val visible=remember(all,query,filter,from,to,names,accountNames,dateError) { all.filter { t ->
+    val accountNames by vm.historicalNames.collectAsState()
+    val hidden by remember(activeLedger){container.db.txnDao().observeHiddenPending(activeLedger)}.collectAsState(initial=emptyList())
+    val held = remember(hidden,activeLedger){hidden.filter {it.ledgerId==activeLedger && it.toSyncedRow().needsDeleteReview()}}
+    val authorDocs by remember {container.db.syncDocumentDao().observe(kapi.ledger.sync.FAMILY_AUTHOR_ENTITY)}.collectAsState(initial=emptyList())
+    val peers=remember(all,authorDocs) {
+        val authors=authorDocs.mapNotNull { d -> runCatching {
+            d.entityId to kotlinx.serialization.json.Json.decodeFromString<kapi.ledger.sync.FamilyAuthor>(d.payload).memberId
+        }.getOrNull() }.toMap()
+        reviewPeers(all,authors)
+    }
+    var review by remember(activeLedger){mutableStateOf<Triple<TxnEntity,TxnEntity?,Boolean>?>(null)}
+    var reviewing by remember {mutableStateOf(false)}
+    val reviewScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val visible=remember(all,query,filter,from,to,names,accountNames,dateError,peers,held) { (if(filter=="删除待核对")held else all).filter { t ->
         val day=java.time.Instant.ofEpochMilli(t.occurredAt).atZone(ZoneId.systemDefault()).toLocalDate().toString()
         val match=LedgerSearch.matchesText(t,query,names[t.categoryId],accountNames[t.accountId])
         match && dateError.isEmpty() && ((from.isBlank() || day>=from.trim()) && (to.isBlank() || day<=to.trim())) && when(filter) {
             "未分类" -> LedgerSearch.Kind.UNCATEGORIZED.matches(t,names[t.categoryId])
-            "疑似重复" -> t.id in duplicateIds
+            "疑似重复" -> t.id in peers
             "支出" -> LedgerSearch.Kind.EXPENSE.matches(t,names[t.categoryId])
             "收入" -> LedgerSearch.Kind.INCOME.matches(t,names[t.categoryId])
             "退款" -> LedgerSearch.Kind.REFUND.matches(t,names[t.categoryId])
@@ -341,7 +354,7 @@ fun BillReviewScreen(
                 }
             }) else null,
         )
-        val results = androidx.compose.foundation.lazy.rememberLazyListState()
+        val results = reviewScroll
         androidx.compose.runtime.LaunchedEffect(query, from, to, filter, activeLedger) {
             results.scrollToItem(0)
         }
@@ -355,19 +368,20 @@ fun BillReviewScreen(
                     }
                     if(dateError.isNotEmpty()) Text(dateError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                        listOf("全部","未分类","疑似重复","支出","收入","退款").forEach { mode ->
+                        (listOf("全部","未分类","疑似重复","支出","收入","退款")+if(held.isNotEmpty() || filter=="删除待核对")listOf("删除待核对") else emptyList()).forEach { mode ->
                             ChoiceChip(selected=filter==mode,onClick={filter=mode;selected=emptySet()},
                                 label={Text(mode)},shape=MaterialTheme.shapes.small)
                         }
                     }
                     Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                         Text("${visible.size} 笔 · 已选 ${selected.size}",modifier=Modifier.weight(1f))
-                        AppTextButton(onClick={selected=visible.filter { it.toAccountId==null && it.refundOfId==null }.map { it.id }.toSet()}){Text("全选")}
+                        AppTextButton(onClick={selected=visible.filter { !it.deleted && it.toAccountId==null && it.refundOfId==null }.map { it.id }.toSet()}){Text("全选")}
                         AppTextButton(enabled=selected.isNotEmpty(),onClick={if(selected.size>1 && !container.proStore.allows("bulk_organize")) message="批量整理需要 Pro，仍可单笔修改和导出" else {choosing=true;batchQuery=""}}){Text("批量分类")}
                     }
                     if(pro.enabled && books.size>1) AppTextButton(enabled=selected.isNotEmpty(),onClick={movingBooks=true}) {Text("移动到其他账本")}
                     if(message.isNotEmpty()) Text(message,color=MaterialTheme.colorScheme.primary)
-                    if(filter=="疑似重复") Text("同商户、同金额、同一分钟是核对线索；可能是两次真实消费，不会自动删除。",style=MaterialTheme.typography.bodySmall)
+                    if(held.isNotEmpty()) Text("有 ${held.size} 笔历史记录的删除状态待核对，确认前暂停上传这些记录。",color=MaterialTheme.colorScheme.error)
+                    if(filter=="疑似重复") Text("同交易号或同账户同秒同额同商户，仅供核对。默认全部保留。",style=MaterialTheme.typography.bodySmall)
                 }
             }
             if (visible.isEmpty() && dateError.isEmpty()) item {
@@ -375,21 +389,43 @@ fun BillReviewScreen(
             }
             items(visible,key={it.id}) { txn -> ToolCard {
                 Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                    Checkbox(txn.id in selected,enabled=txn.toAccountId==null && txn.refundOfId==null,onCheckedChange={checked -> selected=if(checked) selected+txn.id else selected-txn.id})
+                    Checkbox(txn.id in selected,enabled=!txn.deleted && txn.toAccountId==null && txn.refundOfId==null,onCheckedChange={checked -> selected=if(checked) selected+txn.id else selected-txn.id})
                     Column(Modifier.weight(1f)) { Text(txn.merchant ?: txn.note ?: "未命名",maxLines=2); Text(names[txn.categoryId] ?: "未分类",style=MaterialTheme.typography.bodySmall) }
                     Text("${if(txn.direction=="INCOME") "+" else "−"}¥${Money.toYuanDisplay(txn.amountMinor)}", color = if (txn.direction == "INCOME") IncomeGreen else ExpenseRed, style = MoneyMedium)
                 }
                 Text(java.time.Instant.ofEpochMilli(txn.occurredAt).atZone(ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),style=MaterialTheme.typography.bodySmall)
                 txn.note?.let { Text(it,style=MaterialTheme.typography.bodySmall,maxLines=2) }
+                if(txn.deleted || filter=="疑似重复" || txn.toAccountId!=null) {
+                    Text(txn.reviewText(accountNames),style=MaterialTheme.typography.bodySmall)
+                    val peer=peers[txn.id]
+                    if(peer!=null && !txn.deleted) Text("对照记录 · "+peer.reviewText(accountNames),style=MaterialTheme.typography.bodySmall)
+                    if(txn.deleted) AppTextButton(onClick={review=Triple(txn,null,true)}){Text("恢复这笔")}
+                    if(txn.deleted || peer!=null) AppTextButton(onClick={review=Triple(txn,peer,false)}){Text(if(txn.deleted)"确认原删除" else "移除这笔")}
+                }
                 if(txn.refundOfId!=null) Text("已关联原消费",style=MaterialTheme.typography.bodySmall)
-                if(txn.direction=="INCOME" && txn.toAccountId==null && txn.refundOfId==null) AppTextButton(onClick={linking=txn;originalQuery="";message=""}) { Text("关联退款原单") }
-                if(txn.direction=="EXPENSE" && txn.toAccountId==null) {
+                if(!txn.deleted && txn.direction=="INCOME" && txn.toAccountId==null && txn.refundOfId==null) AppTextButton(onClick={linking=txn;originalQuery="";message=""}) { Text("关联退款原单") }
+                if(!txn.deleted && txn.direction=="EXPENSE" && txn.toAccountId==null) {
                     val refunded=all.filter { it.refundOfId==txn.id && it.direction=="INCOME" && it.toAccountId==null }.sumOf { it.amountMinor }
                     if(refunded>0) Text("已退 ¥${Money.toYuanDisplay(refunded)}",style=MaterialTheme.typography.bodySmall)
                     AppTextButton(enabled=refunded<txn.amountMinor,onClick={refund=txn;refundAmount=Money.toYuanDisplay(txn.amountMinor-refunded);refundAccount=txn.accountId;message=""}){Text("登记退款")}
                 }
             } }
         }
+    }
+    review?.let { (target,peer,restore) ->
+        FormDialog(onDismissRequest={if(!reviewing)review=null},title={Text(if(restore)"恢复这笔账单？" else "确认只删除这一笔？")},
+            text={Text((if(restore)"恢复" else "删除")+" · "+target.reviewText(accountNames)+
+                (peer?.let {"\n\n保留 · "+it.reviewText(accountNames)} ?: "")+"\n\n下次同步会将本次决定同步至其他设备。")},
+            confirmButton={AppTextButton(enabled=!reviewing,onClick={
+                reviewing=true
+                scope.launch {
+                    runCatching { vm.reviewBill(target,peer,restore) }.onSuccess {
+                        selected=emptySet();message="已处理 1 笔，请同步"
+                    }.onFailure {message=it.message?:"请重新核对"}
+                    review=null;reviewing=false;reviewScroll.scrollToItem(0)
+                }
+            }){ Text(if(restore)"确认恢复" else "确认删除") }},
+            dismissButton={AppTextButton(enabled=!reviewing,onClick={review=null}){Text("保持原样")}})
     }
     if(movingBooks) FormDialog(onDismissRequest={if(!savingBatch) movingBooks=false},title={Text("移动到其他账本")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Text("选中消费关联的退款将一同移动。金额与账户余额保持不变。",color=InkSoft)

@@ -1,0 +1,9 @@
+ch_PP-OCRv4_rec_infer.onnx (unmodified), PaddleOCR via RapidOCR
+https://github.com/PaddlePaddle/PaddleOCR
+https://pypi.org/project/rapidocr-onnxruntime/1.4.4/
+Apache 2.0. See paddle-license.txt and rapid-license.txt.
+SHA-256: 48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b
+
+Microsoft ONNX Runtime Android 1.22.0
+https://github.com/microsoft/onnxruntime/tree/v1.22.0
+See ort-license.txt and ort-notices.txt.

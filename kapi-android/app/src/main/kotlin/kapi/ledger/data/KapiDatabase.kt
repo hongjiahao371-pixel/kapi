@@ -32,6 +32,9 @@ data class DayAutoSummary(val n: Int, val total: Long)
 
 @Dao
 interface TxnDao {
+    @Query("SELECT * FROM txn WHERE deleted = 1 AND hasPending = 1 AND ledgerId = :ledger")
+    fun observeHiddenPending(ledger:String):Flow<List<TxnEntity>>
+
     @Query("SELECT * FROM txn WHERE ledgerId=:ledger AND merchant=:merchant AND occurredAt=:at AND direction=:direction AND deleted=0 LIMIT 8")
     suspend fun foreignIdentityCandidates(ledger:String,merchant:String,at:Long,direction:String):List<TxnEntity>
     @Query("SELECT * FROM txn WHERE ledgerId=:ledger AND merchant=:merchant AND direction=:direction AND deleted=0 AND currencyConversionJson IS NOT NULL AND occurredAt BETWEEN :from AND :until ORDER BY occurredAt DESC LIMIT 32")
@@ -248,6 +251,9 @@ interface CategoryDao {
 
 @Dao
 interface AccountDao {
+    @Query("SELECT * FROM account WHERE ledgerId = :ledgerId")
+    fun observeHistory(ledgerId:String):Flow<List<AccountEntity>>
+
     @Query("SELECT * FROM account WHERE ledgerId = :ledgerId AND deleted = 0 ORDER BY sortOrder ASC")
     fun observeForLedger(ledgerId: String): Flow<List<AccountEntity>>
 

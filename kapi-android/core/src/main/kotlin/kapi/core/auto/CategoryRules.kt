@@ -148,7 +148,7 @@ object CategoryRules {
         Rule("餐饮", "正餐", listOf(
             "餐厅", "饭店", "酒楼", "饭馆", "面馆", "米粉", "米线", "螺蛳粉",
             "餐饮店", "餐饮部", "美食店", "小吃店",
-            "快餐", "简餐", "盖饭", "炒饭", "炒面", "饺子", "馄饨", "食堂",
+            "肉夹馍", "锅贴", "快餐", "简餐", "盖饭", "炒饭", "炒面", "饺子", "馄饨", "食堂",
             "菜馆", "食府", "小吃", "烧烤", "烤肉", "自助餐", "料理", "日料",
             "韩料", "泰国菜", "西餐", "披萨", "汉堡", "麻辣香锅", "干锅",
             "寿司", "刺身", "午餐", "晚餐", "牛肉面", "兰州拉面", "重庆小面", "煲仔饭", "猪脚饭", "沙县小吃", "牛排", "麻婆豆腐", "番茄鸡蛋面",
@@ -418,14 +418,15 @@ object CategoryRules {
         // 人与人的往来不猜品类，与「对方账户」同一理由。
         // 支付宝红包有专属「红包说明」，区别于普通转账的「转账红包」分类入口。
         val lines = ScreenFields.collapse(text.lines())
-        if (income && (text.contains("退款成功") || text.contains("退款到账") || "退款方式" in lines))
+        if (income && (WalletReceiptRecognition.separateRefund(lines) || text.contains("退款成功") || text.contains("退款到账") || "退款方式" in lines))
             return Path("退款")
         val packet = ScreenFields.valueNear(lines, "红包说明", ScreenFields.orientation(lines))
         if (packet?.contains("红包") == true) {
             return if (income) Path("红包") else Path("人情", "红包")
         }
+        if (income && text.contains("收钱码收款") && text.contains("收款方式"))return null
         if (isNativePeerTransfer(text) || text.contains("对方账户") || text.contains("转给") ||
-            listOf("扫二维码付款-给", "扫二维码付款－给", "扫二维码付款—给").any(text::contains)) return null
+            WechatQrCounterparty.hasPeerHeading(text)) return null
 
         // 0.5 分类推荐位（「为您推荐」+ 分类 chips）是界面噪音，整体剥掉。
         // chips 是支付宝在猜你可能要的分类入口，不是这笔账的分类：
@@ -448,6 +449,9 @@ object CategoryRules {
                 // Promotion services are not the goods advertised or the activity of
                 // the payee's legal entity. Keep user rules and learning authoritative.
                 if(isPromotion(product))return null
+                // A quantity of virtual credits is a digital service, never infer hardware or a game from the provider.
+                if(merchant?.contains("腾讯")==true && product.matches(Regex("""(?:[0-9]+个)?微信豆(?:\s*[*×x]\s*[0-9]+)?""")))
+                    return Path("其他","软件服务")
                 // Multiple explicitly listed purchases must agree. Different subtypes in
                 // one major use that major; unrelated majors (or unknown items) need review.
                 val items = product.split(BASKET_SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() }
@@ -461,7 +465,15 @@ object CategoryRules {
                         else -> null
                     }
                 }
+                // A licence plate followed by a venue describes the parking location.
+                // Do not let a hospital, shop or restaurant at that address win.
+                if (parkingProvider.containsMatchIn(m) && parkingLocation.matches(product))
+                    return Path("交通", "停车")
                 expenseProduct(product)?.let { return it }
+                // Tea flavours occur in unrelated goods. Require a food business
+                // and a drink or outlet name, never a bare keyword in the page.
+                if(drinkBusiness.containsMatchIn(m) && drinkOrder.containsMatchIn(product))
+                    return Path("餐饮","咖啡茶饮")
             } else {
                 rules.firstOrNull { r -> !r.merchantOnly && !r.rawOnly &&
                     r.keywords.any { matchesKeyword(product, it) }
@@ -515,6 +527,14 @@ object CategoryRules {
         return null
     }
 
+    private val parkingProvider = Regex("停车|泊车|车库|车场")
+    private val parkingLocation = Regex(
+        """(?:车牌(?:号)?[：: ]*)?[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][·.]?[A-Z0-9]{5,6}(?:\s*[-－—–:：·]\s*|\s+)\S.{0,96}""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val drinkBusiness = Regex("餐饮|饮品|茶饮|饮料|甜品|茶店")
+    private val drinkOrder = Regex("""(?:^|[:：·])(?:手打|鲜榨|招牌)?(?:柠檬茶|果茶|杨枝甘露|奶盖茶|果汁|拿铁)(?:[（(]|$)""")
     private val PRODUCT_EXPENSE_RULES = (PRODUCT_RULES + EXPENSE_RULES).filter { !it.merchantOnly && !it.rawOnly }
     private val BASKET_SEPARATOR = Regex("[、；;]|\\s+\\+\\s+")
 
@@ -550,16 +570,20 @@ object CategoryRules {
     ).containsMatchIn(classificationText(rawText))
 
     /** Relevant alternatives only; personal counterparties never generate guesses from nicknames. */
-    fun candidates(merchant:String?,rawText:String?,income:Boolean):List<Path> {
+    fun candidates(merchant:String?,rawText:String?,income:Boolean):List<Path> =
+        candidates(rawText,income,classify(merchant,rawText,income))
+
+    fun candidates(rawText:String?,income:Boolean,primary:Path?):List<Path> {
         val text=rawText.orEmpty()
         PeerPaymentReceipt.read(text)?.let {peer->
-            return if(peer.kind==PeerPaymentReceipt.Kind.RED_PACKET) listOfNotNull(classify(merchant,text,income)) else emptyList()
+            return if(peer.kind==PeerPaymentReceipt.Kind.RED_PACKET) listOfNotNull(primary) else emptyList()
         }
         if(isNativePeerTransfer(text) || text.contains("对方账户") || text.contains("转给") ||
-            listOf("扫二维码付款-给","扫二维码付款－给","扫二维码付款—给").any(text::contains)) return emptyList()
-        val primary=classify(merchant,text,income)
+            WechatQrCounterparty.hasPeerHeading(text)) return emptyList()
         val product=NoteComposer.productText(text)
         if(!income && product!=null && isPromotion(product))return emptyList()
+        if(!income && primary==Path("交通","停车") && product!=null && parkingLocation.matches(product))
+            return listOf(primary)
         val parts=if(!income && product!=null) product.split(BASKET_SEPARATOR).mapNotNull {expenseProduct(it.trim())} else emptyList()
         return (listOfNotNull(primary)+parts).distinct().take(3)
     }
@@ -582,7 +606,9 @@ object CategoryRules {
         val lines = ScreenFields.collapse(text.lines())
         val structured = lines.any { line ->
             ScreenFields.FIELD_LABELS.any { label ->
-                line == label || line.startsWith("$label：") || line.startsWith("$label:")
+                // Geometry OCR joins label and value with a space. Treat these rows
+                // like colon-delimited fields, so card perks and navigation stay out.
+                line == label || (line.startsWith(label) && line[label.length] in " :：")
             }
         }
         if (!structured) return text

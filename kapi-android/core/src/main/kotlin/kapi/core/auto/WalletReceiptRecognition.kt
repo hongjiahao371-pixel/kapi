@@ -34,6 +34,16 @@ object WalletReceiptRecognition {
         return scan(lines)
     }
 
+    internal fun separateRefund(lines:List<String>):Boolean {
+        if (lines.none { it.startsWith("退款状态") }) return false
+        val state = scan(lines)
+        if (state.blocked || !state.refunded || state.partialRefund) return false
+        val orientation = ScreenFields.orientation(lines)
+        return ScreenFields.valueNear(lines, "退款状态", orientation) { it=="已退款" || it=="退款成功" }!=null &&
+            ScreenFields.valueNear(lines, "退款时间", orientation) { TransactionTime.timestamp(it)!=null }!=null &&
+            ScreenFields.valueNear(lines, "退款方式", orientation)!=null
+    }
+
     private fun scan(lines:List<String>):Status {
         val order=ScreenFields.orientation(lines)
         val steps=offsets(order)
@@ -110,7 +120,7 @@ object WalletReceiptRecognition {
     fun hasMerchantConflict(raw:String):Boolean {
         if(raw.length>8000 || !PaymentPageIdentity.isDetail(raw))return false
         val rows=ScreenFields.collapse(raw.lines())
-        return rows.any {key(it) in names} && merchant(null,rows,null,0).conflict
+        return MerchantConsensus.storeConflict(raw) || rows.any {key(it) in names} && merchant(null,rows,null,0).conflict
     }
 
     fun merchant(pkg:String?,lines:List<String>,fallback:String?,amount:Long):Merchant {

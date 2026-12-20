@@ -70,6 +70,30 @@ object MeituanOrder {
         return candidates.firstNotNullOfOrNull { readRefund(it) ?: readRide(it) ?: readForward(it) }
     }
 
+    // A completed bill may list an earlier processing event. Only normalize
+    // this narrow single-bill layout before running the general settlement guard.
+    fun completedRefund(pkg:String?,text:String):String? {
+        if(pkg!=PACKAGE || "退款进度" !in text || "退款完成" !in text)return null
+        val rows=text.lines().map(String::trim).filter(String::isNotBlank)
+        val lines=if(rows.indexOf("账单详情")>rows.indexOf("退款进度"))rows.reversed() else rows
+        if(listOf("账单详情","退款至","退款成功","退款进度","退款完成").any {label->lines.count {it==label}!=1})return null
+        if(lines.any { row->listOf("退货退款详情","退款申请详情","当前状态","退款状态","退款失败","待退款","待商家收货","退款取消","退款关闭","售后详情").any(row::startsWith) })return null
+        val shop=lines.indexOfFirst {it.startsWith("退款-")}
+        if(shop<0 || lines.count {it.startsWith("退款-")}!=1 ||
+            lines.count {it.startsWith("+")}!=1 || lines.getOrNull(shop+2)!="退款成功" ||
+            lines.getOrNull(shop+1)?.matches(Regex("""\+\d+(?:\.\d{1,2})?"""))!=true)return null
+        val done=lines.indexOf("退款完成")
+        if(lines.indexOf("账单详情")>=shop || lines.indexOf("退款至")<=shop+2 ||
+            lines.indexOf("退款至")>=lines.indexOf("退款进度") || done!=lines.indexOf("退款进度")+1)return null
+        val completedAt=lines.getOrNull(done+1)?.let {TransactionTime.timestamp(it)} ?: return null
+        for((i,row) in lines.withIndex())if(row.startsWith("退款处理中")) {
+            val at=lines.getOrNull(i+1)?.let {TransactionTime.timestamp(it)} ?: return null
+            if(row!="退款处理中" || i<=done || at>=completedAt)return null
+        }
+        val detail=readRefund(lines) ?: return null
+        return detail.canonicalText().takeIf { ReceiptSettlement.problem(it)==null }
+    }
+
     private fun readRefund(lines: List<String>): Detail? {
         if ("账单详情" !in lines || "退款进度" !in lines || "退款成功" !in lines || "退款完成" !in lines) return null
         fun field(name: String): String? = lines.indexOf(name).takeIf { it >= 0 }?.let { lines.getOrNull(it + 1) }

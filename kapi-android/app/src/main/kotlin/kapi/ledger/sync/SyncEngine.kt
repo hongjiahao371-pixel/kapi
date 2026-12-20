@@ -85,8 +85,13 @@ class SyncEngine(
             var rejected = 0
 
             val processedTxn = mutableSetOf<String>()
+            var held = 0
             while (true) {
-                val txnBatch = db.txnDao().pendingScopedBatch(space.prefix,200)
+                val batch = db.txnDao().pendingScopedBatch(space.prefix,200 + held)
+                val txnBatch = batch.filterNot { it.toSyncedRow().needsDeleteReview() }
+                val blocked = batch.size - txnBatch.size
+                if (blocked > held && txnBatch.isEmpty()) { held = blocked; continue }
+                held = blocked
                 if (txnBatch.isEmpty()) break
                 // 行和它对应的 change 必须**成对**往下传。
                 // 早前是 rows.mapNotNull { buildOutboxChange(it) } 得到 changes，
@@ -177,6 +182,7 @@ class SyncEngine(
             )
             }
 
+            if (held > 0) throw SyncFailure.Protocol("其余同步已处理，$held 笔删除状态待核对。请打开账单整理与对账，选择删除待核对")
             if (rejected > 0) SyncResult.Rejected(rejected) else SyncResult.Success(pushed, pulled)
         } catch (f: SyncFailure) {
             failedState(f.detail)

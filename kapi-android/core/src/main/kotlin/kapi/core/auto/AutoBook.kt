@@ -106,7 +106,7 @@ object AutoBook {
      * 跨源的重复由 [isSamePaymentEvent] 在草稿层处理——那里有用户在场。
      */
     fun exactFingerprint(channel: CaptureChannel, rawText: String?): String {
-        val body = normalize(rawText)
+        val body = normalize(rawText?.let(MerchantConsensus::withoutReview))
         // 归一化后什么都不剩，说明这段文本不含稳定信息，去重只能靠兜底：
         // 空指纹让所有空文本共用一个桶，等价于"这个来源目前没读到东西"。
         val key = if (body.isEmpty()) "" else channel.name + "|" + body

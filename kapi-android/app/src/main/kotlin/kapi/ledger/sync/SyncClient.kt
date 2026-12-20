@@ -31,6 +31,7 @@ data class HealthDto(
     @SerialName("device_count") val deviceCount: Int = 0,
     val rows: Int = 0,
     @SerialName("pair_code") val pairCode: String? = null,
+    @SerialName("test_instance") val testInstance:Boolean = false,
 )
 
 @Serializable

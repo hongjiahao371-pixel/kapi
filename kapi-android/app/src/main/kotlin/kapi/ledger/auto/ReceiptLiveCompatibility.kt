@@ -41,7 +41,9 @@ internal data class ReceiptLiveCapability(
 ) {
     fun explanation(): String = when {
         !notificationsEnabled -> "通知未开启。开启通知后可接收账单提醒；系统是否上岛仍由手机决定。"
-        standardAvailable && promotionAllowed -> "系统实况已开启。${family.liveName}是否展示由手机和场景要求决定；未展示时使用悬浮胶囊。"
+        standardAvailable && promotionAllowed && family in setOf(ReceiptPhoneFamily.OPPO, ReceiptPhoneFamily.ONEPLUS, ReceiptPhoneFamily.REALME) ->
+            "系统实况已开启。支付保护等提示可能排在前面，点开顶部流体云可查看其他卡片。未上岛时，允许悬浮窗即可显示归账胶囊。"
+        standardAvailable && promotionAllowed -> "系统实况已开启。${family.liveName}是否展示由手机和场景要求决定。未上岛时，允许悬浮窗即可显示归账胶囊。"
         standardAvailable -> "系统实况未开启。可到下方设置查看${family.liveName}的实时活动开关；当前使用悬浮胶囊。"
         vendorConfigured -> "${family.liveName}已配置厂商接入参数，仍需该机型授权和验证；当前保留悬浮胶囊。"
         family in setOf(ReceiptPhoneFamily.XIAOMI, ReceiptPhoneFamily.VIVO, ReceiptPhoneFamily.HONOR, ReceiptPhoneFamily.HUAWEI) ->

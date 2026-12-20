@@ -48,7 +48,7 @@ object OcrNameConsensus {
         val winner=candidates.entries.singleOrNull{it.value>=2}?.key ?: return original
         return if(winner==base)original else winner
     }
-    private fun distance(a:String,b:String):Int {
+    internal fun distance(a:String,b:String):Int {
         var prev=IntArray(b.length+1){it}
         for(i in a.indices) {
             val next=IntArray(b.length+1);next[0]=i+1

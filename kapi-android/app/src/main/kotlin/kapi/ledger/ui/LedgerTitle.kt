@@ -9,7 +9,14 @@ internal fun ledgerTransactionTitle(row: TxnEntity, category: String?): String {
     val captured = row.externalKey?.let { it.startsWith("WECHAT_TXN:") || it.startsWith("ALIPAY_TXN:") } == true ||
         row.source in setOf("A11Y", "OCR", "LOCAL_FALLBACK", "LLM")
     if (captured && MerchantName.isInterfaceLabel(merchant)) {
-        return MerchantName.platformFromNote(row.note) ?: category?.takeIf(String::isNotBlank) ?: "未命名"
+        return recoveredBranch(row) ?: MerchantName.platformFromNote(row.note) ?: category?.takeIf(String::isNotBlank) ?: "未命名"
     }
     return merchant ?: row.note?.takeIf(String::isNotBlank) ?: category?.takeIf(String::isNotBlank) ?: "未命名"
+}
+
+internal fun recoveredBranch(row:TxnEntity):String? {
+    if(row.direction!="EXPENSE" || row.toAccountId!=null || row.refundOfId!=null ||
+        row.source !in setOf("A11Y","OCR","LOCAL_FALLBACK","LLM") ||
+        !MerchantName.isDetailNavigationRow(row.merchant.orEmpty())) return null
+    return MerchantName.branchFromNote(row.note)
 }

@@ -193,10 +193,10 @@ fun LedgerScreen(
     val monthBudget = budgetSnapshot?.takeIf { it.month == state.month && it.ledgerId == state.ledgerId }
         ?.rows?.firstOrNull { it.categoryId == null }?.amountMinor
     val categories by vm.categories.collectAsStateWithLifecycle()
-    val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val accountNames by vm.historicalNames.collectAsStateWithLifecycle()
     val categoryNames = remember(categories) { categories.associate { it.id to it.name } }
     val categoryIcons = remember(categories) { categories.associate { it.id to it.icon } }
-    val accountNames = remember(accounts) { accounts.associate { it.id to it.name } }
+
     val scope = rememberCoroutineScope()
     // 点开的是**编辑**面板，删除是面板里的一个按钮。
     // 原来点一下直接弹"确定删除吗"——那是个**不可逆**操作放在最顺手的位置上，
@@ -405,7 +405,7 @@ fun LedgerScreen(
                                 firstInDay = rowIndex == 0, lastInDay = rowIndex == group.rows.lastIndex,
                                 category = row.categoryId?.let { categoryNames[it] },
                                 categoryIcon = row.categoryId?.let { categoryIcons[it] },
-                                account = row.accountId?.let { accountNames[it] },
+                                account = row.accountPath(accountNames),
                                 tags = tagsByTxn[row.id].orEmpty(),
                                 recorder = familyAuthors[row.id],
                                 compactInfo = !searching && !showAllEntries && !narrowList,

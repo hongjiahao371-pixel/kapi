@@ -83,13 +83,27 @@ internal object CommerceScreenReader {
     suspend fun walletText(bitmap:Bitmap,checks:kapi.core.auto.WalletOcrPolicy.FrameChecks?):String {
         val pixels = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
         return try {
+            // Scope disagreement to this bitmap only, across all resolutions and fallbacks.
+            var disputed=false
+            fun carry(text:String)=kapi.core.auto.MerchantConsensus.carryReview(text,disputed)
             fun rows(result:OcrRecognizer.OcrText):String {
+                disputed=disputed || result.merchantDisputed
                 val raw=result.copy(lines = result.lines.filter {
                     it.top >= bitmap.height * .05 && it.bottom <= bitmap.height * .97
                 }).rowText()
                 val normalized=kapi.core.llm.ReceiptOcrScript.normalize(raw)
                 if(raw!=normalized)kapi.ledger.diagnostics.DiagnosticLog.d("WalletOcr","script-normalized changedChars=${raw.zip(normalized).count {it.first!=it.second}}")
-                return normalized
+                return carry(normalized)
+            }
+            // A fallback may ask for the compact resolution again to verify a status.
+            // Keep only this frame's text and reapply any disagreement from later passes.
+            var compact:String?=null
+            suspend fun compactRead():String {
+                compact?.let { return carry(it) }
+                val text=try { rows(OcrRecognizer.recognizeReceiptBitmap(pixels,1920)) }
+                    catch(e:OcrRecognizer.OcrFailed) { if(e.noText) "" else throw e }
+                compact=text
+                return text
             }
             // Status bar and bottom gesture bar cannot become payment amounts or names.
             // Try the lighter pass only on high-resolution WeChat frames. A
@@ -97,17 +111,20 @@ internal object CommerceScreenReader {
             // are all mandatory. Otherwise retain the full existing path.
             if(checks?.pkg==kapi.core.auto.WechatPaymentResult.PACKAGE && pixels.height>2400 &&
                 pixels.width>=1080 && pixels.height<=pixels.width*2.4) {
-                val quick=try { rows(OcrRecognizer.recognizeReceiptBitmap(pixels,1920)) }
-                    catch(e:OcrRecognizer.OcrFailed) { if(e.noText) "" else throw e }
+                val quick=compactRead()
                 val receipt=checks.acceptedText(quick)
                 if(receipt!=null) {
                     val proof=checks.evidence(receipt)
                     if(proof.strictDetailProof && !proof.requiresReview && proof.time?.precision=="SECOND" &&
                         proof.time?.source in setOf("PAYMENT","REFUND") && proof.identity!=null &&
+                        !kapi.core.auto.WalletOcrPolicy.shortWechatNumber(proof.identity?.provider) &&
                         proof.fact(kapi.core.auto.ReceiptEvidence.Field.ACCOUNT).confidence==kapi.core.auto.ReceiptEvidence.Confidence.VERIFIED &&
                         proof.fact(kapi.core.auto.ReceiptEvidence.Field.PAID_AMOUNT).confidence==kapi.core.auto.ReceiptEvidence.Confidence.VERIFIED) {
-                        kapi.ledger.diagnostics.DiagnosticLog.d("WalletOcr","source=VERIFIED_DETAIL")
-                        return quick
+                        if(proof.merchantProof?.retry!=true || WalletReadPass.onlyOrderReference(proof)) {
+                            kapi.ledger.diagnostics.DiagnosticLog.d("WalletOcr",
+                                if(proof.merchantProof?.retry==true) "source=ORDER_REFERENCE_ONLY" else "source=VERIFIED_DETAIL")
+                            return quick
+                        }
                     }
                 }
             }
@@ -115,15 +132,24 @@ internal object CommerceScreenReader {
                 rows(OcrRecognizer.recognizeReceiptBitmap(pixels))
             }
                 catch(e:OcrRecognizer.OcrFailed) {if(e.noText)return "" else throw e}
-            if(maxOf(pixels.width,pixels.height)>2400 && kapi.core.auto.WalletOcrPolicy.needsSharperRead(first,checks)) {
+            val longest=maxOf(pixels.width,pixels.height)
+            val edge=if(checks!=null && longest>2400)kapi.core.auto.WalletOcrPolicy.alternateEdge(first,checks) else null
+            if(edge!=null && checks!=null) {
+                val alternate=try {rows(OcrRecognizer.recognizeReceiptBitmap(pixels,edge))}
+                    catch(e:OcrRecognizer.OcrFailed) {""}
+                kapi.core.auto.WalletOcrPolicy.shopRead(first,alternate,checks)?.let {return carry(it)}
+                if(edge==3200 && checks.acceptedText(first)!=null)return carry(first)
+            }
+            val retryMerchant=checks?.evidence(first)?.merchantProof?.retry==true
+            if((longest>2400 || retryMerchant && longest>=1600) && kapi.core.auto.WalletOcrPolicy.needsSharperRead(first,checks)) {
                 if(checks!=null && kapi.core.auto.WalletOcrPolicy.retryStatus(checks,first)) {
-                    val alternate=try { rows(OcrRecognizer.recognizeReceiptBitmap(pixels,1920)) }
-                        catch(e:OcrRecognizer.OcrFailed) { if(e.noText) "" else throw e }
+                    val alternate=compactRead()
                     if(kapi.core.auto.WalletOcrPolicy.verifiedStatusRead(checks,first,alternate))return alternate
                 }
-                val high=rows(OcrRecognizer.recognizeReceiptBitmap(pixels,3200))
-                kapi.core.auto.WalletOcrPolicy.clearerRead(first,high)
-            } else first
+                val high=try {rows(OcrRecognizer.recognizeReceiptBitmap(pixels,if(longest>2400)3200 else longest*4/5))}
+                    catch(e:OcrRecognizer.OcrFailed) {return carry(first)}
+                carry(kapi.core.auto.WalletOcrPolicy.clearerRead(first,high,checks))
+            } else carry(first)
         } finally { if (pixels !== bitmap) pixels.recycle() }
     }
     suspend fun frame(service: AccessibilityService): Bitmap? {

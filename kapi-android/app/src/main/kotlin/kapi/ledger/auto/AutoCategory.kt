@@ -15,7 +15,10 @@ object AutoCategory {
         private val rules=rules.filter {it.enabled}.mapNotNull {r->byId[r.categoryId]?.let {c->
             Intelligence.Rule(r.id,r.kind,r.pattern,r.categoryId,c.kind)
         }}
-        private val learned=samples.groupBy {it.direction to MerchantLearning.key(it.merchant)}.mapValues {(key,rows)->Intelligence.learn(key.second,key.first,rows)}
+        private val learned=samples.filter {sample->
+            val category=byId[sample.categoryId] ?: return@filter false
+            category.kind==sample.direction && (category.parentId==null || byId[category.parentId]?.kind==sample.direction)
+        }.groupBy {it.direction to MerchantLearning.key(it.merchant)}.mapValues {(key,rows)->Intelligence.learn(key.second,key.first,rows)}
         fun path(id:String):String? {
             val row=byId[id] ?: return null
             return row.parentId?.let {byId[it]?.name?.plus(" / ")} .orEmpty()+row.name
@@ -32,11 +35,15 @@ object AutoCategory {
             return leaf?.id ?: parent.id
         }
         fun decide(merchant:String?,raw:String?,kind:String,accountId:String?=null):Intelligence.Decision {
+            if(raw!=null && kapi.core.auto.MerchantConsensus.OCR_REVIEW in raw)
+                return Intelligence.Decision(null,"MERCHANT_CONFLICT","商户识别有分歧，请核对商户和分类",emptyList(),true)
             if(merchant.isNullOrBlank() && kind=="EXPENSE" && raw!=null &&
                 kapi.core.auto.WalletReceiptRecognition.hasMerchantConflict(raw))
                 return Intelligence.Decision(null,"MERCHANT_CONFLICT","商户信息冲突，请核对商户和分类",emptyList(),true)
-            val builtin=CategoryRules.classify(merchant,raw,kind=="INCOME")?.let {category(it,kind,raw)}
-            val candidates=CategoryRules.candidates(merchant,raw,kind=="INCOME").mapNotNull {category(it,kind,raw)}
+            val primary=CategoryRules.classify(merchant,raw,kind=="INCOME")
+            val builtin=primary?.let {category(it,kind,raw)}
+            val candidates=CategoryRules.candidates(raw,kind=="INCOME",primary)
+                .filterNot { it==primary }.mapNotNull {category(it,kind,raw)}
             val learning=learned[kind to MerchantLearning.key(merchant)]
             return Intelligence.decide(Intelligence.Input(merchant,raw,kind,accountId),rules,learning,builtin,candidates)
         }

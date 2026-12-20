@@ -61,6 +61,37 @@ object ReceiptAmountBreakdown {
         return out
     }
 
+    /** Extra identity for a verified discount detail without a transaction ID.
+     * Only remove the redundant heading injected by the reader. Preserve the
+     * entire body (including every adjustment, time, item and payment method).
+     * Never sort the rows: only a whole reversed accessibility traversal is safe. */
+    fun canonicalDetail(e:ReceiptEvidence.Assessment):String? {
+        if(!e.canPrompt || !e.detail || e.completion || e.identity!=null ||
+            e.packageName !in WalletPaymentCompletion.packages ||
+            e.parsed?.direction?.name!="EXPENSE" || e.time?.source!="PAYMENT" ||
+            e.time.precision!="SECOND" || e.time.requiresReview || e.time.malformed ||
+            orderLabels.none(e.text::contains))return null
+        val body=MerchantConsensus.withoutReview(e.text)
+        if(PaymentId.extract(body)!=null)return null
+        val rows=body.lines()
+        val names=rows.filter {it.startsWith("商户全称")}
+        if(names.size>1 || (names.isNotEmpty() && !names.single().startsWith("商户全称:")))return null
+        val rest=rows.filterNot {it.startsWith("商户全称:")}
+        fun title(s:String)=s=="账单详情" || s=="交易详情" || s=="账单详情 全部账单"
+        val ordered=when {
+            rest.size<8 -> return null
+            title(rest.first()) -> rest
+            title(rest.last()) -> rest.asReversed()
+            else -> return null
+        }
+        val text=ordered.joinToString("\n")
+        val amount=e.parsed.best?.amountMinor ?: return null
+        if(read(text)?.paidMinor!=amount)return null
+        val shop=kapi.core.llm.ScreenshotBillParser.displayHeading(text,amount) ?: return null
+        if(!MerchantConsensus.specific(shop) || names.any { it!="商户全称:$shop" })return null
+        return text
+    }
+
     fun read(text: String): Evidence? {
         if (text.length > 8_000 || blocked.any(text::contains) || foreign.containsMatchIn(text) ||
             ReceiptCurrency.unsupportedSettlement(text) || PaymentGate.authenticationPending(text)) return null

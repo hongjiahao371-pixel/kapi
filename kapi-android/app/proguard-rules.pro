@@ -22,3 +22,6 @@
 # AndroidX Test's storage helper calls the Kotlin lazy facade from its own APK.
 # Its inherited API is otherwise inlined away from the optimized app runtime.
 -keep class kotlin.LazyKt** { *; }
+
+# ONNX Runtime loads its Java bridge by JNI name.
+-keep class ai.onnxruntime.** { *; }

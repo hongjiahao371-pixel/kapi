@@ -79,7 +79,9 @@ internal class WalletVisualRecovery(
                 val pixels=if(original.config==Bitmap.Config.HARDWARE)original.copy(Bitmap.Config.ARGB_8888,false) else original
                 try {
                     if(!expected.samePage(current()))return
-                    if(expected.waitForBody && WalletBodyProbe.empty(pixels)) {
+                    if(WalletBodyProbe.inspect(expected,pixels)!=WalletBodyProbe.READY) {
+                        // Never replay a pending result across a loading/covered frame.
+                        pending=null;pendingIdentity=null;previous=null
                         nextPause=500L
                         continue
                     }

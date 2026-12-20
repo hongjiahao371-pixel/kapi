@@ -214,7 +214,7 @@ class DraftsViewModel(
             }
             require(fresh.direction!=TransferDraftReview.DIRECTION &&
                 kapi.core.auto.ReceiptSettlement.problem(fresh.rawText.orEmpty())==null &&
-                (ReceiptFieldReview.needsMerchant(fresh) || CaptureEntryPolicy.merchantChosen(fresh))) {
+                (ReceiptFieldReview.needsMerchant(fresh) || CaptureEntryPolicy.merchantChosen(fresh) || ReceiptFieldReview.assessment(fresh)?.merchantProof!=null)) {
                 "这笔草稿不能在这里修改商户"
             }
             val sources=(fresh.sources.split(',').map(String::trim)+CaptureEntryPolicy.MERCHANT_CHOSEN_BY_USER)
@@ -293,7 +293,9 @@ class DraftsViewModel(
                 // 自动分类。商户名优先，判不出来时看账单原文里的商品标题
                 // （支付宝那笔 `微雪**店 / ESP32-P4开发板` 就是靠后者判成数码的）。
                 // 判不出来就是 null，进「未分类」——**不猜**，猜错会污染历史统计而用户不知道。
-                val conflict=(reviewed!=null || CaptureEntryPolicy.merchantChosen(fresh)) && assessment?.fact(ReceiptEvidence.Field.MERCHANT)?.confidence==ReceiptEvidence.Confidence.CONFLICT
+                val conflict=(reviewed!=null || CaptureEntryPolicy.merchantChosen(fresh)) &&
+                    (CaptureEntryPolicy.merchantDisputed(fresh) ||
+                        assessment?.fact(ReceiptEvidence.Field.MERCHANT)?.confidence==ReceiptEvidence.Confidence.CONFLICT)
                 val categoryId = AutoCategory.resolve(
                 db = db,
                 ledgerId = fresh.ledgerId,
@@ -325,7 +327,13 @@ class DraftsViewModel(
                 savedId=txn.id
                 true
         }
-        if(written)savedId?.let {autoBookStore?.receiptSession?.confirmed(draft.id,it)}
+        if(written)savedId?.let {id->
+            autoBookStore?.receiptSession?.confirmed(draft.id,id)
+            if(CaptureEntryPolicy.merchantChosen(draft) ||
+                (reviewed?.merchant!=null && reviewed.merchant!=draft.merchant && ReceiptFieldReview.needsMerchant(draft)))
+                autoBookStore?.merchantCorrections?.remember(db,id,
+                ReceiptFieldReview.assessment(draft)?.parsed?.merchant)
+        }
         return written
     }
 
@@ -531,7 +539,10 @@ fun DraftsScreen(
     }
     drafts.firstOrNull {it.id==merchantDraftId}?.let { draft ->
         var name by rememberSaveable(draft.id) {
-            mutableStateOf(draft.merchant.orEmpty().takeIf {CaptureEntryPolicy.merchantChosen(draft)}.orEmpty())
+            mutableStateOf(draft.merchant.orEmpty())
+        }
+        val suggestion by androidx.compose.runtime.produceState<String?>(null,draft) {
+            value=container.autoBookStore.merchantCorrections.suggest(container.db,draft,ReceiptFieldReview.assessment(draft))
         }
         val issue=merchantInputError(name)
         FormDialog(
@@ -541,6 +552,9 @@ fun DraftsScreen(
                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                     Text("账本："+(ledgerNames[draft.ledgerId] ?: "原账本"))
                     Text("请按实际账单填写。这里只更新草稿，随后还需单笔确认。")
+                    suggestion?.takeIf {it!=name}?.let {s->
+                        MiniAction("采用近期纠正 · "+s,BrandDeep,true) {name=s}
+                    }
                     FormField(value=name,onValueChange={name=it}, label={Text("实际商户名称")},
                         singleLine=true,modifier=Modifier.fillMaxWidth(), isError=name.isNotEmpty() && issue!=null,
                         supportingText={if(name.isNotEmpty() && issue!=null)Text(issue)})
@@ -702,14 +716,14 @@ private fun DraftCard(
     val unknown = draft.direction == "UNKNOWN"
     val rmbReview = draft.isRmbAmountReview()
     val amountColor = if (transfer || unknown) BrandDeep else if (income) IncomeGreen else ExpenseRed
-    val sources = draft.sources.split(',').map { it.trim() }.filter { it.isNotEmpty() && it != CaptureEntryPolicy.CHOSEN_BY_USER && it != MANUAL_AMOUNT_SOURCE && it != CaptureEntryPolicy.WEAK_REVIEW_SOURCE && it != CaptureEntryPolicy.MERCHANT_CHOSEN_BY_USER }
+    val sources = draft.sources.split(',').map { it.trim() }.filter { it.isNotEmpty() && it != CaptureEntryPolicy.DISPUTED_MERCHANT && it != CaptureEntryPolicy.WEAK_MERCHANT && it != CaptureEntryPolicy.HISTORY && it != CaptureEntryPolicy.CHOSEN_BY_USER && it != MANUAL_AMOUNT_SOURCE && it != CaptureEntryPolicy.WEAK_REVIEW_SOURCE && it != CaptureEntryPolicy.MERCHANT_CHOSEN_BY_USER }
     val multi = sources.size > 1 || draft.evidenceCount > 1
     val settlementProblem=kapi.core.auto.ReceiptSettlement.problem(draft.rawText.orEmpty())
     val receiptReview=remember(draft) {if(transfer) null else ReceiptFieldReview.assessment(draft)}
     val fieldReview=receiptReview?.reviewMessage
     val merchantMissing=ReceiptEvidence.Field.MERCHANT in receiptReview?.reviewFields.orEmpty()
     val merchantChosen=CaptureEntryPolicy.merchantChosen(draft)
-    val showMerchantEdit=settlementProblem==null && !transfer && (merchantMissing || merchantChosen)
+    val showMerchantEdit=settlementProblem==null && !transfer && (merchantMissing || merchantChosen || receiptReview?.merchantProof!=null)
 
     SurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp)) {
@@ -748,9 +762,18 @@ private fun DraftCard(
             // 才不会奇怪地数成两杯咖啡。
             if(settlementProblem!=null) {Spacer(Modifier.height(8.dp));Notice(settlementProblem+"。可移除这条草稿，不会删除已入账账单。",warn=true)}
             if(fieldReview!=null) {Spacer(Modifier.height(8.dp));Notice(fieldReview,warn=true)}
+            if(!merchantChosen)receiptReview?.merchantProof?.let {proof->
+                val grade=when(proof.grade) {
+                    kapi.core.auto.MerchantConsensus.Grade.CORROBORATED->"多项吻合"
+                    kapi.core.auto.MerchantConsensus.Grade.SINGLE->"单项依据"
+                    else->"请核对"
+                }
+                Text("商户 · "+grade+" · "+proof.basis,style=androidx.compose.material3.MaterialTheme.typography.bodySmall,color=InkSoft)
+            }
             if (showMerchantEdit) {
                 Spacer(Modifier.height(8.dp))
                 Text("账本：$ledgerName",style=androidx.compose.material3.MaterialTheme.typography.bodySmall,color=InkSoft)
+                if(!merchantChosen && CaptureEntryPolicy.HISTORY in draft.sources.split(',')) Notice("近期有相似纠正，点「修改商户」核对。")
                 if (merchantChosen && !merchantMissing) Notice("商户已核对，这笔仍需单独确认。")
                 MiniAction(if(merchantMissing) "填写商户" else "修改商户", BrandDeep, enabled, onEditMerchant)
             }

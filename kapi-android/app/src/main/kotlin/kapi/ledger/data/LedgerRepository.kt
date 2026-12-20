@@ -44,6 +44,10 @@ class LedgerRepository(
     private val deviceId: () -> String = { "local-device" },
 ) {
 
+    internal suspend fun receiptRow(id:String)=db.txnDao().byId(id)
+    internal suspend fun rememberMerchant(store:kapi.ledger.auto.AutoBookStore,id:String,previous:String?) =
+        store.merchantCorrections.remember(db,id,previous)
+
     var bookSelection: kapi.ledger.pro.BookSelection? = null
     private val defaultSelection = MutableStateFlow(DEFAULT_LEDGER_ID)
     val selectedLedger get() = bookSelection?.selected ?: defaultSelection
@@ -97,6 +101,9 @@ class LedgerRepository(
     suspend fun suggestScreenshot(draft: kapi.core.llm.TransactionDraft, text: String?, onDevice: Boolean) =
         suggestBillScreenshot(db, selectedLedger.value, draft, text, onDevice)
 
+    fun historicalAccounts(ledger:String) = db.accountDao().observeHistory(
+        ledger.takeIf { kapi.core.sync.SyncNamespace.isFamilyId(it) } ?: DEFAULT_LEDGER_ID
+    ).map { accounts -> accounts.filter { it.availableIn(ledger) }.associate { it.id to (it.name + if(it.deleted) "（已归档）" else "") } }
     fun observeAccounts(ledgerId: String): Flow<List<AccountEntity>> =
         db.accountDao().observeForLedger(ledgerId)
 

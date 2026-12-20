@@ -149,7 +149,7 @@ object ScreenFields {
      * （2026-10-02 真机）——按行长区分，长的当内容放行。
      */
     fun isUsableValue(line: String): Boolean {
-        if (line.isEmpty()) return false
+        if (line.isEmpty() || line == MerchantConsensus.OCR_REVIEW) return false
         if (FIELD_LABELS.any { line == it }) return false
         if (CHROME_LINES.any { line == it }) return false
         if (line.length <= 24 && DATE_RX.containsMatchIn(line)) return false

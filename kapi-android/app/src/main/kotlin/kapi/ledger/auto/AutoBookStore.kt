@@ -26,6 +26,7 @@ class AutoBookStore(context: Context) {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("kapi_auto", Context.MODE_PRIVATE)
+    internal val merchantCorrections=MerchantCorrections(prefs)
 
     /** 指纹 → 上次处理时刻。读改写只在锁内发生。 */
     private val lock = Any()
@@ -379,6 +380,7 @@ class AutoBookStore(context: Context) {
      */
     /** 清空全部账单时调用：去重戳全部清空，之后重新导入/采集不受旧戳阻挡。 */
     fun purgeAllStamps() {
+        merchantCorrections.clear()
         synchronized(lock) {
             idStamps.clear()
             stamps.clear()
@@ -390,6 +392,7 @@ class AutoBookStore(context: Context) {
     }
 
     fun forgetTxn(txnId: String) {
+        merchantCorrections.forget(txnId)
         synchronized(lock) {
             val it = idStamps.entries.iterator()
             var removed = false

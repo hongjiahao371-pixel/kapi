@@ -44,7 +44,8 @@ object MerchantLearning {
         if (m in listOf("加载中", "正在加载", "加载失败", "未知商户", "没读到商户", "（没读到商户）",
                 "退款", "收款", "付款", "支付成功", "交易成功") ||
             m.startsWith("转账") || m.startsWith("等待对方")) return null
-        if (m.lowercase() in MULTI_PURPOSE_MERCHANTS) return null
+        // Masked and truncated titles can represent unrelated shops on the same platform.
+        if (m.any { it in "*＊?？…�" } || "..." in m || m.lowercase() in MULTI_PURPOSE_MERCHANTS) return null
         return m
     }
 

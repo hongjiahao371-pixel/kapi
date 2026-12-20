@@ -23,7 +23,7 @@ android {
         val beta = providers.gradleProperty("kapiBeta").orNull?.toInt()
         require(beta == null || (!legacySigningMigration && beta in 1..99))
         // Reserve 99 increasing preview codes below each stable release.
-        val patch = 223
+        val patch = 229
         versionCode = 2073308 + (patch - 209) * 100 + (beta ?: 100)
         versionName = "0.1." + patch + (beta?.let { "-beta." + it } ?: "")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -164,6 +164,8 @@ android {
     sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
 
     packaging {
+        // Compress native libraries for direct distribution of the universal APK.
+        jniLibs.useLegacyPackaging = true
         resources.excludes += setOf(
             "/META-INF/{AL2.0,LGPL2.1}",
             "/META-INF/LICENSE.md",
@@ -187,6 +189,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
     // 端侧中文 OCR（bundled 变体，模型在 APK 里，离线可用）
     implementation(libs.mlkit.text.recognition.chinese)
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation(libs.kotlinx.serialization.json)
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")

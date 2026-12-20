@@ -86,11 +86,16 @@ internal object ReceiptFieldReview {
         val e=ReceiptEvidence.evaluate(draft.originPackage,text,draft.createdAt)
         if(!e.canPrompt)return null
         val selections=draft.sources.split(',').map(String::trim)
-        val pending=e.reviewFields.filterNot {field->
+        // Later, clearer reads cannot silently confirm a disputed merchant. The cached
+        // text may predate the dispute or be truncated, so also consult the draft tag.
+        val needsMerchantCheck=CaptureEntryPolicy.merchantDisputed(draft) ||
+            (ReceiptEvidence.Field.MERCHANT in e.reviewFields && e.merchantProof?.retry==true)
+        val fields=if(needsMerchantCheck)e.reviewFields+ReceiptEvidence.Field.MERCHANT else e.reviewFields
+        val pending=fields.filterNot {field->
             (field==ReceiptEvidence.Field.CURRENCY && draft.currencyConversionJson!=null) ||
                 (field==ReceiptEvidence.Field.MERCHANT && !draft.merchant.isNullOrBlank() &&
                     !MerchantName.isInterfaceLabel(draft.merchant) &&
-                    (e.fact(field).confidence != ReceiptEvidence.Confidence.CONFLICT || CaptureEntryPolicy.merchantChosen(draft))) ||
+                    (CaptureEntryPolicy.merchantChosen(draft) || (!needsMerchantCheck && e.fact(field).confidence != ReceiptEvidence.Confidence.CONFLICT))) ||
                 (field==ReceiptEvidence.Field.DIRECTION && CaptureEntryPolicy.standard(draft.direction) &&
                     CaptureEntryPolicy.CHOSEN_BY_USER in selections) ||
                 (field==ReceiptEvidence.Field.PAID_AMOUNT && draft.amountMinor>0 &&

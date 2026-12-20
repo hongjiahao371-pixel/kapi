@@ -9,7 +9,7 @@ import kapi.core.llm.ScreenshotBillParser
 /** One field-level decision for native text, local OCR, routing and the review UI.
  * Values are private evidence. Only enum names/counts belong in diagnostics. */
 object ReceiptEvidence {
-    const val VERSION="receipt-evidence-20261214-r3"
+    const val VERSION="receipt-evidence-20261219-r6"
     const val AMOUNT_REVIEW_TAG = "证据金额待核对\n"
     enum class Field { PAID_AMOUNT, ORIGINAL_AMOUNT, CURRENCY, STATUS, MERCHANT, PAYMENT_TIME, PAYMENT_ID, ACCOUNT, DIRECTION }
     enum class Confidence { VERIFIED, REFERENCE, MISSING, UNVERIFIED, CONFLICT }
@@ -25,7 +25,7 @@ object ReceiptEvidence {
     data class Assessment(val packageName:String?,val text:String,val verdict:Verdict,val reason:Reason,
         val fields:Map<Field,Fact>,val parsed:LocalTextParser.LocalParseResult?,
         val time:TransactionTime.Evidence?,val identity:Identity?,val detail:Boolean,val completion:Boolean,
-        val reviewFields:Set<Field>,val strictDetailProof:Boolean=false) {
+        val reviewFields:Set<Field>,val strictDetailProof:Boolean=false,val merchantProof:MerchantConsensus.Proof?=null) {
         val canPrompt get()=verdict in setOf(Verdict.READY,Verdict.REVIEW)
         val requiresReview get()=verdict==Verdict.REVIEW
         val gate:PaymentGate.Verdict get()=if(canPrompt)PaymentGate.Verdict.LooksLikePayment else PaymentGate.Verdict.NotPayment("账单证据：${reason.name}")
@@ -43,11 +43,18 @@ object ReceiptEvidence {
     private val methods=listOf("付款方式","支付方式","收款方式","退款方式")
     private val signed=Regex("^[+\\-−]\\s*(?:[¥￥]\\s*)?(\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?)\\s*元?$")
     fun evaluate(pkg:String?,raw:String,now:Long=0):Assessment {
-        val text=normalize(AlipayRefundReceipt.canonical(pkg,raw) ?: raw);val lines=ScreenFields.collapse(text.lines());val order=ScreenFields.orientation(lines)
+        val body=MerchantConsensus.withoutReview(raw)
+        val disputed=body!=raw
+        val normalized=normalize(AlipayRefundReceipt.canonical(pkg,body) ?: body)
+        val collection=AlipayCollectionReceipt.read(pkg,normalized)
+        val text=collection?.text ?: normalized
+        val lines=ScreenFields.collapse(text.lines())
+        val order=ScreenFields.orientation(lines)
         val fields=linkedMapOf<Field,Fact>();val reviews=linkedSetOf<Field>()
+        var merchantProof:MerchantConsensus.Proof?=null
         fun result(verdict:Verdict,reason:Reason,p:LocalTextParser.LocalParseResult?=null,t:TransactionTime.Evidence?=null,
             id:Identity?=null,detail:Boolean=false,completion:Boolean=false,proof:Boolean=false)=
-            Assessment(pkg,text,verdict,reason,fields.toMap(),p,t,id,detail,completion,reviews.toSet(),proof)
+            Assessment(pkg,MerchantConsensus.carryReview(text,disputed),verdict,reason,fields.toMap(),p,t,id,detail,completion,reviews.toSet(),proof,merchantProof)
         if(pkg !in walletPackages)return result(Verdict.REJECT,Reason.NOT_WALLET)
         if(text.isBlank())return result(Verdict.WAIT,Reason.EMPTY)
         PaymentGate.hardBoundaryProblem(raw)?.let {why->
@@ -97,12 +104,38 @@ object ReceiptEvidence {
         val choice=WalletMerchantEvidence.choose(pkg,lines,order,settled,detail,initial,completed,peer,refund)
         // Preserve verified storefronts from reversed Alipay nodes and OCR. Do not
         // promote an arbitrary parser fallback or a peer nickname to a store.
-        val merchantEvidence=when {
+        val primary=when {
             choice.label=="个人交易" -> choice
             resolved?.conflict==true -> WalletMerchantEvidence.Choice(null,Confidence.CONFLICT)
             resolved?.name!=null -> WalletMerchantEvidence.Choice(resolved.name,Confidence.VERIFIED,"账单商户")
             else -> choice
         }
+        val merchantEvidence=if(collection!=null) {
+            if(initial?.direction!=Direction.INCOME || collection.amount!=amount || initial.amountConflict ||
+                wallet.refunded || partial || foreign!=null || completed!=null)
+                return result(Verdict.REJECT,Reason.AMOUNT_UNVERIFIED)
+            reviews+=Field.MERCHANT
+            merchantProof=MerchantConsensus.Proof(MerchantConsensus.Grade.WEAK,"付款人姓名已脱敏，请核对",true)
+            WalletMerchantEvidence.Choice(collection.payer,Confidence.UNVERIFIED,"收钱码付款人")
+        } else if(resolveMerchant && detail && amount!=null && primary.label!="个人交易" &&
+            !wallet.refunded && !partial) {
+            val (selected,proof)=MerchantConsensus.assess(lines,text,amount,primary,
+                provider!=null && (primary.name!=null || pkg==WechatPaymentResult.PACKAGE && lines.any {it=="交易详情"}))
+            if(disputed) {
+                reviews+=Field.MERCHANT
+                val suggestion=selected.name?.takeIf {selected.confidence==Confidence.VERIFIED &&
+                    it==ScreenshotBillParser.displayHeading(text,amount)}?.let {MerchantConsensus.reviewSuggestion(lines,it)}
+                val why=if(suggestion==null)"商户文字识别结果不一致" else "商品与收款方提示的候选商户，请核对"
+                merchantProof=MerchantConsensus.Proof(MerchantConsensus.Grade.WEAK,why,true)
+                if(selected.confidence==Confidence.VERIFIED)selected.copy(name=suggestion ?: selected.name,confidence=Confidence.UNVERIFIED)
+                else selected
+            } else {
+                merchantProof=proof
+                if(proof.retry && selected.name!=null && selected.confidence==Confidence.UNVERIFIED)
+                    reviews+=Field.MERCHANT
+                selected
+            }
+        } else primary
         // Keep only a structured outgoing transfer label for display and
         // matching. It is not evidence of a shop or of a spending category.
         val party = if (merchantEvidence.label=="个人交易" && refund==null &&

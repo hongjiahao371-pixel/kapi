@@ -2,6 +2,14 @@ package kapi.core.auto
 
 /** Explicit recipient in a complete WeChat QR bill, independent of nickname decoration. */
 object WechatQrCounterparty {
+    // Classification guard only. OCR often drops the separator or inserts
+    // whitespace. This looser signal must never qualify a recipient for booking.
+    private val peerHeading = Regex("""扫(?:二维)?码付款[-－—–:：]?给""")
+    fun hasPeerHeading(text:String):Boolean {
+        if ('扫' !in text || '给' !in text) return false
+        return peerHeading.containsMatchIn(text.filterNot { it.isWhitespace() || it=='\u200B' })
+    }
+
     private fun recipients(lines:List<String>)=lines.mapNotNull {line->
         listOf("扫二维码付款-给","扫二维码付款－给","扫二维码付款—给").firstOrNull(line::startsWith)?.let {line.removePrefix(it).trim()}
     }.distinct()

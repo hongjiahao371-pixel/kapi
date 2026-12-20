@@ -153,7 +153,25 @@ internal class WalletOcrFallback(
             val text = try {
                 currentCoroutineContext().ensureActive()
                 if (!expected.samePage(current())) return
-                val state=if(attempt==0 && expected.waitForBody) WalletBodyProbe.state(bitmap) else WalletBodyProbe.READY
+                val state=WalletBodyProbe.inspect(expected,bitmap,attempt==0)
+                if(state==WalletBodyProbe.BANNER) {
+                    val elapsed=clock()-visitStarted
+                    report("banner-wait elapsedMs=$elapsed")
+                    if(elapsed>=5500 || !budget.deferObscured(expected.key)) {
+                        budget.stop(expected.key)
+                        return
+                    }
+                    // Discard everything, including a previous list vote. Never infer
+                    // a missing title from another frame, a prior visit or the banner.
+                    previousOrdinary=false
+                    previousLoading=false
+                    awaitingBody=true
+                    profileRetry=false
+                    bodyRetry=false
+                    nextFrameAt=started+500L
+                    attempt--
+                    continue
+                }
                 bodyRetry=false
                 if(state!=WalletBodyProbe.READY) {
                     val elapsed=clock()-visitStarted
@@ -165,7 +183,7 @@ internal class WalletOcrFallback(
                     awaitingBody=true
                     // Only poll a still-owned window faster once the receipt has begun to
                     // paint. The loading mask still blocks OCR and all UI actions.
-                    bodyRetry=fastBody && (state==WalletBodyProbe.COVERED || elapsed>=1200)
+                    bodyRetry=fastBody && (state==WalletBodyProbe.COVERED || elapsed>=900)
                     nextFrameAt=started+if(bodyRetry) kapi.core.auto.WalletOcrBudget.BODY_INTERVAL_MS else 500L
                     attempt--
                     continue
@@ -243,8 +261,46 @@ internal object WalletBodyProbe {
     const val READY=0
     const val EMPTY=1
     const val COVERED=2
+    const val BANNER=3
     suspend fun empty(frame:android.graphics.Bitmap):Boolean = state(frame)!=READY
-    suspend fun state(frame:android.graphics.Bitmap):Int {
+    suspend fun inspect(page:WalletWindow,frame:android.graphics.Bitmap,first:Boolean=true):Int {
+        if(page.pkg!=kapi.core.auto.WechatPaymentResult.PACKAGE &&
+            page.pkg!=kapi.core.auto.AlipayPaymentResult.PACKAGE)return READY
+        return state(frame,first && page.waitForBody)
+    }
+    // A floating card over the app bar has two inset vertical edges, a top
+    // and a bottom edge. Check the shape, never the contents. A normal full-width
+    // app bar, the status pill and a receipt panel continuing below it are exempt.
+    private fun headerCovered(rgb:IntArray):Boolean {
+        fun tone(x:Int,y:Int)=android.graphics.Color.green(rgb[y*144+x])
+        fun band(y:Int):Int {
+            val points=IntArray(9){tone(28+it*11,y)}
+            points.sort()
+            return points[4]
+        }
+        for(edge in 4..13) {
+            var run=0
+            var sign=0
+            for(y in 13..44) {
+                val left=tone(edge+2,y)-tone(edge-3,y)
+                val right=tone(141-edge,y)-tone(146-edge,y)
+                val s=when {
+                    left>=13 && right>=13 -> 1
+                    left<=-13 && right<=-13 -> -1
+                    else -> 0
+                }
+                run=if(s==0)0 else if(s==sign)run+1 else 1
+                sign=s
+                if(run>=8 && y-run+1<=26 && y in 26..35) {
+                    val inside=band(y-3)
+                    if((inside-band(15))*s>=8 && (38..49 step 2).any { (inside-band(it))*s>=8 })return true
+                }
+            }
+        }
+        return false
+    }
+
+    suspend fun state(frame:android.graphics.Bitmap,checkBody:Boolean=true):Int {
         if(frame.width<320 || frame.height<frame.width)return READY
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val small=android.graphics.Bitmap.createScaledBitmap(frame,144,288,true)
@@ -254,6 +310,8 @@ internal object WalletBodyProbe {
                 try {
                     val rgb=IntArray(144*288)
                     pixels.getPixels(rgb,0,144,0,0,144,288)
+                    if(headerCovered(rgb))return@withContext BANNER
+                    if(!checkBody)return@withContext READY
                     // Some builds paint a translucent loading HUD *over* the
                     // receipt before the final layout. Two sustained, symmetric
                     // edges distinguish that HUD from a price or a line of text.
