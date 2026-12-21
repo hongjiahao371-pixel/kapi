@@ -1,8 +1,8 @@
 # 安卓独立分发与爱发电购买
 
-从 [Android 0.1.229 Release](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.229) 下载正式 APK 和 SHA-256 校验文件。APK 的包名为 `kapi.ledger`，无需部署 NAS 即可安装使用。
+从 [Android 0.1.232 Release](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.232) 下载正式 APK 和 SHA-256 校验文件。APK 的包名为 `kapi.ledger`，无需部署 NAS 即可安装使用。
 
-已有同签名正式版可直接覆盖安装。旧内测版用户请先保留原应用、导出备份，联系发行者取得迁移包。[按步骤在本机迁移](https://github.com/hongjiahao371-pixel/kapi/blob/android/0.1.229/kapi-android/APP-UPDATES.md)，首次打开正式版时不要选择全新使用。换机前请保管好购买凭据。
+已有同签名正式版可直接覆盖安装。旧内测版用户请先保留原应用、导出备份，联系发行者取得迁移包。[按步骤在本机迁移](https://github.com/hongjiahao371-pixel/kapi/blob/android/0.1.232/kapi-android/APP-UPDATES.md)，首次打开正式版时不要选择全新使用。换机前请保管好购买凭据。
 
 已部署的 NAS 可从「连接与备份 → 下载安卓 App」访问镜像随附的 APK。镜像版本与 GitHub APK 独立更新，最新安卓安装包以此页链接为准。
 
@@ -24,4 +24,4 @@
 
 ## NAS 部署
 
-镜像 `ghcr.io/hongjiahao371-pixel/kapi-nas:0.6.2` 和 HTTPS、数据持久化配置见 [NAS 部署文档](DEPLOYMENT.md)。独立订单服务使用单独的数据目录。
+镜像 `ghcr.io/hongjiahao371-pixel/kapi-nas:0.6.3` 和 HTTPS、数据持久化配置见 [NAS 部署文档](DEPLOYMENT.md)。独立订单服务使用单独的数据目录。

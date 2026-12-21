@@ -1,19 +1,19 @@
 # 归账
 
-**Android 0.1.229** 可独立安装，Pro 可从 App 内购买。可选的 **NAS 0.6.2** 内置同一份正式 APK，支持逐笔核对疑似重复账单，并保留历史流水的归档账户名称。
+**Android 0.1.232** 改进支付宝扫码实付、微信平台订单与商户核对。手机可独立使用，Pro 可从 App 内购买。可选的 **NAS 0.6.3** 内置同一份正式 APK，支持逐笔核对疑似重复账单，并保留历史流水的归档账户名称。
 
-- [直接下载 Android 0.1.229 正式 APK](https://github.com/hongjiahao371-pixel/kapi/releases/download/android-v0.1.229/guizhang-android-0.1.229.apk)
-- [0.1.229 发布说明与 SHA-256 校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.229)
-- [Android 0.1.229 源码与构建说明](https://github.com/hongjiahao371-pixel/kapi/tree/android/0.1.229/kapi-android)
+- [直接下载 Android 0.1.232 正式 APK](https://github.com/hongjiahao371-pixel/kapi/releases/download/android-v0.1.232/guizhang-android-0.1.232.apk)
+- [0.1.232 发布说明与 SHA-256 校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.232)
+- [Android 0.1.232 源码与构建说明](https://github.com/hongjiahao371-pixel/kapi/tree/android/0.1.232/kapi-android)
 - [下载、旧内测迁移与爱发电接入说明](kapi-sync/INDEPENDENT-ANDROID.md)
-- [NAS 0.6.2 更新与升级说明](kapi-sync/RELEASE-0.6.2.md) · [NAS 安装、HTTPS、家庭账本与备份](kapi-sync/DEPLOYMENT.md)
-- [Compose 部署包](https://github.com/hongjiahao371-pixel/kapi/releases/download/nas-v0.6.2/Guizhang-NAS-0.6.2-Compose.zip) · [NAS 0.6.2 离线镜像与校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/nas-v0.6.2) · [Docker Hub](https://hub.docker.com/r/jvsheng/guizhang/tags)
+- [NAS 0.6.3 更新与升级说明](kapi-sync/RELEASE-0.6.3.md) · [NAS 安装、HTTPS、家庭账本与备份](kapi-sync/DEPLOYMENT.md)
+- [Compose 部署包](https://github.com/hongjiahao371-pixel/kapi/releases/download/nas-v0.6.3/Guizhang-NAS-0.6.3-Compose.zip) · [NAS 0.6.3 离线镜像与校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/nas-v0.6.3) · [Docker Hub](https://hub.docker.com/r/jvsheng/guizhang/tags)
 
 部署带 APK 的镜像后，从 NAS 的 `/android/` 或“连接与备份 → 下载安卓 App”直接下载；也可使用上面的 GitHub 入口。下载不需要账本令牌，账本和管理接口仍需原有鉴权。
 
-公开镜像可用 [Docker Hub](https://hub.docker.com/r/jvsheng/guizhang/tags) 的 `jvsheng/guizhang:0.6.2` 或 GHCR 的 `ghcr.io/hongjiahao371-pixel/kapi-nas:0.6.2`，部署时请固定版本。已有部署只需更新镜像，沿用原数据目录、HTTPS 证书、环境变量和家庭连接。升级前请备份。
+公开镜像可用 [Docker Hub](https://hub.docker.com/r/jvsheng/guizhang/tags) 的 `jvsheng/guizhang:0.6.3` 或 GHCR 的 `ghcr.io/hongjiahao371-pixel/kapi-nas:0.6.3`，部署时请固定版本。已有部署只需更新镜像，沿用原数据目录、HTTPS 证书、环境变量和家庭连接。升级前请备份。
 
-Android 源码在独立分支 `android/0.1.229` 维护。主分支提供 NAS 与订单服务源码和部署配置。最新安卓客户端以 Release 中的正式 APK 为准。
+Android 源码在独立分支 `android/0.1.232` 维护。主分支提供 NAS 与订单服务源码和部署配置。最新安卓客户端以 Release 中的正式 APK 为准。
 
 ## 官方爱发电主页
 
