@@ -66,7 +66,7 @@ object CategoryIntelligence {
             listOfNotNull(builtin?.let {Candidate(it,"商品与商户信息")})+alternatives.map {Candidate(it,"商品内容候选")}).distinctBy {it.categoryId}.take(3)
         // Names on personal collection codes are not stable merchant IDs.
         // Show the user's prior choice as a suggestion, preserving explicit rules.
-        if(learning?.categoryId!=null && WechatQrCounterparty.hasPeerHeading(input.text.orEmpty()))
+        if(learning?.categoryId!=null && CategoryRules.personalCode(input.text.orEmpty()))
             return Decision(null,"LEARNING_REVIEW","扫码收款人可能同名，请核对以往分类",options,true)
         if(learning?.disputed==true) return Decision(null,"LEARNING_REVIEW",learning.reason,options,true)
         if(learning?.categoryId!=null) return Decision(learning.categoryId,learning.source,learning.reason,

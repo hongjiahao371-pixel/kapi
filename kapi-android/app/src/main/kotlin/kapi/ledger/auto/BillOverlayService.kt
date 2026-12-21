@@ -1179,7 +1179,17 @@ class BillOverlayService : Service() {
                     showRecorded("", System.currentTimeMillis(), null, comparison.source.id, true, comparison, true)
             })
         }
-        else editableRow("商户",pickedMerchant ?: draft.merchant.orEmpty(),"编辑商户") {pickedMerchant=it}
+        else {
+            val merchantEdit=editableRow("商户",pickedMerchant ?: draft.merchant.orEmpty(),"编辑商户") {pickedMerchant=it}
+            val hint=fieldReview?.assessment?.takeIf {it.parsed?.merchant==draft.merchant && pickedMerchant==null &&
+                !CaptureEntryPolicy.merchantChosen(draft)}?.let(kapi.core.auto.MerchantName::shopHint)
+            if(hint!=null)fieldCard.addView(chip("商品里的门店 · "+hint,false) {
+                if(merchantEdit.text.toString()==draft.merchant) {
+                    merchantEdit.setText(hint)
+                    merchantEdit.setSelection(merchantEdit.text.length)
+                }
+            })
+        }
         divider()
         val timeEvidence=kapi.core.auto.TransactionTime.resolve(draft.rawText.orEmpty(),draft.createdAt,draft.direction)
         val timeLabel = when {

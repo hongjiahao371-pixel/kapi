@@ -35,14 +35,17 @@ object AutoCategory {
             return leaf?.id ?: parent.id
         }
         fun decide(merchant:String?,raw:String?,kind:String,accountId:String?=null):Intelligence.Decision {
-            if(raw!=null && kapi.core.auto.MerchantConsensus.OCR_REVIEW in raw)
-                return Intelligence.Decision(null,"MERCHANT_CONFLICT","商户识别有分歧，请核对商户和分类",emptyList(),true)
+            if(raw!=null && kapi.core.auto.MerchantConsensus.OCR_REVIEW in raw) {
+                val suggestion=if(kind=="EXPENSE") CategoryRules.disputedProductCandidate(merchant,raw)
+                    ?.let {category(it,kind,raw)}?.let {Intelligence.Candidate(it,"商品和店名指向同一类别，商户仍需核对")} else null
+                return Intelligence.Decision(null,"MERCHANT_CONFLICT","商户识别有分歧，请核对商户和分类",listOfNotNull(suggestion),true)
+            }
             if(merchant.isNullOrBlank() && kind=="EXPENSE" && raw!=null &&
                 kapi.core.auto.WalletReceiptRecognition.hasMerchantConflict(raw))
                 return Intelligence.Decision(null,"MERCHANT_CONFLICT","商户信息冲突，请核对商户和分类",emptyList(),true)
             val primary=CategoryRules.classify(merchant,raw,kind=="INCOME")
             val builtin=primary?.let {category(it,kind,raw)}
-            val candidates=CategoryRules.candidates(raw,kind=="INCOME",primary)
+            val candidates=CategoryRules.candidates(raw,kind=="INCOME",primary,merchant)
                 .filterNot { it==primary }.mapNotNull {category(it,kind,raw)}
             val learning=learned[kind to MerchantLearning.key(merchant)]
             return Intelligence.decide(Intelligence.Input(merchant,raw,kind,accountId),rules,learning,builtin,candidates)

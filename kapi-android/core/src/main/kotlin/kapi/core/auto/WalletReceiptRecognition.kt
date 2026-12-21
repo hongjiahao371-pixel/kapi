@@ -13,7 +13,7 @@ object WalletReceiptRecognition {
     private val partial = setOf("部分退款","已部分退款","部分退款成功")
     private val names = setOf("商户全称","商家名称","商户名称","收款商户","商户","收款方全称","收款方")
     private val metadata = setOf("商品","商品说明","商品名称","商品描述","交易说明","备注","说明","交易类别","账单分类",
-        "付款方式","支付方式","付款账户","收款账户","支付账户","收单机构","处理进度","退款原因","转账备注")
+        "付款方式","支付方式","付款账户","收款账户","支付账户","收单机构","清算机构","支付服务商","经营者","受理机构","支付渠道","处理进度","退款原因","转账备注")
     private val fields = ScreenFields.FIELD_LABELS.toSet() + labels + names + metadata
     private val statusAmount = Regex("""^(.{2,12}?)\s*[¥￥]\s*\d[\d,]*(?:\.\d{1,2})?元?$""")
     private val debit = Regex("""^(?:支出\s*[-−]?|[-−])\s*[¥￥]?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?元?$""")
@@ -113,7 +113,7 @@ object WalletReceiptRecognition {
     data class Merchant(val name:String?,val conflict:Boolean=false)
     private fun valid(s:String):Boolean = s.length in 2..100 && s.any(Char::isLetter) &&
         s.none {it in "¥￥$:：" || it.isISOControl()} && ScreenFields.isUsableValue(s) &&
-        !MerchantName.isInterfaceLabel(s) && key(s) !in fields && !bank.matches(s) &&
+        !MerchantName.isInterfaceLabel(s) && !MerchantName.isMetadataRow(s) && !MerchantName.isFundingValue(s) && key(s) !in fields && !bank.matches(s) &&
         s !in negative && s !in refunds && s !in partial && !PaymentGate.isSettledStatusLine(s) &&
         !PaymentGate.hasAmount(s) && !s.contains("加载中")
 
@@ -167,6 +167,32 @@ object WalletReceiptRecognition {
                 return Merchant(store)
             }
         }
+        // WeChat business receipts show the shop over the signed price and the
+        // legal entity below. A payment processor or product is not a shop. Read
+        // the same price slot on both the visual and reversed accessibility path.
+        if(pkg==WechatPaymentResult.PACKAGE && !ambiguous && amount>0 &&
+            (explicit.isEmpty() || lines.any { key(it)=="商户全称" }) &&
+            lines.none { key(it) in setOf("商户名称","商家名称","收款商户","商户","收款方全称","收款方") } &&
+            lines.any {key(it)=="当前状态"} && lines.any {key(it)=="支付时间"} &&
+            lines.any {key(it) in setOf("支付方式","付款方式")} && lines.any {key(it)=="交易单号"}) {
+            val at=lines.indexOfFirst {debit.matches(it)}
+            val reversed=at>=0 && lines.indexOfFirst {key(it)=="当前状态"}<at
+            val ordered=if(reversed)lines.asReversed() else lines
+            val index=ordered.indexOfFirst {debit.matches(it)}
+            if(index in 1..4 && ordered.take(index-1).all {
+                    it=="账单详情" || MerchantName.isDetailNavigationRow(it) || key(it)=="商户全称" || it=="返回"
+                }) {
+                val title=ScreenshotBillParser.verifiedHeading(ordered.joinToString("\n"),amount)
+                if(title!=null && valid(title) && title !in excluded) {
+                    if(explicit.isEmpty())return Merchant(title)
+                    val legal=explicit.filterNot {it==title}.singleOrNull()
+                    if(legal!=null && (legal.endsWith("公司") || legal.endsWith("经营部") ||
+                        "个体工商户" in legal || legal.startsWith("商户_")) &&
+                        (MerchantConsensus.specific(title) || MerchantName.platform(title)!=null &&
+                            MerchantName.branchFromProduct(lines,title)!=null))return Merchant(title)
+                }
+            }
+        }
         // Geometry/OCR already prepends a verified visible store as 商户全称.
         // Keep that title alongside its legal payee, but never pick among conflicting stores.
         val heading=if(explicit.size>1 || pkg==WechatPaymentResult.PACKAGE && explicit.isEmpty())
@@ -176,7 +202,7 @@ object WalletReceiptRecognition {
             lines.drop(2).any {key(it) in setOf("商户全称","收款方全称")})return Merchant(heading)
         if(ambiguous || explicit.size>1)return Merchant(null,true)
         return Merchant(explicit.singleOrNull() ?: heading ?: fallback?.takeUnless {
-            it in excluded || MerchantName.isInterfaceLabel(it) || bank.matches(it) || key(it) in labels || it in negative
+            it in excluded || MerchantName.isInterfaceLabel(it) || MerchantName.isMetadataRow(it) || MerchantName.isFundingValue(it) || bank.matches(it) || key(it) in labels || it in negative
         })
     }
 }

@@ -10,6 +10,7 @@ object ReceiptAmountBreakdown {
         val originalMinor: Long,
         val adjustmentsMinor: List<Long>,
         val adjustmentRows: Set<Int>,
+        val utilityHeading: String? = null,
     )
 
     private const val number = "(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?"
@@ -22,6 +23,61 @@ object ReceiptAmountBreakdown {
     private val date = Regex("\\d{4}[-年/.]\\d{1,2}[-月/.]\\d{1,2}日?\\s+\\d{1,2}:\\d{2}(?::\\d{2})?")
     private val orderLabels = listOf("订单金额", "订单原价", "商品金额", "原价")
     private val timeLabels = listOf("支付时间", "付款时间")
+    private val creationLabels = listOf("创建时间", "交易创建时间")
+    private val methods = listOf("付款方式", "支付方式")
+    private val incompatible = listOf("对方账户", "收款方式", "红包说明", "转账备注", "支付宝红包", "收钱码收款")
+
+    // Utility bills can show a creation clock and no payment clock. Only a
+    // settled merchant/debit header plus two populated fields can qualify.
+    // This timestamp bounds the discount rows. It never proves payment time.
+    private fun utilityHeading(lines: List<String>, paidRow: Int, status: Int): String? {
+        if (lines[status] !in setOf("交易成功", "付款成功", "支付成功") ||
+            kotlin.math.abs(status - paidRow) != 1 || lines.any { row -> incompatible.any(row::contains) }) return null
+        val step = status - paidRow
+        val headingIndex = paidRow - step
+        val heading = lines.getOrNull(headingIndex) ?: return null
+        val order = if (step > 0) ScreenFields.Orientation.VALUE_AFTER_LABEL else ScreenFields.Orientation.VALUE_BEFORE_LABEL
+        if (!ScreenFields.isUsableValue(heading) || MerchantName.isInterfaceLabel(heading) ||
+            MerchantName.isMetadataRow(heading) || MerchantName.belongsToMetadata(lines, headingIndex, order) ||
+            PaymentGate.hasAmount(heading) || PaymentGate.hasStrongVerb(heading) ||
+            heading.length !in 2..50 || heading.none(Char::isLetter) || heading in setOf("支付宝", "户号", "缴费户号")) return null
+        fun cell(labels: List<String>): String? {
+            val i = lines.indices.singleOrNull { i -> labels.any { hasLabel(lines[i], it) } } ?: return null
+            val row = lines[i]
+            val label = labels.single { hasLabel(row, it) }
+            val value = if (row == label) lines.getOrNull(i + step) else row.drop(label.length).trimStart(':', '：', ' ')
+            return value?.takeIf { ScreenFields.isUsableValue(it) && !money.matches(it) &&
+                it.any(Char::isLetter) && !PaymentGate.isSettledStatusLine(it) &&
+                it !in setOf("户号", "缴费户号", "缴费单位", "红包") &&
+                ScreenFields.FIELD_LABELS.none { field -> hasLabel(it, field) } }
+        }
+        if (cell(methods) == null || cell(listOf("缴费说明")) == null) return null
+        return heading
+    }
+
+    // OCR sometimes splits the last glyph of the navigation title. Repair
+    // only the first row, and only after the debit, discounts and timestamp
+    // check out independently. Do not turn an arbitrary label into a detail.
+    private val splitTitle = Regex("""^[く〈‹<丨| ]*账单详[\u4e00-\u9fff]?[情惰婧清](?:\s+全部账单)?$""")
+    internal fun recoverDetailHeader(lines: List<String>): List<String> {
+        if (lines.size !in 10..120 || lines.first() == "账单详情" || lines.first().length > 18 ||
+            !splitTitle.matches(lines.first())) return lines
+        if (!primary.matches(lines[2]) || lines[3] !in setOf("交易成功", "支付成功", "付款成功") ||
+            !ScreenFields.isUsableValue(lines[1]) || MerchantName.isInterfaceLabel(lines[1]) ||
+            lines.none { it.startsWith("账单管理") } || lines.none { hasLabel(it, "账单分类") }) return lines
+        val repaired = listOf("账单详情") + lines.drop(1)
+        val text = repaired.joinToString("\n")
+        if (PaymentPageIdentity.isKnownNonDetail(lines.joinToString("\n")) || PaymentGate.hardBoundaryProblem(text) != null) return lines
+        val detail = read(text) ?: return lines
+        val time = TransactionTime.resolve(text, 0)
+        if (time.malformed || time.precision != "SECOND") return lines
+        // Utility-only creation times remain unverified in ReceiptEvidence.
+        if (detail.utilityHeading != null) {
+            if (detail.utilityHeading != lines[1] || lines.none { hasLabel(it, "户号") }) return lines
+        } else if (time.source != "PAYMENT" || lines.none { hasLabel(it, "收款方全称") }) return lines
+        return repaired
+    }
+
     private data class Row(val text: String, val sources: Set<Int>)
 
     private fun hasLabel(line: String, label: String): Boolean =
@@ -92,6 +148,58 @@ object ReceiptAmountBreakdown {
         return text
     }
 
+    /** Retain the full transaction, including the utility customer and every discount.
+     * Only normalize field wrapping, navigation and the wallet's debit speech form.
+     * The caller still scopes this to a ledger, wallet, amount and exact second. */
+    fun utilitySection(text: String): String? {
+        val shown = read(text)?.utilityHeading ?: return null
+        val lines = ScreenFields.collapse(text.lines())
+        val at = lines.indices.singleOrNull { lines[it] == shown } ?: return null
+        val step = when {
+            primary.matches(lines.getOrNull(at + 1).orEmpty()) -> 1
+            primary.matches(lines.getOrNull(at - 1).orEmpty()) -> -1
+            else -> return null
+        }
+        val ordered = if (step == 1) lines.drop(at) else lines.take(at + 1).asReversed()
+        val end = ordered.indexOfFirst { it.startsWith("支付奖励") || it.startsWith("账单管理") }
+        if (end < 5) return null
+        val body = ordered.take(end).dropLastWhile { it.trimEnd('、', '>', '›') == "更多" }
+        if (body.none { hasLabel(it, "缴费说明") } || body.none { row -> methods.any { hasLabel(row, it) } } ||
+            body.none { row -> (timeLabels + creationLabels).any { hasLabel(row, it) } }) return null
+        val debit = primary.matchEntire(body[1]) ?: return null
+        // Keep field boundaries, including all numbers in the customer field. OCR
+        // can wrap one value over multiple rows and join a label to its value.
+        val fields = mutableListOf(shown, "-" + debit.groupValues[2], body[2])
+        val labels = orderLabels + timeLabels + creationLabels + methods + listOf("缴费说明", "户号", "缴费户号")
+        var wrap = false
+        for (row in rows(body.drop(3).joinToString("\n")).map { it.text }) {
+            val label = labels.firstOrNull { hasLabel(row, it) }
+            if (label != null) {
+                fields += label
+                fields += row.drop(label.length).trimStart(' ', ':', '：')
+                wrap = label in setOf("缴费说明", "户号", "缴费户号")
+            } else if (wrap || fields.last().isEmpty()) {
+                fields[fields.lastIndex] += row
+            } else fields += row
+        }
+        // Only reconcile the company suffix when the same masked name is printed
+        // twice and the customer row independently confirms the whole suffix.
+        val item = fields.indexOf("缴费说明")
+        val account = fields.indexOfFirst { it == "户号" || it == "缴费户号" }
+        if (item > 0 && account > item && item + 1 < fields.size && account + 1 < fields.size) {
+            val description = fields[item + 1]
+            // Accessibility adds a visual separator between a numeric ID and masked name.
+            val customer = fields[account + 1].replace(Regex("""(?<=\d) +(?=\*)"""), "")
+            fields[account + 1] = customer
+            val suffix = customer.substringAfterLast("****", "")
+            if ("股份有限公司" in suffix && "****" in description &&
+                description.substringAfterLast("****") == suffix.replace("股份有限公司", "服份有限公司")) {
+                fields[item + 1] = description.substringBeforeLast("****") + "****" + suffix
+            }
+        }
+        return fields.joinToString("\n")
+    }
+
     fun read(text: String): Evidence? {
         if (text.length > 8_000 || blocked.any(text::contains) || foreign.containsMatchIn(text) ||
             ReceiptCurrency.unsupportedSettlement(text) || PaymentGate.authenticationPending(text)) return null
@@ -115,18 +223,22 @@ object ReceiptAmountBreakdown {
         if (paid <= 0) return null
 
         val orientation = ScreenFields.orientation(lines)
-        val timeRows = lines.indices.filter { i -> timeLabels.any { hasLabel(lines[i], it) } }
-        if (timeRows.size != 1) return null
-        val timeRow = timeRows.single()
-        val timeLabel = timeLabels.single { hasLabel(lines[timeRow], it) }
+        val utility = if (lines.any { hasLabel(it, "缴费说明") }) utilityHeading(lines, paidRow, statuses.single()) else null
+        val labels = if (utility != null && lines.none { row -> timeLabels.any { hasLabel(row, it) } })
+            creationLabels else timeLabels
+        val timeRow = lines.indices.singleOrNull { i -> labels.any { hasLabel(lines[i], it) } } ?: return null
+        val timeLabel = labels.single { hasLabel(lines[timeRow], it) }
+        if (labels == creationLabels && TransactionTime.resolve(text, 0).let {
+                it.source != "CREATION" || it.malformed || it.precision != "SECOND"
+            }) return null
         if (ScreenFields.valueNear(lines, timeLabel, orientation) { date.matches(it) } == null) return null
         // Labels alone are not evidence: adjacent fields and numeric values do not qualify.
         fun hasValue(label: String): Boolean = ScreenFields.valueNear(lines, label, orientation) {
             ScreenFields.isUsableValue(it) && !money.matches(it) &&
                 (orderLabels + timeLabels + listOf("交易成功", "支付成功", "付款成功")).none { name -> hasLabel(it, name) }
         } != null
-        if (listOf("付款方式", "支付方式").none(::hasValue) ||
-            listOf("收款方全称", "商户全称", "商品说明", "商品").none(::hasValue)) return null
+        if (utility == null && (methods.none(::hasValue) ||
+            listOf("收款方全称", "商户全称", "商品说明", "商品").none(::hasValue))) return null
 
         val orderRows = lines.indices.filter { i -> orderLabels.any { hasLabel(lines[i], it) } }
         if (orderRows.size != 1) return null
@@ -138,7 +250,7 @@ object ReceiptAmountBreakdown {
         val original = Money.parse(money.matchEntire(originalText)!!.groupValues[2])?.minor ?: return null
         if (original <= paid) return null
 
-        // Only the bounded order-to-payment-time section may explain adjustments.
+        // Only the bounded order-to-timestamp section may explain adjustments.
         val lower = minOf(orderRow, timeRow)
         val upper = maxOf(orderRow, timeRow)
         if (upper - lower !in 3..24) return null
@@ -178,6 +290,6 @@ object ReceiptAmountBreakdown {
                     (primary.matches(lines[i]) || money.matchEntire(lines[i])?.groupValues?.get(1) in setOf("+", "-", "−") ||
                         directional.matches(lines[i]))
             }) return null
-        return Evidence(paid, original, components, consumed.flatMap { rows[it].sources }.toSet())
+        return Evidence(paid, original, components, consumed.flatMap { rows[it].sources }.toSet(), utility)
     }
 }

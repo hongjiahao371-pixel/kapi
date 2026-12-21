@@ -13,22 +13,41 @@ object MerchantConsensus {
         if(disputed && text.isNotBlank() && !text.endsWith("\n"+OCR_REVIEW)) text+"\n"+OCR_REVIEW else text
     enum class Grade { CONFLICT, MISSING, WEAK, SINGLE, CORROBORATED }
     data class Proof(val grade:Grade,val basis:String,val retry:Boolean=false)
-    private val platforms=setOf("美团","饿了么","淘宝","天猫","京东","拼多多","抖音","微信支付","支付宝","财付通")
+    private fun platform(value:String)=MerchantName.platform(value)!=null || value in setOf("微信支付","支付宝","财付通")
     private val separator=Regex("[\\s　]+")
     fun key(value:String)=value.replace('（','(').replace('）',')').replace(separator,"").lowercase()
-    fun specific(value:String)=key(value) !in platforms && value.length in 3..50 &&
+    fun specific(value:String)=!platform(key(value)) && value.length in 3..50 &&
         value.any(Char::isLetter) && !MerchantName.isInterfaceLabel(value) &&
         !MerchantName.isMetadataRow(value) && !MerchantName.isFundingValue(value) && !damaged(value)
     private fun damaged(s:String)=s.any { it in "�…?？" } || "..." in s ||
         s.trim() in setOf("图片","广告","查看更多","订单服务","交易记录","账单记录","商户服务","查看商户","小程序")
+    private val storeLabels=listOf("门店名称","店铺名称","消费门店")
+    // Never read a note or product in the opposite column as an explicit store.
+    private fun storefronts(lines:List<String>):List<String> {
+        if(lines.none {row->storeLabels.any(row::startsWith)})return emptyList()
+        val order=ScreenFields.orientation(lines)
+        return lines.indices.flatMap {i->
+            val row=lines[i]
+            val k=storeLabels.firstOrNull {row==it || row.startsWith(it) && row.getOrNull(it.length) in listOf(' ',':','：')}
+                ?: return@flatMap emptyList()
+            if(row!=k)return@flatMap listOf(row.drop(k.length).trimStart(' ',':','：'))
+            val options=when(order) {
+                ScreenFields.Orientation.VALUE_BEFORE_LABEL -> listOf(i-1)
+                ScreenFields.Orientation.VALUE_AFTER_LABEL -> listOf(i+1)
+                null -> listOf(i-1,i+1)
+            }
+            options.filterNot {MerchantName.belongsToMetadata(lines,it,order)}.mapNotNull(lines::getOrNull)
+        }.filter {specific(it) && ScreenFields.isUsableValue(it) && !PaymentGate.hasAmount(it) &&
+            !PaymentGate.hasStrongVerb(it) && !it.contains("http",ignoreCase=true)}
+            .distinctBy(::key)
+    }
+
     fun storeConflict(raw:String):Boolean {
         if(raw.length>8000 || !listOf("门店名称","消费门店","店铺名称").any(raw::contains))return false
         val lines=ScreenFields.collapse(raw.lines())
-        val order=ScreenFields.orientation(lines)
-        val stores=listOf("门店名称","店铺名称","消费门店").flatMap {
-            ScreenFields.valuesNear(lines,it,order)
-        }.filter(::specific).map(::key).toSet()
-        val branch=MerchantName.branchFromProduct(lines,null)
+        val stores=storefronts(lines).map(::key).toSet()
+        val title=lines.mapNotNull(MerchantName::platform).distinct().singleOrNull()
+        val branch=MerchantName.branchFromProduct(lines,title)
         return stores.size>1 || (branch!=null && stores.any {it!=key(branch)})
     }
     // Product can corroborate a visible storefront, never provide a free-form payee by itself.
@@ -76,16 +95,23 @@ object MerchantConsensus {
             if(conflict) Confidence.CONFLICT else Confidence.UNVERIFIED,why) to
             Proof(if(conflict) Grade.CONFLICT else Grade.WEAK,why,true)
         if(primary.confidence==Confidence.CONFLICT)return withheld(true,"商户字段不一致")
-        val name=primary.name
+        val name=if(primary.label=="微信二维码收款方")primary.name else primary.name?.let(MerchantName::storefrontText)
+        if(name!=null && name!=primary.name && (!ScreenFields.isUsableValue(name) ||
+                MerchantName.isInterfaceLabel(name) || MerchantName.isMetadataRow(name) ||
+                MerchantName.isFundingValue(name) || PaymentGate.hasStrongVerb(name) ||
+                PaymentGate.hasAmount(name) || platform(name)))
+            return withheld(false,"商户名称可能是界面文字")
+        val clean=if(name==primary.name)primary else primary.copy(name=name)
         val order=ScreenFields.orientation(lines)
         fun values(vararg labels:String)=labels.flatMap { ScreenFields.valuesNear(lines,it,order) }.distinctBy(::key)
         val products=values("商品","商品说明","商品名称")
-        val stores=values("门店名称","店铺名称","消费门店").filter(::specific)
+        val stores=storefronts(lines)
         val branch=if(allowBranch) MerchantName.branchFromProduct(lines,name) else null
-        if(stores.isNotEmpty() && storeConflict(text))
+        if(stores.size>1 || branch!=null && stores.any { key(it)!=key(branch) } ||
+            stores.isNotEmpty() && storeConflict(text))
             return withheld(true,"门店信息不一致")
         val store=stores.singleOrNull()
-        val heading=ScreenshotBillParser.displayHeading(text,amount)
+        val heading=ScreenshotBillParser.displayHeading(text,amount)?.let(MerchantName::storefrontText)
         val item=products.singleOrNull()
         val repeated=store!=null && item!=null && (key(item)==key(store) ||
             key(item).startsWith(key(store)+"-") || key(item).startsWith(key(store)+"·"))
@@ -96,6 +122,9 @@ object MerchantConsensus {
             return WalletMerchantEvidence.Choice(heading,Confidence.VERIFIED,"账单标题与商品") to
                 Proof(Grade.CORROBORATED,"标题、商品一致，保留收款主体供核对")
         }
+        if(store!=null && allowBranch && name!=null && platform(name) && (repeated || branch!=null))
+            return WalletMerchantEvidence.Choice(store,Confidence.VERIFIED,"门店与商品") to
+                Proof(Grade.CORROBORATED,"门店名称与商品一致")
         if(branch!=null && !branch.endsWith(")") && !branch.endsWith("）"))
             return WalletMerchantEvidence.Choice(branch,Confidence.UNVERIFIED,"商品中的候选商户") to
                 Proof(Grade.SINGLE,"仅有平台商品名称，请核对门店",true)
@@ -104,23 +133,66 @@ object MerchantConsensus {
                 if(name!=null) "平台与商品门店一致" else "商品含门店和平台标识",name==null)
         if(name==null)return primary to Proof(Grade.MISSING,"缺少可靠的商户字段",true)
         if(damaged(name))return withheld(false,"名称可能截断或含页面控件")
-        if(repeated && store!=null && name in platforms && allowBranch && MerchantName.branchFromProduct(lines,null)==null)
-            return WalletMerchantEvidence.Choice(store,Confidence.VERIFIED,"门店与商品") to
-                Proof(Grade.CORROBORATED,"门店名称与商品一致")
+        if(store!=null && allowBranch && MerchantName.platform(name)!=null && products.size<=1)
+            return WalletMerchantEvidence.Choice(store,Confidence.UNVERIFIED,"平台门店字段") to
+                Proof(Grade.SINGLE,"平台仅提供门店名称，请核对",true)
         val explicit=values("商户全称","商户名称","商家名称","收款商户","收款方全称","收款方")
         val id=key(name)
         val sources=mutableListOf<String>()
         // A geometry-derived 商户全称 line is a copy of the heading, not a second vote.
         val copied=heading!=null && key(heading)==id && lines.take(2).any {
-            it.startsWith("商户全称") && key(it.removePrefix("商户全称").trimStart(' ',':','：'))==id
+            it.startsWith("商户全称") && key(MerchantName.storefrontText(it.removePrefix("商户全称").trimStart(' ',':','：')))==id
         }
-        if(!copied && explicit.any {key(it)==id})sources+="商户字段"
+        if(!copied && explicit.any {key(MerchantName.storefrontText(it))==id})sources+="商户字段"
         if(heading!=null && key(heading)==id)sources+="标题"
         if(store!=null && key(store)==id)sources+="门店"
         if(item!=null && id.length>=3 && (supports(name,item) || key(item).startsWith(id+"-")))sources+="商品"
-        if(name in platforms)return primary to Proof(Grade.WEAK,"仅识别到平台，未核实门店",true)
-        if(sources.size>=2)return primary to Proof(Grade.CORROBORATED,sources.joinToString("、")+"一致")
-        return primary to Proof(Grade.SINGLE,sources.firstOrNull() ?: "账单商户",id.length<=1)
+        if(platform(name))return primary to Proof(Grade.WEAK,"仅识别到平台，未核实门店",true)
+        if(sources.size>=2)return clean to Proof(Grade.CORROBORATED,sources.joinToString("、")+"一致")
+        return clean to Proof(Grade.SINGLE,sources.firstOrNull() ?: "账单商户",id.length<=1)
+    }
+
+    /** A one-character discrepancy can distinguish two different locations. */
+    fun possibleStoreTypo(previous:String?,candidate:String):Boolean {
+        if(!kapi.core.llm.OcrNameConsensus.similarName(previous,candidate))return false
+        val old=key(previous ?: return false)
+        val current=key(candidate)
+        if(old.substringAfter('(',"")!=current.substringAfter('(',""))return false
+        if(old.endsWith("店") || current.endsWith("店")) {
+            val at=old.indices.firstOrNull {old[it]!=current.getOrNull(it)} ?: return false
+            if(at>=minOf(old.length,current.length)-4 ||
+                old[at] in "东西南北中上下前后" || current.getOrNull(at)?.let {it in "东西南北中上下前后"}==true)return false
+        }
+        return true
+    }
+
+    /** Review after a transaction has already matched. Never used to link records.
+     * A collapsed Alipay page may lack an order number. The original stored product,
+     * current visible heading and 商品说明 must then all be the exact same storefront.
+     * Only flag shortened OCR with retained characters, never another branch. */
+    fun corroboratedStoreUpdate(previous:String?,note:String?,e:ReceiptEvidence.Assessment):Boolean {
+        if(e.packageName!=AlipayPaymentResult.PACKAGE || e.verdict!=ReceiptEvidence.Verdict.READY ||
+            e.merchantProof?.grade!=Grade.CORROBORATED || e.merchantProof?.retry!=false || !e.detail || e.completion ||
+            e.fact(Field.ACCOUNT).confidence!=Confidence.VERIFIED ||
+            e.fact(Field.MERCHANT).confidence!=Confidence.VERIFIED)return false
+        val shop=e.fact(Field.MERCHANT).value ?: return false
+        val old=previous?.trim() ?: return false
+        if(note?.trim()!=shop || !specific(shop) || old==shop ||
+            !shop.endsWith("店") || shop.length !in 6..30 || old.length !in 4..(shop.length-2) ||
+            listOf("店","分部","路","街","区","村","广场","中心","总号","公司").any(old::contains) ||
+            old.drop(2).any {it in "东西南北"} || !shop.startsWith(old.take(2)) || old.any { it !in '一'..'鿿' } || shop.any { it !in '一'..'鿿' })return false
+        val amount=e.parsed?.best?.amountMinor ?: return false
+        val rows=e.text.lines()
+        if(ScreenshotBillParser.displayHeading(e.text,amount)!=shop ||
+            ScreenFields.valuesNear(rows,"商品说明",ScreenFields.orientation(rows)).singleOrNull()!=shop)return false
+        // A damaged OCR abbreviation sometimes reorders blocks of two characters.
+        // Require a second matching bigram outside the prefix. Allow a single
+        // noisy glyph only on longer labels. Do not match different addresses.
+        val stem=shop.drop(2).dropLast(1)
+        val tail=old.drop(2)
+        if(tail.windowed(2).none(stem::contains))return false
+        val remaining=stem.toMutableList()
+        return tail.count { !remaining.remove(it) } <= (if(old.length>=6)1 else 0)
     }
 
     // Same pixels, two resolutions. Select an entire reading, never concatenate two receipts.
@@ -138,7 +210,7 @@ object MerchantConsensus {
                 a.fact(it).confidence==Confidence.VERIFIED && b.fact(it).confidence==Confidence.VERIFIED
         })return false
         val original=a.fact(Field.MERCHANT).value ?: return true
-        return original==b.fact(Field.MERCHANT).value || original in platforms &&
+        return original==b.fact(Field.MERCHANT).value || platform(original) &&
             MerchantName.branchFromProduct(b.text.lines(),original)==b.fact(Field.MERCHANT).value
     }
 }

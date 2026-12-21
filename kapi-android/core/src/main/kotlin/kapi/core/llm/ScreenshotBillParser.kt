@@ -167,6 +167,7 @@ object ScreenshotBillParser {
         return cleaned.getOrNull(indices.single()-1)?.trimEnd('>','〉','›','»',' ','　')?.takeIf {
             it.length in 2..50 && it.any{c->c.isLetter()} &&
                 !kapi.core.auto.MerchantName.isInterfaceLabel(it) &&
+                !kapi.core.auto.MerchantName.isMetadataRow(it) && !kapi.core.auto.MerchantName.isFundingValue(it) &&
                 ScreenFields.FIELD_LABELS.none{label->it.contains(label)} &&
                 listOf("账单","支付成功","付款成功","交易成功","收款成功","转账成功","扣款成功","消费成功","退款成功","加载","失败","等待","取消","关闭","处理中","交易详情","支付详情","订单详情","完成","收入","支出","优惠","余额","当前状态","人民币","金额","收支").none{word->it.contains(word)} &&
                 !nonHeading.containsMatchIn(it)

@@ -294,6 +294,9 @@ class AutoCapturePipeline(
     // but never let a changing rewards banner or a reversed tree split a draft.
     private fun alipaySection(raw:String):String? {
         val rows=ScreenFields.collapse(ReceiptEvidence.normalize(raw.substringBefore(RAW_SEPARATOR)).lines())
+        if(rows.any { it.startsWith("缴费说明") }) {
+            kapi.core.auto.ReceiptAmountBreakdown.utilitySection(rows.joinToString("\n"))?.let { return it }
+        }
         val ordered=if(ScreenFields.orientation(rows)==ScreenFields.Orientation.VALUE_BEFORE_LABEL)rows.asReversed() else rows
         val debit=ordered.any {it=="自动扣款成功" || it=="定时扣款成功" || it=="扣款成功" || it=="自动支付成功"}
         val end=ordered.indexOfFirst { (!debit && it.startsWith("支付奖励")) || it.startsWith("账单管理") }

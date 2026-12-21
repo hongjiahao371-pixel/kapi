@@ -1,8 +1,8 @@
-# 归账 Android 0.1.229
+# 归账 Android 0.1.232
 
-[下载正式 APK](https://github.com/hongjiahao371-pixel/kapi/releases/download/android-v0.1.229/guizhang-android-0.1.229.apk) · [版本说明与校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.229) · [Android 工程和构建指南](kapi-android/README.md) · [NAS 与 Docker 部署](https://github.com/hongjiahao371-pixel/kapi/blob/main/kapi-sync/DEPLOYMENT.md)
+[下载正式 APK](https://github.com/hongjiahao371-pixel/kapi/releases/download/android-v0.1.232/guizhang-android-0.1.232.apk) · [版本说明与校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.232) · [Android 工程和构建指南](kapi-android/README.md) · [NAS 与 Docker 部署](https://github.com/hongjiahao371-pixel/kapi/blob/main/kapi-sync/DEPLOYMENT.md)
 
-新版会交叉核对商户与商品信息，遇到遮挡时短暂重试。重复查看同一笔详情会优先复用原草稿。
+新版改进支付宝扫码、优惠实付和微信平台订单识别。收款人或用途不明确时保留核对，重复查看同一笔会优先复用草稿。返回交易搜索列表时收起上一笔提醒。
 
 手机可独立记账。GitHub 正式包名为 `kapi.ledger`，可覆盖升级同签名正式版。旧内测包 `kapi.ledger.debug` 请使用对应的升级包，切勿卸载清空原数据或同时启用两个包的自动记账和同步。
 

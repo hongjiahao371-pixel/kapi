@@ -49,10 +49,11 @@ internal object WalletMerchantEvidence {
         if (nonMerchantPage || parsed?.direction == Direction.INCOME && "退款详情" !in lines) {
             return Choice(null, ReceiptEvidence.Confidence.MISSING, "个人交易")
         }
-        if (pkg == WechatPaymentResult.PACKAGE && lines.any { it.startsWith("扫二维码付款") }) {
+        if (pkg == WechatPaymentResult.PACKAGE && lines.any(WechatQrCounterparty::isLabel)) {
             val text=lines.joinToString("\n")
             if (WechatQrCounterparty.hasConflictingRecipients(text)) return conflict
             WechatQrCounterparty.read(text)?.takeIf(::usable)?.let { return verified(it, "微信二维码收款方") }
+            if (WechatQrCounterparty.hasPeerHeading(text)) return missing
         }
 
         // Respect direction inferred from independent metadata controls. When both
@@ -129,6 +130,15 @@ internal object WalletMerchantEvidence {
             val store=lines[3]
             if (store==parsed.merchant && usable(store) && store !in controlLines &&
                 !MerchantName.belongsToMetadata(lines,3,orientation)) return verified(store,"账单标题")
+        }
+        // Two signed rows are normal on a utility bill. Bind the merchant
+        // to the settled debit only after the complete discount reconciles.
+        if (pkg == AlipayPaymentResult.PACKAGE && detail && parsed?.direction == Direction.EXPENSE &&
+            lines.any { it.startsWith("缴费说明") }) {
+            val breakdown = ReceiptAmountBreakdown.read(lines.joinToString("\n"))
+            val store = breakdown?.utilityHeading
+            if (store != null && breakdown.paidMinor == parsed.best?.amountMinor && usable(store) && store !in controlLines)
+                return verified(store, "账单标题")
         }
         // Reversed discount detail: the discount is also signed. Only the
         // explicit debit row after settlement can identify the terminal store.

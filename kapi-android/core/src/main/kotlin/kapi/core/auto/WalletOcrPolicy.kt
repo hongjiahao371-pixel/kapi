@@ -112,6 +112,7 @@ object WalletOcrPolicy {
         if(pkg==UnionPayReceipt.PACKAGE)return !PaymentGate.authenticationPending(text) &&
             (preferScreenshot || !readable(pkg,text)) && UnionPayReceipt.candidate(text)
         if (PaymentGate.authenticationPending(text) || pkg !in packages || excluded.any { activity.contains(it) } || nonPayment.any(text::contains)) return false
+        if (PaymentPageIdentity.isStatementNavigation(pkg,activity,text)) return false
         if (!preferScreenshot && readable(pkg, text)) return false
         val lines = text.lines().map(String::trim).filter(String::isNotBlank)
         val peer=pkg==WechatPaymentResult.PACKAGE && PeerPaymentReceipt.read(text)!=null
@@ -180,12 +181,40 @@ object WalletOcrPolicy {
     /** OCR is stricter than notification text. Never promote a price or a success caption alone. */
     fun accepted(pkg: String, text: String): String? = accepted(pkg,text,FrameChecks(pkg))
 
+    // Repair the field label only. A similarly spelled shop name, product, note or
+    // chat line must not supply the missing payee in a collapsed Alipay WebView.
+    private val damagedPayee = Regex("""^[|丨 ]*收款[万方][全金]称[ :：]+(.+)$""")
+    private fun alipayReceiptLabels(rows: List<String>): List<String> {
+        if (rows.size !in 9..120 || rows.first() != "账单详情" ||
+            rows.any { it.startsWith("收款方全称") || it.startsWith("对方账户") } ||
+            rows.count { it=="交易成功" || it=="自动扣款成功" }!=1 ||
+            rows.none { it.startsWith("账单分类") }) return rows
+        val row=rows.indexOfFirst { damagedPayee.matches(it) }
+        if (row<4 || rows.drop(row+1).any { damagedPayee.matches(it) }) return rows
+        val value=damagedPayee.matchEntire(rows[row])!!.groupValues[1].trim()
+        if (!ScreenFields.isUsableValue(value) || value.none { it.isLetter() } ||
+            value.length>80 || MerchantName.isInterfaceLabel(value)) return rows
+        val before=rows.subList(0,row)
+        val paid=before.indexOfFirst { it.startsWith("支付时间") || it.startsWith("付款时间") }
+        val method=before.indexOfFirst { it.startsWith("付款方式") || it.startsWith("支付方式") }
+        val product=before.indexOfFirst { it.startsWith("商品说明") }
+        if (paid<=0 || method<=paid || product<=method ||
+            before.none { it.startsWith("-") && signedPrice.matches(it) } ||
+            rows.drop(row+1).none { it.startsWith("账单管理") }) return rows
+        return rows.toMutableList().apply { set(row,"收款方全称 $value") }
+    }
+
     private fun accepted(pkg:String,text:String,checks:FrameChecks):String? {
         if(pkg==UnionPayReceipt.PACKAGE)return UnionPayReceipt.read(
             ScreenshotBillParser.normalize(kapi.core.llm.ReceiptOcrScript.normalize(text)))?.text
         if (PaymentGate.authenticationPending(text) || pkg !in packages || text.length > 8_000 || nonPayment.any(text::contains)) return null
         val prepared = kapi.core.llm.ReceiptOcrScript.normalize(text).lines().joinToString("\n") { line ->
             when {
+                // Known field glyph errors. Keep all amounts, names and account digits intact.
+                pkg==AlipayPaymentResult.PACKAGE && line.trim().startsWith("订单金颜 ") ->
+                    line.replaceFirst("订单金颜", "订单金额")
+                pkg==AlipayPaymentResult.PACKAGE && line.trim().matches(Regex("付款方式 +余[领额]宝[>›〉]?")) ->
+                    "付款方式 余额宝"
                 line.trim().startsWith("收款方金称 ") -> line.replaceFirst("收款方金称", "收款方全称")
                 line.trim() == "交易详惰" -> "交易详情"
                 pkg==AlipayPaymentResult.PACKAGE && line.trim().matches(Regex("[く<〈‹] *账单详[情惰]")) -> "账单详情"
@@ -199,10 +228,13 @@ object WalletOcrPolicy {
         // Display capture on API 30-33 includes the status bar. Remove only a
         // clock row immediately above a recognized receipt heading; no arbitrary
         // preamble (chat, gallery or a second receipt) may be discarded.
-        val normalizedLines = ScreenFields.collapse(clean.lines())
+        val normalizedLines = ScreenFields.collapse(clean.lines()).let {
+            if (pkg==AlipayPaymentResult.PACKAGE) ReceiptAmountBreakdown.recoverDetailHeader(it) else it
+        }
         val statusClock = Regex("^\\d{1,2}:\\d{2}(?:\\s+(?i:[o〇◯○k]|[345]g|sg|g|lte|wifi|[\\p{P}\\p{S}]|\\s){1,24})?$")
-        val lines = if(normalizedLines.size > 1 && statusClock.matches(normalizedLines[0]) && normalizedLines[1] in titles)
+        val body = if(normalizedLines.size > 1 && statusClock.matches(normalizedLines[0]) && normalizedLines[1] in titles)
             normalizedLines.drop(1) else normalizedLines
+        val lines = if (pkg==AlipayPaymentResult.PACKAGE) alipayReceiptLabels(body) else body
         val receiptText=lines.joinToString("\n")
         AlipayCollectionReceipt.read(pkg,receiptText)?.let { credit ->
             return credit.text.takeIf { checks.evidence(it).canPrompt }
@@ -230,8 +262,14 @@ object WalletOcrPolicy {
             parsed.merchant?.takeIf { it==WechatQrCounterparty.read(receiptText) ||
                 it==ScreenshotBillParser.verifiedHeading(receiptText,amount) }
         } else null
-        val normalized = native ?: if (!merchant.isNullOrBlank())
-            lines.take(1).joinToString("\n") + "\n商户全称：$merchant\n" + lines.drop(1).joinToString("\n") else receiptText
+        // Preserve the original title/amount adjacency even when the wallet omits
+        // the navigation bar. A copied title must never split those two rows.
+        val normalized = when {
+            native != null -> native
+            merchant.isNullOrBlank() -> receiptText
+            lines.firstOrNull()==merchant -> "商户全称：$merchant\n$receiptText"
+            else -> lines.first()+"\n商户全称：$merchant\n"+lines.drop(1).joinToString("\n")
+        }
         return MerchantConsensus.carryReview(normalized,MerchantConsensus.OCR_REVIEW in lines).takeIf { checks.evidence(it).canPrompt }
     }
 
@@ -266,7 +304,16 @@ object WalletOcrPolicy {
     private fun completeAlipayLayout(receipt:String,evidence:ReceiptEvidence.Assessment):Boolean {
         if(!receipt.startsWith("账单详情\n"))return false
         val lines=receipt.lines()
-        if(lines.count { signedPrice.matches(it) }!=1 || lines.none { it.startsWith("账单分类") })return false
+        if(lines.none { it.startsWith("账单分类") })return false
+        if(lines.any { it.startsWith("缴费说明") } && evidence.time?.malformed==false &&
+            evidence.parsed?.direction==kapi.core.llm.Direction.EXPENSE &&
+            evidence.fact(ReceiptEvidence.Field.MERCHANT).confidence==ReceiptEvidence.Confidence.VERIFIED) {
+            val bill=ReceiptAmountBreakdown.read(receipt)
+            if(bill?.utilityHeading!=null && bill.utilityHeading==evidence.parsed.merchant &&
+                bill.paidMinor==evidence.parsed.best?.amountMinor &&
+                lines.any { it.startsWith("账单管理") } && lines.any { it.startsWith("户号") })return true
+        }
+        if(lines.count { signedPrice.matches(it) }!=1)return false
         val status=lines.singleOrNull { it=="交易成功" || it=="自动扣款成功" } ?: return false
         if(status=="交易成功" && evidence.parsed?.direction==kapi.core.llm.Direction.INCOME &&
             evidence.requiresReview && AlipayCollectionReceipt.read(evidence.packageName,receipt)!=null)return true
@@ -287,6 +334,7 @@ object WalletOcrPolicy {
             return accepted
         }
         if(excluded.any {activity.contains(it)})return null
+        if(PaymentPageIdentity.isStatementNavigation(pkg,activity,nodeText))return null
         val receipt = checks.acceptedText(ocrText) ?: return null
         val evidence=checks.evidence(receipt)
         // Alipay can withhold the order number until "more" is expanded.

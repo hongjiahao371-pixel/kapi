@@ -9,7 +9,7 @@ import kapi.core.llm.ScreenshotBillParser
 /** One field-level decision for native text, local OCR, routing and the review UI.
  * Values are private evidence. Only enum names/counts belong in diagnostics. */
 object ReceiptEvidence {
-    const val VERSION="receipt-evidence-20261219-r6"
+    const val VERSION="receipt-evidence-20261221-r8"
     const val AMOUNT_REVIEW_TAG = "证据金额待核对\n"
     enum class Field { PAID_AMOUNT, ORIGINAL_AMOUNT, CURRENCY, STATUS, MERCHANT, PAYMENT_TIME, PAYMENT_ID, ACCOUNT, DIRECTION }
     enum class Confidence { VERIFIED, REFERENCE, MISSING, UNVERIFIED, CONFLICT }
@@ -97,7 +97,8 @@ object ReceiptEvidence {
         val amount=initial?.best?.amountMinor
         val resolveMerchant=pkg in WalletPaymentCompletion.packages && settled && foreign==null &&
             peer==null && refund==null && completed==null && initial?.direction==Direction.EXPENSE &&
-            !WechatQrCounterparty.hasConflictingRecipients(text) && WechatQrCounterparty.read(text)==null &&
+            !(pkg==WechatPaymentResult.PACKAGE && lines.any(WechatQrCounterparty::isLabel) &&
+                WechatQrCounterparty.hasPeerHeading(text)) &&
             lines.none { row->listOf("对方账户","转账备注","红包说明","转账单号","还款到").any { row.startsWith(it) } }
         val resolved=if(resolveMerchant && amount!=null)
             WalletReceiptRecognition.merchant(pkg,lines,null,amount) else null

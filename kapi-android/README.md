@@ -1,6 +1,6 @@
-# 归账 Android 0.1.229
+# 归账 Android 0.1.232
 
-本分支提供归账 Android 0.1.229 的工程快照，版本码 2075408。可在 Android Studio 中打开 `kapi-android/`，同时保留仓库内的 `shared/recognition/` 供本地测试使用。根目录 README 中的正式 APK 链接对应已公开的 Release。
+本分支提供归账 Android 0.1.232 的工程快照，版本码 2075708。可在 Android Studio 中打开 `kapi-android/`，同时保留仓库内的 `shared/recognition/` 供本地测试使用。根目录 README 中的正式 APK 链接对应已公开的 Release。
 
 在「设置 → 关于归账 → 检查更新」可手动检查或启用每日自动检查。详见[应用内更新](APP-UPDATES.md)。
 

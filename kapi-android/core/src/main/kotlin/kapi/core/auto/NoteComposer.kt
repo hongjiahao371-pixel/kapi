@@ -142,8 +142,12 @@ object NoteComposer {
         // A dated product such as "2026-10-11 19:50 助力车" is content,
         // while a date-only row still cannot become the purchased item.
         for (label in listOf("商品说明", "红包说明", "商品", "缴费说明")) {
-            val candidate = ScreenFields.valueNear(lines, label, ScreenFields.orientation(lines)) {
-                productValue(it) != null
+            val candidate = ScreenFields.valueNear(lines, label, ScreenFields.orientation(lines)) { value ->
+                // An inline funding row next to a wrapped utility description
+                // is not product text, even if the date row is also inline.
+                productValue(value) != null && (label != "缴费说明" ||
+                    listOf("付款方式", "支付方式", "户号", "缴费户号").none { value == it || value.startsWith("$it ") ||
+                        value.startsWith("$it:") || value.startsWith("$it：") })
             }
             candidate?.let(::productValue)?.let { return it }
         }

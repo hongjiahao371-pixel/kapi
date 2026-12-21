@@ -62,7 +62,33 @@ object PaymentPageIdentity {
             (daily && reportControls && "交易详情" in compact)
     }
 
+    // Alipay search exposes one compact accessibility description per result.
+    // It may have neither the usual statement tabs nor a search field. A single
+    // date or a partially loaded detail must never end the current receipt.
+    private val resultTime = Regex("""(?:0?[1-9]|1[0-2])月(?:0?[1-9]|[12]\d|3[01])日(?:[01]?\d|2[0-3])点[0-5]?\d分""")
+    private val resultAmount = Regex("""\d[\d,]*\.\d{2}(?!\d)""")
+    private val detailFields = listOf("账单详情","交易详情","转账详情","退款详情","红包详情","收款详情",
+        "收款方全称","商户全称","交易单号","支付时间","交易时间","付款时间","收款时间",
+        "交易成功","支付成功","付款成功","支付完成","请输入密码","验证码")
+    private fun statementRows(text:String):Boolean {
+        if ('点' !in text || '月' !in text || '分' !in text) return false
+        // Require separate rows. Even identical orders may be genuine results.
+        return text.lineSequence().filter { row ->
+            row.length <= 200 && resultTime.containsMatchIn(row) && resultAmount.containsMatchIn(row)
+        }.take(2).count()==2 && detailFields.none(text::contains)
+    }
+
+    /** Activity comes from the *visible* wallet window, never a previous event. */
+    fun isStatementNavigation(pkg:String, activity:String, text:String):Boolean {
+        if(pkg!=AlipayPaymentResult.PACKAGE) return false
+        if(activity=="com.alipay.android.phone.businesscommon.globalsearch.ui.MainSearchActivity" ||
+            activity=="com.alipay.mobile.bill.list.ui.BillDateSelectionActivity")
+            return detailFields.none(text::contains)
+        return statementRows(text)
+    }
+
     fun isKnownNonDetail(text: String): Boolean {
+        if (statementRows(text)) return true
         if (wechatPaymentFeed(text)) return true
         val lines=ScreenFields.collapse(text.lines()).toSet()
         if (isDetail(text)) return false

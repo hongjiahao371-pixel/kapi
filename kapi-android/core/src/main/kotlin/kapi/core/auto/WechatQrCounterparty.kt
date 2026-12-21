@@ -7,29 +7,49 @@ object WechatQrCounterparty {
     private val peerHeading = Regex("""扫(?:二维)?码付款[-－—–:：]?给""")
     fun hasPeerHeading(text:String):Boolean {
         if ('扫' !in text || '给' !in text) return false
-        return peerHeading.containsMatchIn(text.filterNot { it.isWhitespace() || it=='\u200B' })
+        return peerHeading.containsMatchIn(text.filterNot { it.isWhitespace() || it=='\u200B' }) || reversePeer.containsMatchIn(text)
     }
 
-    private fun recipients(lines:List<String>)=lines.mapNotNull {line->
-        listOf("扫二维码付款-给","扫二维码付款－给","扫二维码付款—给").firstOrNull(line::startsWith)?.let {line.removePrefix(it).trim()}
-    }.distinct()
-    fun hasConflictingRecipients(text:String)=recipients(ScreenFields.collapse(text.lines())).size>1
+    private val reversePeer=Regex("""(?m)^\s*给[^\n]+\n扫\s*(?:二\s*维\s*)?码\s*付\s*款\s*[-－—–:：]?\s*$""")
+    private val heading = Regex("""^扫\s*(?:二\s*维\s*)?码\s*付\s*款\s*[-－—–:：]?\s*给\s*(.*)$""")
+    private val qrOnly = Regex("""^扫\s*(?:二\s*维\s*)?码\s*付\s*款\s*[-－—–:：]?$""")
+    private val signed = Regex("""^[-−]\s*[¥￥]?\s*\d+(?:\.\d{1,2})?$""")
+    fun isLabel(value:String)=value.startsWith('扫') && (qrOnly.matches(value) || heading.matches(value))
+    // Keep the row span with its recipient. A complete phrase in a remark
+    // cannot supply the name for a different, damaged heading at the price.
+    private data class Recipient(val name:String,val from:Int,val to:Int)
+    private fun recipients(lines:List<String>):List<Recipient> = buildList {
+        for ((i,line) in lines.withIndex()) {
+            if(!line.startsWith('扫'))continue
+            val part=heading.matchEntire(line)?.groupValues?.get(1)?.trim()
+            if(!part.isNullOrEmpty())add(Recipient(part,i,i))
+            if(!qrOnly.matches(line))continue
+            for(step in listOf(1,-1)) {
+                val next=lines.getOrNull(i+step)?.takeIf {it.startsWith("给")} ?: continue
+                val name=next.drop(1).trim()
+                if(name.isNotEmpty())add(Recipient(name,minOf(i,i+step),maxOf(i,i+step)))
+            }
+        }
+    }
+    fun hasConflictingRecipients(text:String)="给" in text && "扫" in text &&
+        recipients(ScreenFields.collapse(text.lines())).distinctBy {it.name}.size>1
     fun read(text: String): String? {
+        if("扫" !in text || "给" !in text)return null
         val lines = ScreenFields.collapse(text.lines())
-        val completeFields=TransactionTime.resolve(text,0,"EXPENSE").let {!it.requiresReview && it.paidAt!=null} &&
-            lines.count {it.matches(Regex("^[-−]\\s*[¥￥]?\\s*\\d+(?:\\.\\d{1,2})?$"))}==1
+        val recipients=recipients(lines)
+        val price=lines.indices.singleOrNull {signed.matches(lines[it])} ?: return null
+        val recipient=recipients.map {it.name}.distinct().singleOrNull() ?: return null
+        if(recipients.none { it.from==price+1 || it.to==price-1 })return null
+        val completeFields=TransactionTime.resolve(text,0,"EXPENSE").let {!it.requiresReview && it.paidAt!=null}
         if ((lines.none { it == "账单详情" || MerchantName.isDetailNavigationRow(it) } && !completeFields) ||
             PaymentId.ofKind(text, PaymentId.Kind.WECHAT_TXN) == null ||
             lines.none { it == "支付成功" || it.matches(Regex("^当前状态[ :：]+支付成功$")) } ||
             !text.contains("支付方式") ||
             listOf("按住说话", "发送给朋友", "选择聊天", "账单列表").any(text::contains)) return null
-        val recipients = recipients(lines)
-        // Digits are legal in explicitly named counterparties (including Unicode nickname glyphs).
-        // They remain disallowed in generic amount-neighbour guessing.
-        return recipients.singleOrNull()?.takeIf {
-            it.length in 1..60 && it.any(Char::isLetter) &&
-                !MerchantName.isInterfaceLabel(it) && !it.contains("http", ignoreCase = true) &&
-                it.none { c -> c.isISOControl() || c in "¥￥$" } &&
+        return recipient.takeIf {
+            it.length in 1..60 && it.any(Char::isLetter) && !isLabel(it) &&
+                !MerchantName.isInterfaceLabel(it) && !MerchantName.isMetadataRow(it) && !MerchantName.isFundingValue(it) &&
+                !it.contains("http", ignoreCase = true) && it.none { c -> c.isISOControl() || c in "¥￥$" } &&
                 !PaymentGate.hasAmount(it) && !PaymentGate.hasStrongVerb(it)
         }
     }

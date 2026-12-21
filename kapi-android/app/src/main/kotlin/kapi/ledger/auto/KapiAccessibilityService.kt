@@ -16,6 +16,7 @@ import kapi.core.auto.CheckoutFlow
 import kotlinx.coroutines.Job
 import kapi.core.auto.AutoBook
 import kapi.core.auto.PaymentId
+import kapi.core.auto.ReceiptEvidence
 import kapi.core.auto.PaymentShape
 import kapi.ledger.container
 import kapi.ledger.BuildConfig
@@ -442,6 +443,17 @@ class KapiAccessibilityService : AccessibilityService() {
         if (!kapi.ledger.privacy.PrivacyAccess.allowed) return false
         val nativeNodes = if (pkg in kapi.core.auto.WalletOcrPolicy.packages) collectTexts(pkg) else null
         nativeNodes?.joinToString("\n") { it.text }?.let { native ->
+            // Keep a late covered-window event from retiring a newer card.
+            // Navigation settles this read, but must not block the next detail.
+            if (pkg == kapi.core.auto.AlipayPaymentResult.PACKAGE &&
+                activeRoot()?.windowId == lastReadWindowId &&
+                kapi.core.auto.PaymentPageIdentity.isStatementNavigation(pkg,
+                    walletActivities.activity(pkg,lastReadWindowId),native)) {
+                walletJob?.cancel()
+                walletVisual.stop()
+                leaveWalletReceipt()
+                return true
+            }
             if(kapi.core.auto.PaymentPageIdentity.isKnownNonDetail(native)) {
                 leaveWalletReceipt()
             }
@@ -893,7 +905,11 @@ class KapiAccessibilityService : AccessibilityService() {
             }
             if (!kapi.core.auto.PaymentPageIdentity.keepsReceiptSession(text,pkg)) store.clearDupSession()
             traceThrottled(pkg, screenGate.why)
-            CaptureDiagnostics.mark("wallet-gate",Stage.RULE_REJECTED,Reason.WRONG_PAGE)
+            val reason = when (rules.evidence?.reason) {
+                ReceiptEvidence.Reason.AMOUNT_UNVERIFIED, ReceiptEvidence.Reason.AMOUNT_CONFLICT -> Reason.MISSING_FIELDS
+                else -> Reason.WRONG_PAGE
+            }
+            CaptureDiagnostics.mark("wallet-gate",Stage.RULE_REJECTED,reason)
             return false
         }
 

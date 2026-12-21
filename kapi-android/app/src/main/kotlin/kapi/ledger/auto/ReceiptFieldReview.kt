@@ -14,18 +14,35 @@ internal object ReceiptFieldReview {
     fun merchantDifference(original:kapi.ledger.data.TxnEntity, evidence:ReceiptEvidence.Assessment):String? {
         if(original.deleted || original.toAccountId!=null || original.refundOfId!=null ||
             original.currencyConversionJson!=null || original.direction!="EXPENSE" ||
-            !evidence.detail || evidence.completion || evidence.verdict!=ReceiptEvidence.Verdict.READY ||
+            !evidence.detail || evidence.completion || !evidence.canPrompt ||
             evidence.parsed?.best?.amountMinor!=original.amountMinor || evidence.parsed?.direction?.name!=original.direction) return null
         val merchant=evidence.fact(ReceiptEvidence.Field.MERCHANT)
-        if(merchant.confidence!=ReceiptEvidence.Confidence.VERIFIED || merchant.label=="个人交易")return null
+        if(merchant.label=="个人交易")return null
         val name=merchant.value ?: return null
-        if(!kapi.core.llm.OcrNameConsensus.similarName(original.merchant,name))return null
-        val key=evidence.identity?.provider ?: return null
-        val saved=kapi.ledger.data.LedgerDedupe.identity(original.externalKey,original.note)
-        if(saved!=key)return null
+        // A platform title and its restaurant usually have no characters in
+        // common. Suggest a correction only for a matching product suffix on
+        // the exact WeChat payment. This branch never edits the stored row.
+        val platform=kapi.core.auto.MerchantName.platform(original.merchant)
+        val store=platform!=null && evidence.packageName==kapi.core.auto.WechatPaymentResult.PACKAGE &&
+            evidence.strictDetailProof && evidence.identity?.provider?.startsWith("WECHAT_TXN:")==true &&
+            evidence.reviewFields.all { it==ReceiptEvidence.Field.MERCHANT } &&
+            evidence.merchantProof?.grade in setOf(kapi.core.auto.MerchantConsensus.Grade.SINGLE,kapi.core.auto.MerchantConsensus.Grade.CORROBORATED) &&
+            MerchantName.matchesPlatformProduct(evidence.text,platform,name)
         val timestamp=evidence.time ?: return null
         if(timestamp.requiresReview || timestamp.source!="PAYMENT" || timestamp.precision!="SECOND" ||
             timestamp.selectedAt/1000!=original.occurredAt/1000)return null
+        val key=evidence.identity?.provider
+        val saved=kapi.ledger.data.LedgerDedupe.identity(original.externalKey,original.note)
+        if(saved!=key)return null
+        // Only when both IDs are absent can an already matched receipt rely on
+        // the old product note and corroborated current storefront for review.
+        if(original.source in setOf("A11Y","OCR","LOCAL_FALLBACK") &&
+            (key!=null || (original.externalKey.isNullOrBlank() && kapi.core.auto.PaymentId.extract(evidence.text)==null)) &&
+            kapi.core.auto.MerchantConsensus.corroboratedStoreUpdate(original.merchant,original.note,evidence))return name
+        if(key==null)return null
+        if(!store && (evidence.verdict!=ReceiptEvidence.Verdict.READY ||
+            merchant.confidence!=ReceiptEvidence.Confidence.VERIFIED ||
+            !kapi.core.auto.MerchantConsensus.possibleStoreTypo(original.merchant,name)))return null
         return name
     }
 

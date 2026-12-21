@@ -544,6 +544,10 @@ fun DraftsScreen(
         val suggestion by androidx.compose.runtime.produceState<String?>(null,draft) {
             value=container.autoBookStore.merchantCorrections.suggest(container.db,draft,ReceiptFieldReview.assessment(draft))
         }
+        val shop=remember(draft) {
+            if(CaptureEntryPolicy.merchantChosen(draft))null else ReceiptFieldReview.assessment(draft)
+                ?.takeIf {it.parsed?.merchant==draft.merchant}?.let(kapi.core.auto.MerchantName::shopHint)
+        }
         val issue=merchantInputError(name)
         FormDialog(
             onDismissRequest = { merchantDraftId=null },
@@ -552,6 +556,8 @@ fun DraftsScreen(
                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                     Text("账本："+(ledgerNames[draft.ledgerId] ?: "原账本"))
                     Text("请按实际账单填写。这里只更新草稿，随后还需单笔确认。")
+                    if(shop!=null && name==draft.merchant)
+                        MiniAction("商品里的门店 · "+shop,BrandDeep,true) {name=shop}
                     suggestion?.takeIf {it!=name}?.let {s->
                         MiniAction("采用近期纠正 · "+s,BrandDeep,true) {name=s}
                     }

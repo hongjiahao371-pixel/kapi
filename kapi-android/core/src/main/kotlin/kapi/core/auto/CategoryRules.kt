@@ -396,6 +396,60 @@ object CategoryRules {
             it.startsWith("转账成功￥")
         } == true
 
+    // A store-like display name on a personal collection code is still a nickname.
+    // Only the wallet's own structured category can help here, not the payee name.
+    private val personalPayee = Regex("""[（(]\s*个人\s*[)）]""")
+    private val qrCollection = Regex("""收[钱线款]码收款|扫收[钱款]码付款""")
+    internal fun personalCode(text:String):Boolean =
+        WechatQrCounterparty.hasPeerHeading(text) ||
+            ("个人" in text && qrCollection.containsMatchIn(text) && personalPayee.containsMatchIn(text))
+
+    private fun walletCategory(lines:List<String>):Path? {
+        val value=ScreenFields.valuesNear(lines,"账单分类",ScreenFields.orientation(lines))
+            .singleOrNull()?.trimEnd('>','›','〉',' ')
+        return when(value) {
+            "餐饮美食" -> Path("餐饮")
+            "日用百货" -> Path("日用")
+            "数码电器" -> Path("购物","数码")
+            else -> null
+        }
+    }
+
+    // A register receipt can show a trading name above the price and an
+    // independently labelled sole proprietor below it. Only trust exact trades
+    // at the end of the registered business, never the processor or a company.
+    private val registerProduct = Regex("""(?:收银{1,2}收款|收银台收款|门店收款|收钱码收款|扫码收款|付款码支付)""")
+    private val proprietor = Regex("""^.{2,40}?(餐饮店|餐饮服务店|小吃店|饭馆|面馆|水果店|便利店|超市|药房|药店)[（(]个体工商户{1,2}[)）]$""")
+    private fun registeredShop(merchant:String,lines:List<String>,product:String?):Path? {
+        if (product==null || !registerProduct.matches(product) || !MerchantConsensus.specific(merchant) ||
+            !merchant.endsWith("店") || lines.none { it=="交易成功" || it=="支付成功" || it=="当前状态 支付成功" }) return null
+        val order=ScreenFields.orientation(lines)
+        val names=listOf("商户全称","收款方全称").flatMap { ScreenFields.valuesNear(lines,it,order) }
+            .filterNot { it==merchant }.distinct()
+        val business=names.singleOrNull() ?: return null
+        val trade=proprietor.matchEntire(business)?.groupValues?.get(1) ?: return null
+        val path=when(trade) {
+            "水果店" -> Path("餐饮","水果")
+            "超市","便利店" -> Path("日用",trade)
+            "药店","药房" -> Path("医疗","药品")
+            else -> Path("餐饮")
+        }
+        val wallet=walletCategory(lines)
+        return path.takeIf { wallet==null || wallet.major==path.major }
+    }
+
+    // Application code only offers an option when independent title and product
+    // evidence still agree on a category despite disputed OCR. Never select it.
+    fun disputedProductCandidate(merchant:String?,text:String):Path? {
+        if(merchant.isNullOrBlank() || personalCode(text) || "对方账户" in text ||
+            "转给" in text || PeerPaymentReceipt.read(text)!=null || isNativePeerTransfer(text))return null
+        val product=NoteComposer.productText(text) ?: return null
+        if (isPromotion(product) || BASKET_SEPARATOR.containsMatchIn(product))return null
+        val item=expenseProduct(product) ?: return null
+        val wallet=walletCategory(ScreenFields.collapse(text.lines()))
+        return item.takeIf { expenseProduct(merchant)==item && (wallet==null || wallet.major==item.major) }
+    }
+
     fun classify(merchant: String?, rawText: String?, income: Boolean): Path? {
         PeerPaymentReceipt.read(rawText.orEmpty())?.let {peer ->
             return if(peer.kind==PeerPaymentReceipt.Kind.RED_PACKET) {
@@ -427,6 +481,8 @@ object CategoryRules {
         if (income && text.contains("收钱码收款") && text.contains("收款方式"))return null
         if (isNativePeerTransfer(text) || text.contains("对方账户") || text.contains("转给") ||
             WechatQrCounterparty.hasPeerHeading(text)) return null
+
+        if (!income && personalCode(text)) return walletCategory(lines)
 
         // 0.5 分类推荐位（「为您推荐」+ 分类 chips）是界面噪音，整体剥掉。
         // chips 是支付宝在猜你可能要的分类入口，不是这笔账的分类：
@@ -513,6 +569,9 @@ object CategoryRules {
         if (!income && product != null) PRODUCT_FALLBACK_RULES.firstOrNull { r ->
             r.keywords.any { matchesKeyword(product, it) }
         }?.let { return Path(it.major, it.minor) }
+        if (!income && MerchantConsensus.OCR_REVIEW !in text) {
+            registeredShop(m,ScreenFields.collapse(cleaned.lines()),product)?.let { return it }
+        }
         // 明确的账单分类可兜到大类；商品/商户证据仍优先。商业服务、转账红包、
         // 文化休闲语义太宽，不据此猜细类；加载中的页面不使用分类兜底。
         if (!income && m.isNotEmpty()) {
@@ -527,6 +586,10 @@ object CategoryRules {
         return null
     }
 
+    // A warehouse reference linking the product code to this branch supports
+    // a shopping suggestion, but cannot identify the goods or authorize posting.
+    private val stockNumber=Regex("""[0-9O]{12,40}""")
+    private val stockBranch=Regex("""(?m)^(?:[|丨]?商品[ :：]+[0-9O]{12,40}\n)[-－]([\p{L}0-9]{2,15}店)仓库$""")
     private val parkingProvider = Regex("停车|泊车|车库|车场")
     private val parkingLocation = Regex(
         """(?:车牌(?:号)?[：: ]*)?[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][·.]?[A-Z0-9]{5,6}(?:\s*[-－—–:：·]\s*|\s+)\S.{0,96}""",
@@ -571,17 +634,22 @@ object CategoryRules {
 
     /** Relevant alternatives only; personal counterparties never generate guesses from nicknames. */
     fun candidates(merchant:String?,rawText:String?,income:Boolean):List<Path> =
-        candidates(rawText,income,classify(merchant,rawText,income))
+        candidates(rawText,income,classify(merchant,rawText,income),merchant)
 
-    fun candidates(rawText:String?,income:Boolean,primary:Path?):List<Path> {
+    fun candidates(rawText:String?,income:Boolean,primary:Path?,merchant:String?=null):List<Path> {
         val text=rawText.orEmpty()
         PeerPaymentReceipt.read(text)?.let {peer->
             return if(peer.kind==PeerPaymentReceipt.Kind.RED_PACKET) listOfNotNull(primary) else emptyList()
         }
         if(isNativePeerTransfer(text) || text.contains("对方账户") || text.contains("转给") ||
             WechatQrCounterparty.hasPeerHeading(text)) return emptyList()
+        if(personalCode(text))return listOfNotNull(primary)
         val product=NoteComposer.productText(text)
         if(!income && product!=null && isPromotion(product))return emptyList()
+        if(!income && primary==null && merchant!=null && merchant.endsWith("店") &&
+            "仓库" in text && product!=null && stockNumber.matches(product) &&
+            stockBranch.findAll(text).singleOrNull()?.let { merchant.endsWith(it.groupValues[1]) }==true)
+            return listOf(Path("购物"))
         if(!income && primary==Path("交通","停车") && product!=null && parkingLocation.matches(product))
             return listOf(primary)
         val parts=if(!income && product!=null) product.split(BASKET_SEPARATOR).mapNotNull {expenseProduct(it.trim())} else emptyList()

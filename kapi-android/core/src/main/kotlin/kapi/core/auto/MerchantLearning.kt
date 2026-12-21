@@ -45,7 +45,7 @@ object MerchantLearning {
                 "退款", "收款", "付款", "支付成功", "交易成功") ||
             m.startsWith("转账") || m.startsWith("等待对方")) return null
         // Masked and truncated titles can represent unrelated shops on the same platform.
-        if (m.any { it in "*＊?？…�" } || "..." in m || m.lowercase() in MULTI_PURPOSE_MERCHANTS) return null
+        if (m.any { it in "*＊?？…�" } || "..." in m || MerchantName.platform(m)!=null || m.lowercase() in MULTI_PURPOSE_MERCHANTS) return null
         return m
     }
 

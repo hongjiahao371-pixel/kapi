@@ -4,6 +4,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PaymentPageIdentityTest {
+    @Test fun searchReturnEndsOnlyTheOldVisitEvenWithoutStatementTabs() {
+        val pkg=AlipayPaymentResult.PACKAGE
+        val search="com.alipay.android.phone.businesscommon.globalsearch.ui.MainSearchActivity"
+        val picker="com.alipay.mobile.bill.list.ui.BillDateSelectionActivity"
+        val receipt="账单详情\n合成小店\n-16.00\n交易成功\n支付时间 2026-07-15 10:11:05\n付款方式 余额"
+        val one="扫收钱码付款-给某某1,234.00生活服务08月15日11点12分"
+        val rows="$one\n早餐店8.50餐饮08月15日9点08分"
+        for (owner in listOf(search,picker)) {
+            assertTrue(PaymentPageIdentity.isStatementNavigation(pkg,owner,""))
+            assertTrue(PaymentPageIdentity.isStatementNavigation(pkg,owner,one))
+            assertFalse(WalletOcrPolicy.candidate(pkg,owner,one,true))
+            assertNull(WalletOcrPolicy.acceptedForWindow(pkg,owner,one,receipt))
+            assertFalse(PaymentPageIdentity.isStatementNavigation(pkg,owner,receipt))
+            assertFalse(PaymentPageIdentity.isStatementNavigation(WechatPaymentResult.PACKAGE,owner,one))
+        }
+        assertTrue(PaymentPageIdentity.isStatementNavigation(pkg,"",rows))
+        assertTrue(PaymentPageIdentity.isKnownNonDetail(rows))
+        assertFalse(PaymentPageIdentity.keepsReceiptSession(rows,pkg))
+        for (fragment in listOf(one,"正在加载","付款码","$receipt\n$rows","$one\n今天09月12日11点15分")) {
+            assertFalse(PaymentPageIdentity.isStatementNavigation(pkg,"",fragment))
+            assertFalse(PaymentPageIdentity.isKnownNonDetail(fragment))
+        }
+        assertFalse(PaymentPageIdentity.isStatementNavigation(pkg,"other.MainSearchActivity",one))
+    }
+
     @Test fun wechatPaymentFeedDetailLinkIsNotAnOpenReceipt() {
         val menu="我的账单 支付服务 优惠"
         val link="微信支付\n合成商家\n使用零钱支付\n￥10.00\n交易详情"
