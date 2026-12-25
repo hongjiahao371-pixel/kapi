@@ -44,7 +44,7 @@ jobs:
       - name: Install build, inspection & headless browser tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends file curl jq ca-certificates
+          sudo apt-get install -y --no-install-recommends file curl jq ca-certificates fonts-noto-cjk
 
       - name: Build guizhang-import.jar and run Go unit/race/vet checks
         run: |
@@ -63,21 +63,36 @@ jobs:
           echo '76ec98c6a2b7f02b288327f54265549f5f272e72b4c26968cc36efcdba973319  /tmp/tos-build/android/guizhang-android-0.1.232.apk' | sha256sum -c -
 
       - name: Build minimal JRE 17 images via jlink (x86_64 & aarch64)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           MODULES="java.base,java.logging,java.xml,java.desktop,java.sql,java.naming,java.management,java.net.http,jdk.zipfs,jdk.crypto.ec,jdk.unsupported,jdk.charsets"
-          rm -rf /tmp/tos-build/jre-x86_64 /tmp/tos-build/jre-aarch64 /tmp/tos-build/arm64-jdk
-          jlink --add-modules "${MODULES}" \
+          rm -rf /tmp/tos-build/jre-x86_64 /tmp/tos-build/jre-aarch64 /tmp/tos-build/adoptium /tmp/tos-build/x64-jdk /tmp/tos-build/arm64-jdk
+          mkdir -p /tmp/tos-build/adoptium /tmp/tos-build/x64-jdk /tmp/tos-build/arm64-jdk
+
+          echo "=== Fetching latest Temurin 17 dual-arch JDKs from GitHub Release ==="
+          TAG="$(gh api repos/adoptium/temurin17-binaries/releases/latest --jq .tag_name)"
+          echo "Using adoptium/temurin17-binaries tag: ${TAG}"
+          gh release download "${TAG}" -R adoptium/temurin17-binaries -D /tmp/tos-build/adoptium \
+            -p 'OpenJDK17U-jdk_x64_linux_hotspot_*.tar.gz' \
+            -p 'OpenJDK17U-jdk_aarch64_linux_hotspot_*.tar.gz'
+
+          X64_TGZ="$(ls /tmp/tos-build/adoptium/OpenJDK17U-jdk_x64_linux_hotspot_*.tar.gz | head -n 1)"
+          ARM64_TGZ="$(ls /tmp/tos-build/adoptium/OpenJDK17U-jdk_aarch64_linux_hotspot_*.tar.gz | head -n 1)"
+          tar -xzf "${X64_TGZ}" -C /tmp/tos-build/x64-jdk --strip-components=1
+          tar -xzf "${ARM64_TGZ}" -C /tmp/tos-build/arm64-jdk --strip-components=1
+
+          /tmp/tos-build/x64-jdk/bin/jlink \
+            --module-path /tmp/tos-build/x64-jdk/jmods \
+            --add-modules "${MODULES}" \
             --strip-debug --no-man-pages --no-header-files --compress=2 \
             --output /tmp/tos-build/jre-x86_64
           echo "=== x86_64 JRE size & file check ==="
           du -sh /tmp/tos-build/jre-x86_64
           file /tmp/tos-build/jre-x86_64/bin/java
 
-          echo "=== Downloading Adoptium Temurin 17 aarch64 JDK for cross-jlink ==="
-          curl -fSL "https://api.adoptium.net/v3/binary/latest/17/ga/linux/aarch64/jdk/hotspot/normal/eclipse" -o /tmp/tos-build/temurin17-arm64.tar.gz
-          mkdir -p /tmp/tos-build/arm64-jdk
-          tar -xzf /tmp/tos-build/temurin17-arm64.tar.gz -C /tmp/tos-build/arm64-jdk --strip-components=1
-          jlink --module-path /tmp/tos-build/arm64-jdk/jmods \
+          /tmp/tos-build/x64-jdk/bin/jlink \
+            --module-path /tmp/tos-build/arm64-jdk/jmods \
             --add-modules "${MODULES}" \
             --strip-debug --no-man-pages --no-header-files --compress=2 \
             --output /tmp/tos-build/jre-aarch64
@@ -133,7 +148,7 @@ jobs:
           done
 
           python3 - <<'PY'
-          import hashlib, json, os, stat, subprocess, urllib.error, urllib.request
+          import base64, hashlib, json, os, stat, subprocess, urllib.error, urllib.request
 
           base = "http://127.0.0.1:18787"
           def req(method, path, data=None, headers=None):
@@ -167,12 +182,12 @@ jobs:
           st, apk_bytes = req("GET", "/android/apk")
           assert st == 200 and hashlib.sha256(apk_bytes).hexdigest() == rel["release"]["sha256"], "APK sha mismatch"
 
-          # Direct trimmed-JRE worker test with UTF-8 & GBK charset check
-          csv_path = "/tmp/tos-smoke/sample.csv"
-          with open(csv_path, "wb") as f:
-              f.write("交易时间,交易类型,交易对方,商品,收/支,金额(元),支付方式,当前状态,交易单号\n".encode("gb18030"))
-              f.write("2026-12-01 12:30:00,商户消费,测试咖啡店,拿铁,支出,¥28.00,零钱,支付成功,TEST0001\n".encode("gb18030"))
-          worker_req = json.dumps({"mode": "preview", "file": csv_path, "ledgerId": "default"}).encode("utf-8")
+          # Direct trimmed-JRE worker test with GB18030 CSV (base64 file payload per internal/panel/import.go)
+          csv_bytes = (
+              "交易时间,交易类型,交易对方,商品,收/支,金额(元),支付方式,当前状态,交易单号\n"
+              "2026-12-01 12:30:00,商户消费,测试咖啡店,拿铁,支出,¥28.00,零钱,支付成功,TEST0001\n"
+          ).encode("gb18030")
+          worker_req = json.dumps({"mode": "parse", "file": base64.b64encode(csv_bytes).decode("ascii")}).encode("utf-8")
           wp = subprocess.run(
               ["/tmp/tos-build/jre-x86_64/bin/java", "-jar", os.environ["GITHUB_WORKSPACE"] + "/kapi-sync/import-worker/build/libs/guizhang-import.jar"],
               input=worker_req, capture_output=True, timeout=25,
@@ -180,7 +195,8 @@ jobs:
           assert wp.returncode == 0, wp.stderr.decode("utf-8", "replace")
           wres = json.loads(wp.stdout.decode("utf-8"))
           assert not wres.get("error"), wres
-          print("Trimmed JRE import-worker GB18030 test PASSED:", {k: wres.get(k) for k in ("sourceName", "expenseMinor", "issueCount")})
+          assert len(wres.get("rows", [])) >= 1, wres
+          print("Trimmed JRE import-worker GB18030 test PASSED:", {"rows": len(wres.get("rows", [])), "sourceName": wres.get("sourceName"), "expenseMinor": wres.get("expenseMinor")})
 
           # Check HTML page & capture screenshot BEFORE initializing token
           print("Core pre-setup checks PASSED")
