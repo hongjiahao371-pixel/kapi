@@ -1,0 +1,269 @@
+name: Release TerraMaster TOS 7 Deb Packages (Guizhang Ledger Sync)
+
+on:
+  push:
+    branches:
+      - "tos"
+    tags:
+      - "tos-v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional tag name to create/upload Release assets (leave blank for CI build-only)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-verify-tos-deb:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: kapi-sync/go.mod
+          cache: false
+
+      - name: Set up Temurin JDK 17 (host x86_64)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 9.8.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.8.0"
+
+      - name: Install build, inspection & headless browser tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends file curl jq ca-certificates
+
+      - name: Build guizhang-import.jar and run Go unit/race/vet checks
+        run: |
+          (cd kapi-sync/import-worker && gradle --no-daemon -Pkotlin.compiler.execution.strategy=in-process jar)
+          export KAPI_IMPORT_JAR="$GITHUB_WORKSPACE/kapi-sync/import-worker/build/libs/guizhang-import.jar"
+          (cd kapi-sync && go test -race ./... && go vet ./...)
+
+      - name: Download & verify signed Android 0.1.232 public release artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/tos-build/android
+          gh release download android-v0.1.232 -R "$GITHUB_REPOSITORY" -D /tmp/tos-build/android \
+            -p 'guizhang-android-0.1.232.apk' -p release.json -p SHA256SUMS
+          (cd /tmp/tos-build/android && sha256sum -c SHA256SUMS)
+          echo '76ec98c6a2b7f02b288327f54265549f5f272e72b4c26968cc36efcdba973319  /tmp/tos-build/android/guizhang-android-0.1.232.apk' | sha256sum -c -
+
+      - name: Build minimal JRE 17 images via jlink (x86_64 & aarch64)
+        run: |
+          MODULES="java.base,java.logging,java.xml,java.desktop,java.sql,java.naming,java.management,java.net.http,jdk.zipfs,jdk.crypto.ec,jdk.unsupported,jdk.charsets"
+          rm -rf /tmp/tos-build/jre-x86_64 /tmp/tos-build/jre-aarch64 /tmp/tos-build/arm64-jdk
+          jlink --add-modules "${MODULES}" \
+            --strip-debug --no-man-pages --no-header-files --compress=2 \
+            --output /tmp/tos-build/jre-x86_64
+          echo "=== x86_64 JRE size & file check ==="
+          du -sh /tmp/tos-build/jre-x86_64
+          file /tmp/tos-build/jre-x86_64/bin/java
+
+          echo "=== Downloading Adoptium Temurin 17 aarch64 JDK for cross-jlink ==="
+          curl -fSL "https://api.adoptium.net/v3/binary/latest/17/ga/linux/aarch64/jdk/hotspot/normal/eclipse" -o /tmp/tos-build/temurin17-arm64.tar.gz
+          mkdir -p /tmp/tos-build/arm64-jdk
+          tar -xzf /tmp/tos-build/temurin17-arm64.tar.gz -C /tmp/tos-build/arm64-jdk --strip-components=1
+          jlink --module-path /tmp/tos-build/arm64-jdk/jmods \
+            --add-modules "${MODULES}" \
+            --strip-debug --no-man-pages --no-header-files --compress=2 \
+            --output /tmp/tos-build/jre-aarch64
+          echo "=== aarch64 JRE size & file check ==="
+          du -sh /tmp/tos-build/jre-aarch64
+          file /tmp/tos-build/jre-aarch64/bin/java | grep -i "ARM aarch64"
+
+      - name: Cross-compile static kapi-sync Go binaries (amd64 & arm64)
+        run: |
+          mkdir -p /tmp/tos-build/gobin
+          (cd kapi-sync && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X kapi/sync/internal/store.Version=0.6.3" -o /tmp/tos-build/gobin/kapi-sync-x86_64 ./cmd/kapi-sync)
+          (cd kapi-sync && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X kapi/sync/internal/store.Version=0.6.3" -o /tmp/tos-build/gobin/kapi-sync-aarch64 ./cmd/kapi-sync)
+          file /tmp/tos-build/gobin/kapi-sync-x86_64
+          file /tmp/tos-build/gobin/kapi-sync-aarch64 | grep -i "ARM aarch64"
+
+      - name: Build dual-architecture TOS 7 .deb packages
+        run: |
+          python3 packaging/tos/build_tos_deb.py \
+            --platforms x86_64 aarch64 \
+            --go-bin-dir /tmp/tos-build/gobin \
+            --import-jar "$GITHUB_WORKSPACE/kapi-sync/import-worker/build/libs/guizhang-import.jar" \
+            --jre-x86-64 /tmp/tos-build/jre-x86_64 \
+            --jre-aarch64 /tmp/tos-build/jre-aarch64 \
+            --android-dir /tmp/tos-build/android \
+            --out-dir dist/tos
+          ls -lh dist/tos/
+
+      - name: Run official TerraMaster TOSAppSelfTestingTool (-c check)
+        run: |
+          curl -fSL https://github.com/terramaster-tos/tos-app-pkg-tools/releases/download/v1.0.3-beta/TOSAppSelfTestingTool_amd64 -o /tmp/TOSAppSelfTestingTool
+          chmod +x /tmp/TOSAppSelfTestingTool
+          /tmp/TOSAppSelfTestingTool -v
+          /tmp/TOSAppSelfTestingTool -c dist/tos/kapi-sync_x86_64.deb
+          /tmp/TOSAppSelfTestingTool -c dist/tos/kapi-sync_aarch64.deb
+
+      - name: Full end-to-end smoke test (first-run setup, pairing, APK, trimmed JRE CSV import) & UI screenshots
+        run: |
+          mkdir -p /tmp/tos-smoke/data /tmp/tos-smoke/screenshots
+          chmod 700 /tmp/tos-smoke/data
+          KAPI_ADDR=127.0.0.1:18787 \
+          KAPI_DATA=/tmp/tos-smoke/data \
+          KAPI_IMPORT_JAR="$GITHUB_WORKSPACE/kapi-sync/import-worker/build/libs/guizhang-import.jar" \
+          KAPI_IMPORT_JAVA=/tmp/tos-build/jre-x86_64/bin/java \
+          KAPI_ANDROID_RELEASE_DIR=/tmp/tos-build/android \
+          KAPI_FIRST_RUN_SETUP=1 \
+          /tmp/tos-build/gobin/kapi-sync-x86_64 >/tmp/tos-smoke/server.log 2>&1 &
+          PID=$!
+          trap 'kill $PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18787/v1/health >/tmp/tos-smoke/health.json; then break; fi
+            sleep 0.5
+          done
+
+          python3 - <<'PY'
+          import hashlib, json, os, stat, subprocess, urllib.error, urllib.request
+
+          base = "http://127.0.0.1:18787"
+          def req(method, path, data=None, headers=None):
+              hdr = dict(headers or {})
+              body = None
+              if data is not None:
+                  body = json.dumps(data).encode("utf-8")
+                  hdr["Content-Type"] = "application/json"
+              r = urllib.request.Request(base + path, data=body, headers=hdr, method=method)
+              try:
+                  with urllib.request.urlopen(r, timeout=20) as resp:
+                      return resp.status, resp.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read()
+
+          st, b = req("GET", "/v1/health")
+          h = json.loads(b)
+          assert st == 200 and h["ok"] and h["server_version"] == "0.6.3", (st, h)
+
+          st, b = req("GET", "/v1/panel/setup")
+          s = json.loads(b)
+          assert st == 200 and s["setup_required"] is True, (st, s)
+
+          st, b = req("GET", "/v1/panel/summary")
+          assert st == 401, ("uninitialized summary must be 401", st)
+
+          # Verify Android release download & SHA-256
+          st, b = req("GET", "/v1/android/release")
+          rel = json.loads(b)
+          assert st == 200 and rel["available"] is True and rel["release"]["version"] == "0.1.232", (st, rel)
+          st, apk_bytes = req("GET", "/android/apk")
+          assert st == 200 and hashlib.sha256(apk_bytes).hexdigest() == rel["release"]["sha256"], "APK sha mismatch"
+
+          # Direct trimmed-JRE worker test with UTF-8 & GBK charset check
+          csv_path = "/tmp/tos-smoke/sample.csv"
+          with open(csv_path, "wb") as f:
+              f.write("交易时间,交易类型,交易对方,商品,收/支,金额(元),支付方式,当前状态,交易单号\n".encode("gb18030"))
+              f.write("2026-12-01 12:30:00,商户消费,测试咖啡店,拿铁,支出,¥28.00,零钱,支付成功,TEST0001\n".encode("gb18030"))
+          worker_req = json.dumps({"mode": "preview", "file": csv_path, "ledgerId": "default"}).encode("utf-8")
+          wp = subprocess.run(
+              ["/tmp/tos-build/jre-x86_64/bin/java", "-jar", os.environ["GITHUB_WORKSPACE"] + "/kapi-sync/import-worker/build/libs/guizhang-import.jar"],
+              input=worker_req, capture_output=True, timeout=25,
+          )
+          assert wp.returncode == 0, wp.stderr.decode("utf-8", "replace")
+          wres = json.loads(wp.stdout.decode("utf-8"))
+          assert not wres.get("error"), wres
+          print("Trimmed JRE import-worker GB18030 test PASSED:", {k: wres.get(k) for k in ("sourceName", "expenseMinor", "issueCount")})
+
+          # Check HTML page & capture screenshot BEFORE initializing token
+          print("Core pre-setup checks PASSED")
+          PY
+
+          # Capture real UI screenshots via Playwright Chromium
+          pip3 install --quiet playwright
+          python3 -m playwright install chromium
+          python3 - <<'PY'
+          import json, os, stat, urllib.error, urllib.request
+          from playwright.sync_api import sync_playwright
+
+          base = "http://127.0.0.1:18787"
+          out_dir = "/tmp/tos-smoke/screenshots"
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page(viewport={"width": 1280, "height": 800})
+              page.goto(base + "/panel/", wait_until="networkidle")
+              page.wait_for_selector("#gate-setup-tools:not(.hide)", timeout=10000)
+              page.screenshot(path=f"{out_dir}/01-first-run-setup.png")
+
+              # Complete setup using the UI button itself!
+              page.click("#tokgo")
+              page.wait_for_selector("#app:not(.hide)", timeout=10000)
+              page.wait_for_timeout(800)
+              page.screenshot(path=f"{out_dir}/02-ledger-overview.png")
+
+              # Open Connect & Backup tab and generate pairing code
+              page.click('.tab[data-tab="tools"]')
+              page.wait_for_selector("#pair-gen", timeout=10000)
+              page.click("#pair-gen")
+              page.wait_for_timeout(1000)
+              page.screenshot(path=f"{out_dir}/03-connect-backup.png")
+
+              # Read back saved token to verify 0600 & closed setup endpoint
+              tok_path = "/tmp/tos-smoke/data/panel-token"
+              mode = stat.S_IMODE(os.stat(tok_path).st_mode)
+              assert mode == 0o600, f"expected 0600 got {oct(mode)}"
+              tok = open(tok_path, "r", encoding="utf-8").read().strip()
+              assert len(tok) == 64, len(tok)
+
+              # Repeat POST /v1/panel/setup must fail with 409
+              req = urllib.request.Request(
+                  base + "/v1/panel/setup",
+                  data=json.dumps({"token": "b" * 64}).encode("utf-8"),
+                  headers={"Content-Type": "application/json"},
+                  method="POST",
+              )
+              try:
+                  urllib.request.urlopen(req, timeout=10)
+                  raise AssertionError("repeat setup must fail with 409")
+              except urllib.error.HTTPError as e:
+                  assert e.code == 409, e.code
+
+              browser.close()
+              print("Playwright UI flow & 0600 token persistence & 409 re-setup lock PASSED")
+          PY
+          ls -lh /tmp/tos-smoke/screenshots/
+
+      - name: Upload build artifacts and UI screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: kapi-sync-tos7-deb-packages
+          path: |
+            dist/tos/kapi-sync_x86_64.deb
+            dist/tos/kapi-sync_aarch64.deb
+            dist/tos/SHA256SUMS
+            /tmp/tos-smoke/screenshots/*.png
+
+      - name: Publish Release Assets (on tos-v* tag or manual release_tag)
+        if: startsWith(github.ref, 'refs/tags/tos-v') || github.event.inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG_NAME="${{ github.event.inputs.release_tag }}"
+          if [ -z "${TAG_NAME}" ]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+          fi
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" dist/tos/kapi-sync_x86_64.deb dist/tos/kapi-sync_aarch64.deb dist/tos/SHA256SUMS --clobber
+          else
+            gh release create "${TAG_NAME}" dist/tos/kapi-sync_x86_64.deb dist/tos/kapi-sync_aarch64.deb dist/tos/SHA256SUMS \
+              --title "归账记账同步服务 ${TAG_NAME} (TerraMaster TOS 7 双架构原生包)" \
+              --latest=false \
+              --generate-notes
+          fi

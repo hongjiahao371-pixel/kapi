@@ -1,0 +1,12 @@
+Package: kapi-sync
+Version: 0.6.3
+Architecture: amd64
+Section: utils
+Priority: optional
+Maintainer: jvsheng <1981940361@qq.com>
+Depends: libc6 (>= 2.34), systemd
+Description: Private NAS sync, family ledger and bill import server for Guizhang Android
+ Guizhang Ledger Sync is the self-hosted companion sync server for the Guizhang
+ Android bookkeeping app. Provides LAN multi-device sync, pairing codes,
+ browser-based CSV/XLSX/PDF bill import review, snapshot backups, and built-in
+ signed Android APK download without requiring SSH access.

@@ -1,0 +1,17 @@
+#!/bin/bash
+set -e
+
+APPID="kapi-sync"
+
+systemctl daemon-reload 2>/dev/null || true
+
+if [ "$1" = "purge" ]; then
+    # NOTE: User deletion is managed by TOS platform automatically (§10.3). Do NOT call userdel.
+    if [ ! -L "/usr/local/${APPID}/data" ]; then
+        rm -rf "/usr/local/${APPID}/data" "/usr/local/${APPID}/logs" 2>/dev/null || true
+    fi
+    rm -rf "/usr/local/${APPID}" 2>/dev/null || true
+    systemctl daemon-reload 2>/dev/null || true
+fi
+
+exit 0

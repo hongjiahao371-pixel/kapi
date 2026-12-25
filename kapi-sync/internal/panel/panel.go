@@ -36,6 +36,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"kapi/sync/internal/investment"
 	"kapi/sync/internal/merge"
@@ -50,7 +51,11 @@ var assets embed.FS
 type Handler struct {
 	scoped         bool
 	st             *store.Store
+	tokenMu        sync.RWMutex
 	token          string
+	setupAllowed   bool
+	setupDir       string
+	onTokenInit    func(string)
 	quotes         *quotes.Service
 	imports        *importService
 	commerceURL    string
@@ -182,6 +187,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	// 过期，而容器可能几个月才重启一次——"手机就在手上、就想现在配"的
 	// 时刻，重启容器捞日志这条路是走不通的。
 	mux.HandleFunc("/v1/panel/pair_code", h.auth(h.pairCode))
+	if !h.scoped {
+		mux.HandleFunc("/v1/panel/setup", h.setup)
+	}
 }
 
 func (h *Handler) shell(w http.ResponseWriter, r *http.Request) {
@@ -214,10 +222,18 @@ func (h *Handler) shell(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) auth(next func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := r.Header.Get("X-Panel-Token")
+		expected, setupPending := h.authState()
+		if setupPending || expected == "" {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{
+				"error":   "setup_required",
+				"message": "面板尚未初始化，请先在网页端设置并保存面板令牌。",
+			})
+			return
+		}
 		// Constant-time compare. A ledger is worth guessing for, and a
 		// byte-by-byte early-return comparison leaks the prefix length of a
 		// 32-char hex token to anyone willing to make a few million requests.
-		if tok == "" || !constantTimeEqual(tok, h.token) {
+		if tok == "" || !constantTimeEqual(tok, expected) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{
 				"error": "unauthorized",
 				// Say where to get it. Someone standing in their own hallway

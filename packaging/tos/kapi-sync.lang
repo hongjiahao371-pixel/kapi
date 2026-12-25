@@ -1,0 +1,181 @@
+[zh-cn]
+name = "归账记账同步服务"
+auth = "jvsheng"
+descript = "归账（Guizhang）Android 记账客户端的 NAS 私有同步、家庭共享账本与桌面账单导入服务端。支持局域网多设备增量同步、10 分钟配对码连接、微信/支付宝等账单（CSV/TSV/XLS/XLSX/PDF/ZIP）网页端核对导入、收支与净资产统计、自动快照回滚备份，并内置正式版安卓客户端本地下载。"
+release_note = "1. 首个铁威马 TOS 7 原生双架构（x86_64 / aarch64）正式版，支持首次打开网页端引导设置面板访问令牌（0600 落盘保护）。2. 内置归账 Android 0.1.232 正式版 APK 本地下载及精简 JRE 账单导入组件，支持应用中心平滑升级保留账本数据。"
+important = "本服务是归账 Android 记账 App 的私有同步与桌面管理端；首次打开网页可一键生成并保存专属面板令牌，无需 SSH 登录。"
+
+[zh-hk]
+name = "歸賬記賬同步服務"
+auth = "jvsheng"
+descript = "歸賬（Guizhang）Android 記賬客戶端的 NAS 私有同步、家庭共享賬本與桌面賬單匯入服務端。支援區域網多裝置增量同步、10 分鐘配對碼連線、賬單（CSV/TSV/XLS/XLSX/PDF/ZIP）網頁端核對匯入、收支與淨資產統計、自動快照回滾備份，並內建正式版安卓客戶端本地下載。"
+release_note = "1. 首次發布 TerraMaster TOS 7 原生雙架構（x86_64 / aarch64）版本，支援首次開啟網頁端引導設定面板權杖。2. 內建 Android 0.1.232 正式版 APK 下載與精簡 JRE 賬單匯入元件。"
+important = ""
+
+[en-us]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Features LAN multi-device incremental sync, 10-minute pairing codes, browser-based bill import review (CSV/TSV/XLS/XLSX/PDF/ZIP), income/expense and net-worth analytics, snapshot backups, and built-in signed Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web panel token setup (saved with 0600 mode). 2. Bundles Guizhang Android 0.1.232 APK download and a minimal JRE for desktop bill import."
+important = "Companion sync server for the Guizhang Android app. No SSH required: set or generate your panel token directly in the browser on first visit."
+
+[ko-kr]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Guizhang Android 가계부 앱을 위한 개인용 NAS 동기화, 가족 공유 장부 및 데스크톱 명세서 가져오기 서버입니다. LAN 증분 동기화, 10분 페어링 코드, CSV/XLSX/PDF 명세서 검토, 자동 스냅샷 백업 및 Android APK 로컬 다운로드를 제공합니다."
+release_note = "1. 최초의 네이티브 TerraMaster TOS 7 릴리스(x86_64 / aarch64), 첫 실행 웹 패널 토큰 설정 지원."
+important = ""
+
+[ja-jp]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Guizhang Android 家計簿アプリ向けのプライベート NAS 同期・家族共有帳簿・PC 明細インポートサーバーです。LAN 増分同期、10 分間ペアリングコード、CSV/XLSX/PDF 明細インポート、スナップショットバックアップ、Android APK ローカルダウンロードに対応。"
+release_note = "1. TerraMaster TOS 7 ネイティブ初回リリース（x86_64 / aarch64）。初回 Web トークン設定に対応。"
+important = ""
+
+[de-de]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Privater NAS-Synchronisierungs-, Familienbuch- und Desktop-Rechnungsimportserver für die Guizhang Android-Buchhaltungs-App. Mit LAN-Synchronisierung, 10-Minuten-Kopplungscodes, CSV/XLSX/PDF-Import, Snapshot-Backups und integriertem Android-APK-Download."
+release_note = "1. Erste native TerraMaster TOS 7 Version (x86_64 / aarch64) mit Web-Token-Ersteinrichtung."
+important = ""
+
+[fr-fr]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Serveur NAS privé de synchronisation, de budget familial partagé et d'import de relevés pour l'application Android Guizhang. Synchronisation LAN, codes d'appairage, import CSV/XLSX/PDF, sauvegardes par instantané et téléchargement APK Android intégré."
+release_note = "1. Première version native TerraMaster TOS 7 (x86_64 / aarch64) avec configuration initiale du jeton Web."
+important = ""
+
+[it-it]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Server NAS privato di sincronizzazione, registro familiare condiviso e importazione estratti conto per l'app Android Guizhang. Include sincronizzazione LAN, codici di abbinamento, importazione CSV/XLSX/PDF, backup snapshot e download APK Android integrato."
+release_note = "1. Prima versione nativa TerraMaster TOS 7 (x86_64 / aarch64) con configurazione iniziale del token Web."
+important = ""
+
+[es-es]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Servidor NAS privado de sincronización, libro familiar compartido e importación de extractos para la app Android Guizhang. Incluye sincronización LAN, códigos de emparejamiento, importación CSV/XLSX/PDF, copias por instantánea y descarga APK Android integrada."
+release_note = "1. Primera versión nativa TerraMaster TOS 7 (x86_64 / aarch64) con configuración inicial del token Web."
+important = ""
+
+[hu-hu]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""
+
+[pl-pl]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Prywatny serwer NAS do synchronizacji, rodzinnej księgi budżetowej i importu wyciągów dla aplikacji Android Guizhang. Oferuje synchronizację LAN, kody parowania, import CSV/XLSX/PDF, kopie migawkowe oraz wbudowane pobieranie APK Android."
+release_note = "1. Pierwsze natywne wydanie TerraMaster TOS 7 (x86_64 / aarch64) z konfiguracją tokena w przeglądarce."
+important = ""
+
+[tr-tr]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Guizhang Android muhasebe uygulaması için özel NAS eşitleme, aile ortak defteri ve masaüstü fatura içe aktarma sunucusu. LAN eşitleme, eşleştirme kodları, CSV/XLSX/PDF içe aktarma, anlık yedekler ve yerleşik Android APK indirme sunar."
+release_note = "1. İlk yerel TerraMaster TOS 7 sürümü (x86_64 / aarch64), ilk çalıştırmada web belirteç kurulumu destekli."
+important = ""
+
+[ru-ru]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Приватный NAS-сервер синхронизации, семейного бюджета и импорта выписок для Android-приложения Guizhang. Поддерживает LAN-синхронизацию, коды сопряжения, импорт CSV/XLSX/PDF, резервные копии снимков и встроенную загрузку Android APK."
+release_note = "1. Первый нативный релиз для TerraMaster TOS 7 (x86_64 / aarch64) с веб-настройкой токена при первом запуске."
+important = ""
+
+[pt-pt]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Servidor NAS privado de sincronização, livro familiar partilhado e importação de extratos para a app Android Guizhang. Inclui sincronização LAN, códigos de emparelhamento, importação CSV/XLSX/PDF, cópias de segurança por instantâneo e transferência APK Android integrada."
+release_note = "1. Lançamento nativo inicial para TerraMaster TOS 7 (x86_64 / aarch64) com configuração inicial do token Web."
+important = ""
+
+[cs-cz]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""
+
+[da-dk]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""
+
+[nl-nl]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""
+
+[nb-no]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""
+
+[sv-se]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""
+
+[el-gr]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""
+
+[ro-ro]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""
+
+[th-th]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""
+
+[vi-vn]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""
+
+[id-id]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""
+
+[ar-sa]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""
+
+[he-il]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Includes LAN sync, pairing codes, CSV/XLSX/PDF import review, snapshot backups, and built-in Android APK download."
+release_note = "1. Initial native TerraMaster TOS 7 release (x86_64 / aarch64) with first-run web token setup."
+important = ""

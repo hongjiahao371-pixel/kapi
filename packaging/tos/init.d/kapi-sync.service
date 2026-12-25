@@ -1,0 +1,38 @@
+[Unit]
+Description=Guizhang Ledger Sync Service (Companion NAS Sync Server for Guizhang Android)
+After=network.target
+StartLimitBurst=3
+StartLimitIntervalSec=60
+
+[Service]
+Type=simple
+User=kapi-sync
+Group=kapi-sync
+WorkingDirectory=/usr/local/kapi-sync
+ExecStart=/usr/local/kapi-sync/bin/kapi-sync
+EnvironmentFile=/usr/local/kapi-sync/kapi-sync.env
+TimeoutStartSec=30
+TimeoutStopSec=10
+
+# Mandatory TOS 7 security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+# Writable runtime directories on data volume
+ReadWritePaths=/usr/local/kapi-sync/data /usr/local/kapi-sync/logs
+
+# Resource boundaries (ample headroom for on-demand JVM bill import worker)
+MemoryMax=1536M
+CPUQuota=200%
+LimitNOFILE=65536
+LimitNPROC=512
+
+[Install]
+WantedBy=multi-user.target

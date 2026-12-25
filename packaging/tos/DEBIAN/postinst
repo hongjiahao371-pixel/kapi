@@ -1,0 +1,45 @@
+#!/bin/bash
+set -e
+
+APPID="kapi-sync"
+APP_DIR="/usr/local/${APPID}"
+DATA_DIR="${APP_DIR}/data"
+LOG_DIR="${APP_DIR}/logs"
+
+mkdir -p "${DATA_DIR}" "${LOG_DIR}" 2>/dev/null || true
+
+# Ensure metadata and executable permissions conform to TOS 7 specification (§10.4)
+chmod 755 "${APP_DIR}" "${APP_DIR}/bin" "${APP_DIR}/bin/${APPID}" 2>/dev/null || true
+if [ -f "${APP_DIR}/depends/jre/bin/java" ]; then
+    chmod 755 "${APP_DIR}/depends/jre/bin/java" 2>/dev/null || true
+fi
+chmod 644 "${APP_DIR}/config.ini" 2>/dev/null || true
+chmod 644 "${APP_DIR}/${APPID}.lang" 2>/dev/null || true
+chmod 644 "${APP_DIR}/images/icons/${APPID}.svg" 2>/dev/null || true
+
+# Decompress webui.bz2 archive into site/ per TOS 7 WebUI template convention
+if [ -f "${APP_DIR}/webui.bz2" ]; then
+    mkdir -p "${APP_DIR}/site" 2>/dev/null || true
+    (cd "${APP_DIR}/site" && tar -xjf "${APP_DIR}/webui.bz2" 2>/dev/null) || true
+fi
+
+# Ensure dedicated non-root ownership and protect persisted ledger data
+chown -R "${APPID}:${APPID}" "${APP_DIR}" 2>/dev/null || true
+chmod 700 "${DATA_DIR}" 2>/dev/null || true
+chmod 750 "${LOG_DIR}" 2>/dev/null || true
+
+case "$1" in
+    configure)
+        if [ -n "$2" ]; then
+            echo "${APPID}: upgrading from version $2 (preserving ledger data and panel token)..."
+        fi
+        systemctl daemon-reload 2>/dev/null || true
+        systemctl enable "${APPID}.service" 2>/dev/null || true
+        systemctl start "${APPID}.service" 2>/dev/null || true
+        ;;
+    *)
+        ;;
+esac
+
+echo "${APPID} installed successfully."
+exit 0

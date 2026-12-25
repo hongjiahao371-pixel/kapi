@@ -214,9 +214,20 @@ func bearer(r *http.Request) string {
 	}
 	return ""
 }
-func (h *Hub) owner(r *http.Request) bool {
+// SetAdminToken updates the administrator panel token after first-run web initialization.
+func (h *Hub) SetAdminToken(token string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.adminToken = strings.TrimSpace(token)
+}
+func (h *Hub) ownerLocked(r *http.Request) bool {
 	t := r.Header.Get("X-Panel-Token")
 	return t != "" && h.adminToken != "" && subtle.ConstantTimeCompare([]byte(t), []byte(h.adminToken)) == 1
+}
+func (h *Hub) owner(r *http.Request) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.ownerLocked(r)
 }
 func reply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -567,7 +578,7 @@ func (h *Hub) serveSpace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		target = h.shared
-		if publicUI || (panelAPI && h.owner(r)) {
+		if publicUI || (panelAPI && h.ownerLocked(r)) {
 			if panelAPI {
 				actor = "family-owner-admin"
 			}
