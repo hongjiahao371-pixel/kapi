@@ -15,7 +15,7 @@ import java.security.MessageDigest
 /** Only commits exactly the fields shown by the current system card. No account fallback. */
 internal object ReceiptInlineReview {
     data class Preview(val categoryId: String?, val category: String?, val account: String?, val token: String, val warning: String?, val timeLabel: String = "交易时间", val categoryReason:String="",val categoryCandidates:List<String> = emptyList(),
-        val creationTime: TransactionTime.Evidence? = null)
+        val creationTime: TransactionTime.Evidence? = null, val showSeconds: Boolean = false)
     sealed interface Result {
         data class Saved(val txnId: String, val draft: AutoDraftEntity) : Result
         data class NeedsReview(val message: String) : Result
@@ -54,7 +54,7 @@ internal object ReceiptInlineReview {
         } == true
         val warning = when {
             !ledgerActive -> "账本需要核对"
-            CaptureEntryPolicy.needsIndividualReview(draft) -> "请到待确认逐笔核对"
+            CaptureEntryPolicy.requiresQueue(draft) -> "请到待确认逐笔核对"
             draft.currencyConversionJson==null && kapi.core.auto.ForeignReceipt.review(draft.rawText.orEmpty())!=null -> "请先核对币种和人民币金额"
             duplicate -> "相同交易号已存在，请核对已有账单"
             draft.amountMinor <= 0 || draft.direction !in setOf("EXPENSE", "INCOME") -> "金额或收支方向需要核对"
@@ -68,7 +68,8 @@ internal object ReceiptInlineReview {
             else -> null
         }
         val fields = listOf(draft.id, draft.amountMinor.toString(), draft.direction, draft.occurredAt.toString(),
-            draft.accountId, draft.ledgerId, draft.merchant, draft.note, draft.rawText,draft.currencyConversionJson, category?.id, categoryLabel, account?.name) + listOfNotNull(creationTime?.source)
+            draft.accountId, draft.ledgerId, draft.merchant, draft.note, draft.rawText, draft.currencyConversionJson,
+            draft.sources, draft.likelyDuplicateOf, draft.restoreTxnId, category?.id, categoryLabel, account?.name) + listOfNotNull(creationTime?.source)
         // Length prefixes avoid ambiguous delimiters in merchant names or notes.
         val bytes = fields.joinToString("") { "${it?.length ?: -1}:${it.orEmpty()}" }.toByteArray()
         val token = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -78,7 +79,9 @@ internal object ReceiptInlineReview {
             else -> "交易时间"
         }
         return Preview(category?.id, categoryLabel, account?.name, token, warning, timeLabel,
-            classification.reason, classification.candidates.mapNotNull { db.categoryDao().byId(it.categoryId)?.name }, creationTime)
+            classification.reason, classification.candidates.mapNotNull { db.categoryDao().byId(it.categoryId)?.name }, creationTime,
+            showSeconds = creationTime?.precision == "SECOND" || (creationTime == null && !captureClock &&
+                !time.requiresReview && time.precision == "SECOND" && time.selectedAt == draft.occurredAt))
     }
     suspend fun confirm(context: Context, id: String, token: String,
         presentation: String? = ReceiptLiveNotification.currentPresentationToken(context)): Result = context.container.db.withTransaction {

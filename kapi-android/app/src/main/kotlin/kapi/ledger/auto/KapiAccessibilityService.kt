@@ -14,6 +14,7 @@ import kapi.core.auto.CommerceOrder
 import kapi.core.auto.CommerceOcrSession
 import kapi.core.auto.CheckoutFlow
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kapi.core.auto.AutoBook
 import kapi.core.auto.PaymentId
 import kapi.core.auto.ReceiptEvidence
@@ -121,34 +122,34 @@ class KapiAccessibilityService : AccessibilityService() {
     // Accessibility tree requests are synchronous Binder calls. Some OEM wallet
     // windows can take seconds to answer; they must never block the service UI loop.
     private val readerDispatcher = Dispatchers.IO.limitedParallelism(1)
-    private val scope = CoroutineScope(SupervisorJob() + readerDispatcher)
-    private val eventQueue=kotlinx.coroutines.channels.Channel<AccessibilityEvent>(32,
-        onBufferOverflow=kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
-        onUndeliveredElement={it.recycle()})
-    init {
-        scope.launch {
-            for(first in eventQueue) {
-                // Preserve navigation/click order, but coalesce repaint floods.
-                val navigation=mutableListOf<AccessibilityEvent>()
-                var repaint:AccessibilityEvent?=null
-                fun take(event:AccessibilityEvent) {
-                    if(event.eventType==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
-                        event.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-                        repaint?.recycle();repaint=event
-                    } else navigation+=event
+    // A transient framework exception in a delayed read must not take down the
+    // process and every future event. Fatal VM errors still go to the default handler.
+    private val failures = kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+        if (error !is Exception) throw error
+        Log.w(TAG, "本次读屏任务结束 " + error.javaClass.simpleName)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + readerDispatcher + failures)
+    private val reader = ReaderLoop<AccessibilityEvent>(scope, { it.recycle() }) { first, queue, current ->
+        // Preserve navigation/click order, but coalesce repaint floods.
+        val navigation = mutableListOf<AccessibilityEvent>()
+        var repaint: AccessibilityEvent? = null
+        fun take(event: AccessibilityEvent) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+                repaint?.recycle()
+                repaint = event
+            } else navigation += event
+        }
+        take(first)
+        repeat(31) { queue.tryReceive().getOrNull()?.let(::take) }
+        for (event in navigation + listOfNotNull(repaint)) {
+            try {
+                if (current() && activeReader()) {
+                    handledEvents++
+                    processAccessibilityEvent(event)
                 }
-                take(first)
-                repeat(31){eventQueue.tryReceive().getOrNull()?.let(::take)}
-                for(event in navigation+listOfNotNull(repaint)) {
-                    try { processAccessibilityEvent(event) }
-                    catch(e:Exception){Log.w(TAG,"页面事件读取失败：${e.javaClass.simpleName}")}
-                    finally {event.recycle()}
-                }
-                // tryReceive and an already-ready receive never suspend. Under
-                // animated wallet lists give OCR, retry timers and completed
-                // capture jobs a slot on the same serial dispatcher each batch.
-                kotlinx.coroutines.yield()
-            }
+            } catch (e: Exception) { Log.w(TAG, "页面事件读取失败 " + e.javaClass.simpleName) }
+            finally { event.recycle() }
         }
     }
 
@@ -252,75 +253,127 @@ class KapiAccessibilityService : AccessibilityService() {
         Log.d(TAG, "事件 $pkg：$message")
     }
 
-    private var healthSession: String? = null
+    @Volatile private var healthSession: String? = null
+    @Volatile private var handledEvents = 0L
+    @Volatile private var bootstrap: Job? = null
     private var nextHealthEventAt = 0L
+    private val recovery get() = (application as kapi.ledger.KapiApp).readerRecovery
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        // The framework may connect an existing service object again. Never
+        // share pending reads or copied events across two binder connections.
+        instance?.pauseReader()
         instance = this
         connectionState.value = true
-        onPrivacyAccepted()
+        if (ensureReader()) recovery.stop()
+        Log.i(TAG, "无障碍服务已连接")
     }
 
-    internal fun onPrivacyAccepted() {
-        if (!kapi.ledger.privacy.PrivacyAccess.allowed || healthSession != null) return
-        healthSession = container.autoServiceHealth.connected()
-        nextHealthEventAt = 0L
-        connectionState.value = true
-        if(!screenReceiverRegistered) ContextCompat.registerReceiver(this, screenReceiver,
-            IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) },
-            ContextCompat.RECEIVER_NOT_EXPORTED)
-        screenReceiverRegistered = true
-        Log.i(TAG, "无障碍服务已连接")
-        kapi.ledger.diagnostics.DiagnosticLog.recordHealth(this)
-        scope.launch {
-            nativePaymentVisits.connected(activeRoot()?.packageName?.toString())
-            delay(800)
-            val pkg=activeRoot()?.packageName?.toString()
-            observeReceiptForeground(applicationForeground())
-            if(pkg in CommerceOrder.PACKAGES) scheduleCommerce(pkg!!)
-            else if (screenAvailable() && pkg in container.autoBookStore.watchedPackages) {
-                readCurrentWalletScreen(pkg!!,System.currentTimeMillis())
+    private fun canRead() = instance === this && kapi.ledger.privacy.PrivacyAccess.allowed &&
+        container.autoBookStore.accessibilityEnabled
+    private fun activeReader(): Boolean {
+        val session = healthSession ?: return false
+        val frame = eventFrame.get()
+        return (frame == null || frame.session == session) && canRead()
+    }
+
+    /** Main thread only. Repeated checks repair a stopped consumer without replaying the page. */
+    internal fun ensureReader(): Boolean {
+        if (!canRead()) return false
+        if (!screenReceiverRegistered) {
+            try {
+                ContextCompat.registerReceiver(this, screenReceiver, IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_USER_PRESENT)
+                }, ContextCompat.RECEIVER_NOT_EXPORTED)
+                screenReceiverRegistered = true
+            } catch (e: RuntimeException) {
+                // The next foreground check will retry. Normal events still work.
+                Log.w(TAG, "解锁监听暂不可用 " + e.javaClass.simpleName)
             }
+        }
+        val fresh = healthSession == null
+        if (fresh) {
+            healthSession = container.autoServiceHealth.connected()
+            nextHealthEventAt = 0L
+            kapi.ledger.diagnostics.DiagnosticLog.recordHealth(this)
+        }
+        reader.ensure()
+        if (fresh) restoreCurrentWindow()
+        return reader.running
+    }
+
+    private fun restoreCurrentWindow(newBinding: Boolean = true) {
+        val session = healthSession ?: return
+        bootstrap?.cancel()
+        bootstrap = scope.launch {
+            var firstWindow: Int? = null
+            restoreForeground(
+                active = { session == healthSession && screenAvailable() },
+                foreground = {
+                    val root = activeRoot()
+                    val id = root?.windowId
+                    if (id == null || id < 0 ||
+                        root.window?.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) null
+                    else {
+                        if (firstWindow == null) firstWindow = id
+                        if (id == firstWindow) root.packageName?.toString() else null
+                    }
+                },
+                onConnected = { if (newBinding) nativePaymentVisits.connected(it) },
+                onVisible = { pkg ->
+                    if (session == healthSession && pkg in container.autoBookStore.watchedPackages &&
+                        walletJob?.isActive != true && captureJobs.isEmpty()) {
+                        if (pkg in CommerceOrder.PACKAGES) scheduleCommerce(pkg)
+                        else if (pkg in kapi.core.auto.WalletOcrPolicy.packages)
+                            readCurrentWalletScreen(pkg, System.currentTimeMillis())
+                    }
+                },
+            )
         }
     }
 
-    override fun onUnbind(intent: android.content.Intent?): Boolean {
-        walletVisual.stop()
-        walletFrames.clear()
+    internal fun pauseReader() {
+        healthSession = null
+        reader.stop()
+        walletGeneration++
+        walletWarmup?.cancel()
         pauseForLedgerUi()
-        BillOverlayService.dismissAccessibilityWindow()
-        // 这一行是 2026-09-30 加的，原因很具体：
-        // 那天下午用户说"微信付了没反应"，查下来服务当时**根本没绑着**——
-        // 17:36:37 连上，中间静默掉了一次，17:41:41 系统才重新拉起来。
-        // 掉线这段时间里无障碍这条路是死的，而界面上只显示"已授权"，
-        // 从外面看和"对方屏蔽读屏"一模一样，排查绕了整整一圈。
-        // 掉线本身没日志，就等于没有证据。
-        Log.w(TAG, "无障碍服务被系统解绑——从现在起读屏这条路是停的，直到系统重新拉起")
-        // A late callback from an old instance must not erase a newer binding.
-        if (instance === this) {
-            container.autoServiceHealth.stopped(healthSession, ServiceHealthTimeline.Kind.UNBOUND)
+        cancelPendingCards()
+        walletFrames.clear()
+        if (screenReceiverRegistered) {
+            try { unregisterReceiver(screenReceiver) }
+            catch (e: RuntimeException) { Log.w(TAG, "解锁监听已移除 " + e.javaClass.simpleName) }
+            screenReceiverRegistered = false
+        }
+    }
+
+    private fun detach(kind: ServiceHealthTimeline.Kind) {
+        val owned = instance === this
+        val session = healthSession
+        if (owned) {
             instance = null
             connectionState.value = false
         }
+        pauseReader()
+        if (!owned) return
+        container.autoServiceHealth.stopped(session, kind)
+        BillOverlayService.dismissAccessibilityWindow()
         lastHandled.clear()
         lastWarned.clear()
+        recovery.inspect()
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        Log.w(TAG, "无障碍服务被系统解绑，等候系统重新连接")
+        detach(ServiceHealthTimeline.Kind.UNBOUND)
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        Log.i(TAG,"无障碍服务已销毁")
-        walletVisual.stop()
-        walletFrames.clear()
-        BillOverlayService.dismissAccessibilityWindow()
-        // A late callback from an old instance must not erase a newer binding.
-        if (instance === this) {
-            container.autoServiceHealth.stopped(healthSession, ServiceHealthTimeline.Kind.DESTROYED)
-            instance = null
-            connectionState.value = false
-        }
-        if(screenReceiverRegistered) { unregisterReceiver(screenReceiver); screenReceiverRegistered=false }
-        eventQueue.cancel()
+        Log.i(TAG, "无障碍服务已销毁")
+        detach(ServiceHealthTimeline.Kind.DESTROYED)
         scope.cancel()
         super.onDestroy()
     }
@@ -376,7 +429,7 @@ class KapiAccessibilityService : AccessibilityService() {
     private var walletJob: Job? = null
     private var walletJobPage: WalletWindow? = null
     private val walletActivities = WalletActivityContexts()
-    private var walletGeneration = 0L
+    @Volatile private var walletGeneration = 0L
     private val walletFrames by lazy {WalletFrameOcr(scope,report={Log.d(TAG,"钱包截图识别 $it")})}
     private val walletFallback by lazy {
         WalletOcrFallback(
@@ -435,13 +488,14 @@ class KapiAccessibilityService : AccessibilityService() {
     }
 
     internal fun mayTakeAutomaticScreenshot(): Boolean =
-        kapi.ledger.privacy.PrivacyAccess.allowed && container.autoBookStore.accessibilityEnabled &&
-            container.autoBookStore.allowAutomaticScreenshot
+        activeReader() && container.autoBookStore.allowAutomaticScreenshot
 
     /** One dispatch path for both preferences; screenshots never bypass payment/dedup gates. */
     private fun readCurrentWalletScreen(pkg: String, now: Long, permitPartialReview: Boolean = false, departingLauncher:Boolean=false): Boolean {
-        if (!kapi.ledger.privacy.PrivacyAccess.allowed) return false
+        if (!activeReader()) return false
+        val boundSession = healthSession ?: return false
         val nativeNodes = if (pkg in kapi.core.auto.WalletOcrPolicy.packages) collectTexts(pkg) else null
+        if (boundSession != healthSession) return false
         nativeNodes?.joinToString("\n") { it.text }?.let { native ->
             // Keep a late covered-window event from retiring a newer card.
             // Navigation settles this read, but must not block the next detail.
@@ -509,6 +563,7 @@ class KapiAccessibilityService : AccessibilityService() {
     override fun dump(fd:java.io.FileDescriptor, writer:java.io.PrintWriter, args:Array<String>) {
         super.dump(fd,writer,args)
         writer.println("Guizhang capture: screenReads=$screenReads commerceFrames=$commerceFrames commerceOcrPasses=$commerceOcrPasses")
+        writer.println("readerRunning=${reader.running} sessionActive=${activeReader()} eventCount=$handledEvents")
         writer.println("interactive=${screenAvailable()} commerceActive=${commerceJob?.isActive==true}")
         if(args.contains("capture-state")) {
             writer.println("walletActivities=$walletActivities generation=$walletGeneration lastReadWindow=$lastReadWindowId")
@@ -519,6 +574,8 @@ class KapiAccessibilityService : AccessibilityService() {
     }
     /** Opening the ledger is distinct from a service overlay covering an order. */
     internal fun pauseForLedgerUi() {
+        bootstrap?.cancel()
+        bootstrap = null
         walletVisual.stop()
         captureJobs.values.forEach {it.cancel()};captureJobs.clear()
         walletJob?.cancel()
@@ -528,25 +585,35 @@ class KapiAccessibilityService : AccessibilityService() {
     private var screenReceiverRegistered=false
     private val screenReceiver=object:BroadcastReceiver() {
         override fun onReceive(context:Context?, intent:Intent?) {
-            if (!kapi.ledger.privacy.PrivacyAccess.allowed) return
-            when(intent?.action) {
+            if (!activeReader()) return
+            when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
-                    Log.i(TAG,"屏幕已锁定")
+                    Log.i(TAG, "屏幕已锁定")
                     pauseForLedgerUi()
                 }
-                Intent.ACTION_USER_PRESENT -> scope.launch {
-                    Log.i(TAG,"屏幕已解锁")
-                    val pkg=activeRoot()?.packageName?.toString()
-                    if(pkg in CommerceOrder.PACKAGES && container.autoBookStore.accessibilityEnabled &&
-                        pkg in container.autoBookStore.watchedPackages) scheduleCommerce(pkg!!)
-                    else if (pkg in kapi.core.auto.WalletOcrPolicy.packages ) readCurrentWalletScreen(pkg!!, System.currentTimeMillis())
+                Intent.ACTION_USER_PRESENT -> {
+                    if (!reader.running) ensureReader()
+                    restoreCurrentWindow(newBinding = false)
                 }
             }
         }
     }
-    private fun screenAvailable():Boolean =
-        kapi.ledger.privacy.PrivacyAccess.allowed && (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive &&
+    private fun screenAvailable(): Boolean =
+        activeReader() && (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive &&
         !(getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isKeyguardLocked
+
+    /** A disappearing system connection can return null or fail a Binder call. */
+    private fun updateEventTimeout(timeout: Long) {
+        if (!activeReader()) return
+        try {
+            val info = serviceInfo ?: return
+            if (info.notificationTimeout == timeout) return
+            info.notificationTimeout = timeout
+            serviceInfo = info
+        } catch (e: RuntimeException) {
+            traceThrottled(packageName, "事件间隔暂未更新 " + e.javaClass.simpleName, "timeout")
+        }
+    }
 
     /** 通知覆盖时只取最上层真实应用窗口，绝不从后台应用或通知文字取账单。 */
     private fun readRoot(eventPkg:String): AccessibilityNodeInfo? {
@@ -561,12 +628,12 @@ class KapiAccessibilityService : AccessibilityService() {
     }
 
     private fun scheduleCommerce(pkg:String) {
-        if (!kapi.ledger.privacy.PrivacyAccess.allowed) return
+        if (!activeReader()) return
         if(commerceJob?.isActive==true && commerceApp==pkg) return
         commerceJob?.cancel();commerceSession.reset();commerceApp=pkg
         // 拼多多点击后立即替换 WebView，延迟事件中的 source 会失效。
         // 仅在拼多多前台取消系统事件延迟；读屏仍由本服务的节流控制。
-        serviceInfo=serviceInfo.apply { notificationTimeout=if(pkg==CommerceOrder.PDD)0L else 100L }
+        updateEventTimeout(if (pkg == CommerceOrder.PDD) 0L else 100L)
         commerceJob=scope.launch(readerDispatcher) {
             var previous:Int?=null;var processed:Int?=null;var passes=0
             var nativeKey:String?=null;var nativePasses=0
@@ -633,8 +700,8 @@ class KapiAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!kapi.ledger.privacy.PrivacyAccess.allowed) return
-        if(event==null)return
+        if (event == null || !canRead()) return
+        if ((!reader.running || healthSession == null) && !ensureReader()) return
         val healthNow = android.os.SystemClock.elapsedRealtime()
         if (healthNow >= nextHealthEventAt) {
             nextHealthEventAt = healthNow + 30_000
@@ -644,14 +711,13 @@ class KapiAccessibilityService : AccessibilityService() {
         }
         // The framework recycles event after returning: queue only an owned copy.
         // No root/source/window Binder request may run from this callback.
-        val copy=AccessibilityEvent.obtain(event)
-        if(eventQueue.trySend(copy).isFailure)copy.recycle()
+        reader.offer(AccessibilityEvent.obtain(event))
     }
 
     // Cache Binder-backed window reads only inside one synchronous event. A new
     // event, screenshot callback or suspended capture gets fresh roots; never carry
     // one receipt's nodes across navigation or into confirmation.
-    private class EventFrame(service:KapiAccessibilityService) {
+    private class EventFrame(service:KapiAccessibilityService, val session: String) {
         var rootReads=0;var windowReads=0
         val root:AccessibilityNodeInfo? by lazy { rootReads++;service.rootInActiveWindow }
         val windows:List<android.view.accessibility.AccessibilityWindowInfo> by lazy {windowReads++;service.windows}
@@ -663,7 +729,8 @@ class KapiAccessibilityService : AccessibilityService() {
     }
     private fun activeWindows():List<android.view.accessibility.AccessibilityWindowInfo> = eventFrame.get()?.windows ?: windows
     private fun processAccessibilityEvent(event: AccessibilityEvent) {
-        val frame=EventFrame(this)
+        val session = healthSession ?: return
+        val frame=EventFrame(this, session)
         val started=android.os.SystemClock.elapsedRealtime()
         eventFrame.set(frame)
         try {processEventFrame(event)} finally {
@@ -764,7 +831,7 @@ class KapiAccessibilityService : AccessibilityService() {
         }
         if(foreground != null && foreground != packageName && !foreground.startsWith("com.android.systemui")) {
             commerceJob?.cancel();commerceApp=null;commerceSession.reset()
-            if(serviceInfo.notificationTimeout==0L) serviceInfo=serviceInfo.apply { notificationTimeout=100L }
+            updateEventTimeout(100L)
         }
         val capturePkg=if(navigation && foreground in store.watchedPackages) foreground!! else pkg
         if(capturePkg !in store.watchedPackages) return
@@ -783,6 +850,8 @@ class KapiAccessibilityService : AccessibilityService() {
      * @return 已经派发了一次捕获（无论成不成功）时为 true。
      */
     private fun readScreen(pkg: String, now: Long, commerceText:String?=null, forceReview:Boolean=false, nativeNodes:List<PaymentShape.Node>?=null,currencyConversionJson:String?=null): Boolean {
+        val session = healthSession ?: return false
+        if (!activeReader()) return false
         // 用真实前台窗口，不能把后台 App 的内容事件误当成一次跳转。
         val foreground = runCatching { activeRoot()?.packageName?.toString() }.getOrNull()
         if (foreground != null) checkoutFlow.observe(foreground,"",now)
@@ -977,6 +1046,7 @@ class KapiAccessibilityService : AccessibilityService() {
             }
         }
 
+        if (session != healthSession || !activeReader()) return false
         val trace=receiptSessionId ?: CaptureDiagnostics.begin()
         CaptureDiagnostics.mark(trace,Stage.RULE_ACCEPTED)
         val dispatchWindow=walletJobPage?.windowId?.takeIf {commerceText!=null} ?: lastReadWindowId
@@ -984,6 +1054,7 @@ class KapiAccessibilityService : AccessibilityService() {
         Log.d(TAG, "派发捕获，文本长度=${text.length}")
         val job=scope.launch {
             runCatching {
+                if (session != healthSession || !screenAvailable()) return@launch
                 val outcome = captureWithRecovery(
                     AutoCapturePipeline.CaptureInput(
                         channel = AutoBook.CaptureChannel.A11Y,
@@ -998,7 +1069,8 @@ class KapiAccessibilityService : AccessibilityService() {
                     ),receiptSessionId,dispatchWindow,dispatchGeneration,visit
                 ) ?: return@launch
                 // A recognition result that outlives its owning visit must never open UI.
-                if (ReceiptLiveDismissals.visit(applicationContext) != visit ||
+                if (session != healthSession || !activeReader() ||
+                    ReceiptLiveDismissals.visit(applicationContext) != visit ||
                     (receiptSessionId!=null && !store.receiptSession.isCurrent(receiptSessionId))) {
                     kapi.ledger.diagnostics.DiagnosticLog.d(TAG,"wallet-review reason=VISIT_CHANGED")
                     return@launch
@@ -1065,6 +1137,7 @@ class KapiAccessibilityService : AccessibilityService() {
                             pendingCheckoutCards.remove(flowId)?.cancel()
                             pendingCheckoutCards[flowId] = scope.launch {
                                 delay(8_000)
+                                if (session != healthSession || !activeReader()) return@launch
                                 pendingCheckoutCards.remove(flowId)
                                 presentDraft(draftId, forceReview || missingWalletMerchant || fieldReview, visit)
                             }
@@ -1100,7 +1173,8 @@ class KapiAccessibilityService : AccessibilityService() {
         val session=container.autoBookStore.receiptSession
         return kapi.core.auto.ReceiptCaptureRunner(session).run(id,
             capture={
-                if (visit != ReceiptLiveDismissals.visit(applicationContext))
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (!activeReader() || visit != ReceiptLiveDismissals.visit(applicationContext))
                     throw kotlinx.coroutines.CancellationException("receipt page left")
                 container.autoCapture.capture(input)
             },
@@ -1129,15 +1203,18 @@ class KapiAccessibilityService : AccessibilityService() {
 
     private suspend fun presentDraft(draftId: String, forceReview: Boolean, visit: String) {
         val draft = container.db.autoDraftDao().byId(draftId) ?: return
-        if (visit != ReceiptLiveDismissals.visit(applicationContext)) return
-        if (CaptureEntryPolicy.needsIndividualReview(draft) || CaptureEntryPolicy.bankRefund(draft)) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (!activeReader() || visit != ReceiptLiveDismissals.visit(applicationContext)) return
+        if (CaptureEntryPolicy.requiresQueue(draft) || CaptureEntryPolicy.bankRefund(draft)) {
             if(container.autoBookStore.overlayConfirmEnabled && CaptureEntryPolicy.queueCard(draft)) {
                 kapi.ledger.diagnostics.DiagnosticLog.d(TAG,"wallet-review reason=QUEUE_ONLY")
                 BillOverlayService.show(applicationContext,draftId,visit)
             } else kapi.ledger.diagnostics.DiagnosticLog.d(TAG,"wallet-review reason=QUEUE_DEFERRED")
             return
         }
-        if (forceReview || draft.restoreTxnId != null || kapi.core.auto.PaymentLink.needsReview(draft.rawText) || (draft.originPackage==CommerceOrder.PDD && draft.accountId==null)) {
+        // A platform-only receipt can offer a manual card but must never reach autoPost.
+        if (forceReview || CaptureEntryPolicy.needsIndividualReview(draft) || draft.restoreTxnId != null ||
+            kapi.core.auto.PaymentLink.needsReview(draft.rawText) || (draft.originPackage==CommerceOrder.PDD && draft.accountId==null)) {
             if (container.autoBookStore.overlayConfirmEnabled) BillOverlayService.show(applicationContext, draftId, visit)
         } else if (container.autoBookStore.autoBookEligibleDrafts) {
             BillOverlayService.autoPost(applicationContext, draftId, visit)
@@ -1165,7 +1242,7 @@ class KapiAccessibilityService : AccessibilityService() {
      * @param eventPkg 触发这次回调的包名。用来核对读到的到底是哪一屏，见下面的说明。
      */
     private fun collectTexts(eventPkg: String): List<PaymentShape.Node>? {
-        if (!kapi.ledger.privacy.PrivacyAccess.allowed) return null
+        if (!activeReader()) return null
         screenReads++
         val root: AccessibilityNodeInfo = try {
             readRoot(eventPkg) ?: return null

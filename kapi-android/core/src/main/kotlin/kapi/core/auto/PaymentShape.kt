@@ -427,7 +427,7 @@ object PaymentShape {
         // amount elsewhere must not disappear with this receipt's discount.
         val echo=productEcho(texts,amountIdx)
         val plain = amountIdx.filterNot { (i,t) ->
-            i==echo || i in reconciled?.adjustmentRows.orEmpty() || i in explained || isProseAmount(t)
+            i==echo || i in reconciled?.productRows.orEmpty() || i in reconciled?.adjustmentRows.orEmpty() || i in explained || isProseAmount(t)
         }.map {it.second}.noLabelIn()
         val componentValues = amountIdx.filter { (i, _) -> isComponentValue(i, texts) }.map { it.first }.toSet()
         val component = amountIdx.filter { (i,node) -> !isProseAmount(node) &&

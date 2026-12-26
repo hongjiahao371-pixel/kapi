@@ -41,7 +41,7 @@ object MerchantLearning {
     /** 综合平台提供多种业务，不能把在京东买三次衣服学成「京东 = 服饰」。 */
     fun key(merchant: String?): String? {
         val m = normalize(merchant) ?: return null
-        if (m in listOf("加载中", "正在加载", "加载失败", "未知商户", "没读到商户", "（没读到商户）",
+        if (MerchantName.isDetailNavigationRow(m) || m in listOf("加载中", "正在加载", "加载失败", "未知商户", "没读到商户", "（没读到商户）",
                 "退款", "收款", "付款", "支付成功", "交易成功") ||
             m.startsWith("转账") || m.startsWith("等待对方")) return null
         // Masked and truncated titles can represent unrelated shops on the same platform.

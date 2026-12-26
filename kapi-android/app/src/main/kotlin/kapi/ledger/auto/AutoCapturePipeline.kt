@@ -12,6 +12,7 @@ import kapi.core.auto.CommerceOrder
 import kapi.core.auto.CheckoutFlow
 import kapi.core.auto.PaymentLink
 import kapi.core.auto.AutoBook
+import kapi.core.auto.MerchantName
 import kapi.core.auto.NoteComposer
 import kapi.core.auto.OwnAccount
 import kapi.core.auto.PaymentGate
@@ -76,6 +77,18 @@ class AutoCapturePipeline(
             if(current==null || current!=previous || current==updated || CaptureEntryPolicy.merchantChosen(current)) current
             else updated.also { db.autoDraftDao().upsert(it) }
         }
+
+    // WalletOcrPolicy could prepend a copy of the tab as 商户全称. Ignore only
+    // that generated field for comparison, never edit the saved raw receipt.
+    private fun withoutCopiedTab(raw:String,tab:String):String {
+        val lines=raw.lines()
+        if(lines.none(MerchantName::isDetailNavigationRow))return raw
+        val copy=lines.take(2).indices.singleOrNull { index ->
+            val row=lines[index]
+            row.startsWith("商户全称") && row.removePrefix("商户全称").trimStart(' ',':','：')==tab
+        } ?: return raw
+        return lines.filterIndexed {index,_->index!=copy}.joinToString("\n")
+    }
 
     private fun correctedWalletMerchant(old:AutoDraftEntity,pkg:String?,text:String,now:Long):String? {
         if(CaptureEntryPolicy.merchantChosen(old) || old.originPackage!=pkg ||
@@ -292,8 +305,11 @@ class AutoCapturePipeline(
     // A collapsed Alipay detail may not expose a provider ID. Compare the
     // complete transaction section, retaining product, discount and account,
     // but never let a changing rewards banner or a reversed tree split a draft.
-    private fun alipaySection(raw:String):String? {
+    private fun alipaySection(raw:String, legacy:Boolean=false):String? {
         val rows=ScreenFields.collapse(ReceiptEvidence.normalize(raw.substringBefore(RAW_SEPARATOR)).lines())
+        if(!legacy && rows.any { it.startsWith("充值号码") }) {
+            kapi.core.auto.ReceiptAmountBreakdown.rechargeSection(rows.joinToString("\n"))?.let { return it }
+        }
         if(rows.any { it.startsWith("缴费说明") }) {
             kapi.core.auto.ReceiptAmountBreakdown.utilitySection(rows.joinToString("\n"))?.let { return it }
         }
@@ -347,6 +363,22 @@ class AutoCapturePipeline(
         val current=walletReceiptEvidence(input,input.rawText.orEmpty(),evidenceFor) ?: return emptyList()
         val paired=input.receiptNativeEvidence?.takeUnless {it==input.rawText}?.let {walletReceiptEvidence(input,it,evidenceFor)}
         val keys=mutableListOf(current.key)
+        // Earlier builds stored the unwrapped payment body before the order
+        // panel appeared. Preserve its exact (recipient-inclusive) key for
+        // posted entries, but never fall back to a generic amount/time match.
+        val raw=input.rawText.orEmpty()
+        if (current.key.startsWith("ali-section/") && input.originPackage==AlipayPaymentResult.PACKAGE &&
+            "充值号码" in raw && kapi.core.auto.ReceiptAmountBreakdown.rechargeSection(ReceiptEvidence.normalize(raw))!=null) {
+            alipaySection(raw,legacy=true)?.takeIf { body ->
+                body.contains("充值号码") && body.contains("商品说明") && body.contains("交易对象") &&
+                    body.contains("支付时间") && body.contains("订单金额") &&
+                    Regex("""(?<!\d)1\d{2} *\d{4} *\d{4}(?!\d)""").findAll(body).count()==2
+            }?.let { body ->
+                val hash=java.security.MessageDigest.getInstance("SHA-256").digest(body.toByteArray())
+                    .joinToString("") { "%02x".format(it) }
+                keys+="ali-section/v1/${current.paidAt}/${current.amount}/$hash"
+            }
+        }
         if(paired!=null && current.amount==paired.amount && current.direction==paired.direction &&
             current.paidAt==paired.paidAt && listOfNotNull(current.paymentId,paired.paymentId).distinct().size<=1)
             keys+=paired.key
@@ -602,6 +634,78 @@ class AutoCapturePipeline(
             walletEvidence.merchantProof?.retry==true -> CaptureEntryPolicy.WEAK_MERCHANT
             else -> null
         }
+        // Only after normal deduplication has selected a draft. Older OCR copied
+        // the navigation tabs into the payee. A platform is still a review hint,
+        // never a verified shop or permission to post. Keep the original evidence.
+        suspend fun reopenWechatTab(old:AutoDraftEntity):Outcome? {
+            if(pkg!=CheckoutFlow.WECHAT || old.originPackage!=pkg || old.ledgerId!=ledgerId)return null
+            val receipt=walletEvidence ?: return null
+            val name=receipt.fact(ReceiptEvidence.Field.MERCHANT).value
+            val repairing=MerchantName.isDetailNavigationRow(old.merchant.orEmpty())
+            val review=Outcome.Drafted(old.id,"沿用待确认草稿，请核对商户")
+            // A restore draft can outlive both caches. Never rebuild it from a
+            // second OCR pass on a possibly truncated transaction number.
+            val platform=name!=null && MerchantName.platform(name)!=null && input.checkoutFlowId==null
+            if(!repairing || !platform) {
+                if(old.restoreTxnId==null || incomingKey==null ||
+                    PaymentId.authoritative(old.rawText.orEmpty())?.key!=incomingKey)return null
+                val short=kapi.core.auto.WalletOcrPolicy.shortWechatNumber(incomingKey)
+                if(!short && !(platform && old.merchant==name && CaptureEntryPolicy.needsIndividualReview(old)))return null
+                val linked=db.txnDao().byExternalKey(ledgerId,incomingKey,old.direction)
+                if(linked?.deleted!=true || linked.id!=old.restoreTxnId)return null
+                if(!platform || old.merchant!=name || !CaptureEntryPolicy.needsIndividualReview(old) ||
+                    old.amountMinor!=receipt.parsed?.best?.amountMinor || old.direction!=receipt.parsed?.direction?.name ||
+                    old.occurredAt!=receipt.time?.selectedAt)return Outcome.Ignored("商户或凭证需要核对，保留原草稿")
+                return review
+            }
+            // Never send an unmarked, unrepairable navigation label to quick save.
+            val keep=if(CaptureEntryPolicy.needsIndividualReview(old))review else
+                Outcome.Ignored("商户证据不一致，原草稿留待核对")
+            if(channel!=AutoBook.CaptureChannel.A11Y || old.source!=channel.name ||
+                old.direction!="EXPENSE" || old.amountMinor<=0 ||
+                old.likelyDuplicateOf!=null || CaptureEntryPolicy.weakMatch(old) ||
+                CaptureEntryPolicy.merchantChosen(old) || CaptureEntryPolicy.merchantDisputed(old) ||
+                old.sources.split(',').any { it.trim().startsWith("MANUAL_") || it.trim()==CaptureEntryPolicy.HISTORY } ||
+                PaymentLink.needsReview(old.rawText) || merchantMarker==CaptureEntryPolicy.DISPUTED_MERCHANT ||
+                input.currencyConversionJson!=null || old.currencyConversionJson!=originalCurrency ||
+                !LedgerDedupe.compatibleAccount(accountId,old.accountId))return keep
+            val key=incomingKey ?: return keep
+            if(payId?.key!=key)return keep
+            val original=old.rawText.orEmpty().substringBefore(RAW_SEPARATOR)
+            if(PaymentId.authoritative(original)?.key!=key)return keep
+            val prior=evidenceFor(withoutCopiedTab(original,old.merchant.orEmpty()))
+            // A 27-digit OCR read may be truncated. Never compare prefixes.
+            // Only the exact same single receipt can refresh this matched row.
+            if(!FULL_WECHAT_PAYMENT.matches(key) &&
+                (!kapi.core.auto.WalletOcrPolicy.shortWechatNumber(key) ||
+                    original!=old.rawText || prior.text!=receipt.text))return keep
+            fun agrees(e:ReceiptEvidence.Assessment):Boolean {
+                val time=e.time ?: return false
+                val merchant=e.fact(ReceiptEvidence.Field.MERCHANT)
+                return e.verdict==ReceiptEvidence.Verdict.READY && e.strictDetailProof && !e.completion &&
+                    e.identity==ReceiptEvidence.Identity(key,old.direction) &&
+                    e.parsed?.best?.amountMinor==old.amountMinor &&
+                    time.source=="PAYMENT" && time.precision=="SECOND" && time.selectedAt==old.occurredAt &&
+                    e.fact(ReceiptEvidence.Field.ACCOUNT).confidence==ReceiptEvidence.Confidence.VERIFIED &&
+                    merchant.confidence==ReceiptEvidence.Confidence.VERIFIED && merchant.value==name &&
+                    e.text.lineSequence().any { it==name }
+            }
+            if(!agrees(receipt) || !agrees(prior) || ReceiptEvidence.conflict(prior,receipt)!=null ||
+                prior.fact(ReceiptEvidence.Field.ACCOUNT)!=receipt.fact(ReceiptEvidence.Field.ACCOUNT) ||
+                prior.fact(ReceiptEvidence.Field.ORIGINAL_AMOUNT)!=receipt.fact(ReceiptEvidence.Field.ORIGINAL_AMOUNT))return keep
+            return db.withTransaction {
+                val posted=db.txnDao().byExternalKey(ledgerId,key,old.direction)
+                if(posted!=null && !posted.deleted)return@withTransaction Outcome.Ignored("相同支付单号已记录",duplicate=true,duplicateOf=posted.id)
+                // Reopening a deleted receipt is a request to review the same draft,
+                // not to restore the transaction. The tombstone and link must agree.
+                if(posted?.id!=old.restoreTxnId || posted!=null && (posted.toAccountId!=null ||
+                    posted.amountMinor!=old.amountMinor || db.autoDraftDao().newestForRestore(ledgerId,posted.id)?.id!=old.id))
+                    return@withTransaction keep
+                val updated=old.copy(merchant=name,sources=mergeSources(old,channel,CaptureEntryPolicy.WEAK_MERCHANT))
+                if(refreshUnreviewedDraft(old,updated)==updated)review else
+                    Outcome.Ignored("草稿已在别处处理",retryable=true)
+            }
+        }
         // A cached draft may predate a new posting or OCR disagreement. Do not repeat
         // the nearby query for new drafts, nor assume a preselected account is proven.
         suspend fun reviewExisting(old:AutoDraftEntity):AutoDraftEntity {
@@ -613,6 +717,29 @@ class AutoCapturePipeline(
                 old.currencyConversionJson!=null || input.currencyConversionJson!=null ||
                 input.checkoutFlowId!=null)return old
             val time=receipt.time
+            // A dismissed duplicate may have marked its surviving peer for
+            // comparison. Re-evaluate only the very same verified top-up,
+            // retaining every user edit and any still-ambiguous evidence.
+            if (pkg==AlipayPaymentResult.PACKAGE && CaptureEntryPolicy.weakMatch(old) &&
+                old.likelyDuplicateOf==null && old.restoreTxnId==null && old.merchant==parsed.merchant &&
+                incomingKey==null && old.source==channel.name && merchantMarker==null &&
+                time?.precision=="SECOND" && !time.requiresReview && time.selectedAt==old.occurredAt &&
+                "充值号码" in receipt.text && !PaymentLink.needsReview(old.rawText)) {
+                val section=kapi.core.auto.ReceiptAmountBreakdown.rechargeSection(receipt.text)
+                if (section!=null && section==alipaySection(old.rawText.orEmpty())) {
+                    val span=AutoBook.CROSS_SOURCE_WINDOW_MS
+                    return db.withTransaction {
+                        val at=old.occurredAt
+                        if (db.autoDraftDao().nearMisses(ledgerId,null,old.amountMinor,old.direction,at-span,at+span).any { it.id!=old.id } ||
+                            db.txnDao().sameAmountNear(ledgerId,null,old.amountMinor,old.direction,at-span,at+span+1).isNotEmpty() ||
+                            postedReviewTargets(ledgerId,accountId,old.amountMinor,old.direction,at,
+                                incomingKey,parsed.merchant,text,now,pkg,prefixCandidate,receipt).isNotEmpty())
+                            return@withTransaction old
+                        val retained=old.sources.split(',').filterNot { it.trim()==CaptureEntryPolicy.WEAK_REVIEW_SOURCE }
+                        refreshUnreviewedDraft(old,old.copy(sources=retained.joinToString(","))) ?: old
+                    }
+                }
+            }
             val targets=if(old.likelyDuplicateOf==null && !CaptureEntryPolicy.weakMatch(old) && old.restoreTxnId==null &&
                 time?.precision=="SECOND" && !time.requiresReview && time.selectedAt==old.occurredAt)
                 postedReviewTargets(ledgerId,accountId,old.amountMinor,old.direction,old.occurredAt,
@@ -666,6 +793,7 @@ class AutoCapturePipeline(
                     (maxOf(now,System.currentTimeMillis())-draft.createdAt in 0 until DRAFT_ALIVE_MS ||
                         (CaptureEntryPolicy.bankRefund(draft) && sourceProof?.key==key)) &&
                     sourceProof!=null && sourceProof.amount!=null && parsed!=null && sourceProof.amount==parsed.best?.amountMinor && sourceProof.direction==parsed.direction.name && sourceProof.paidAt==time.selectedAt) {
+                    reopenWechatTab(draft)?.let {return it}
                     val reviewed=reviewExisting(draft)
                     val recovered=correctedWalletMerchant(reviewed,pkg,text,now)
                     val update=walletEvidence?.reviewFields?.contains(kapi.core.auto.ReceiptEvidence.Field.STATUS)==true &&
@@ -794,7 +922,10 @@ class AutoCapturePipeline(
                 }
                 val old = db.autoDraftDao().byId(id)?.takeIf {
                     compatibleDraft(it) && now - it.createdAt < DRAFT_ALIVE_MS
-                }?.let { reviewExisting(it) }
+                }?.let { draft ->
+                    reopenWechatTab(draft)?.let {return it}
+                    reviewExisting(draft)
+                }
                 if (old != null) {
                     if (old.amountMinor==0L && old.currencyConversionJson==null &&
                         kapi.core.auto.ForeignReceipt.review(old.rawText.orEmpty().substringBefore(RAW_SEPARATOR))!=null)
@@ -1013,7 +1144,7 @@ class AutoCapturePipeline(
             return Outcome.Ignored("相同支付单号已记录",duplicate=true,duplicateOf=identified.id)
         }
         if (identified?.deleted == true) return reviewDeleted(identified,ledgerId,parsed,best,
-            pkg,text,channel,fingerprint,merchantMarker,::markSeen)
+            pkg,text,channel,fingerprint,merchantMarker,::reopenWechatTab,::markSeen)
 
         // A posted row with the same amount and merchant, even on the same day or second,
         // is only a suggestion without confirmed payment identity. Keep both records.
@@ -1068,46 +1199,9 @@ class AutoCapturePipeline(
         )
         val existing=nearby.confirmed ?: nativePending?.takeIf { matches.isEmpty() && commerceRelation==null && input.checkoutFlowId==null }
         if (existing != null) {
-            if(CaptureEntryPolicy.merchantChosen(existing))return Outcome.Drafted(existing.id,"商户已核对，仍需逐笔确认")
-            val nativeWechatDetail = pkg == CheckoutFlow.WECHAT && existing.originPackage == pkg &&
-                (kapi.core.auto.WechatPaymentResult.read(existing.rawText.orEmpty()) != null ||
-                    kapi.core.auto.WechatMerchantPaymentResult.read(existing.rawText.orEmpty()) != null) &&
-                payId?.kind == PaymentId.Kind.WECHAT_TXN
-            // The same completed screen can return after the short capture
-            // cache expires. Repetitions are not independent evidence. Keep
-            // distinct variants, since a re-render may supply missing fields.
-            val repeated = existing.source==channel.name && existing.originPackage==pkg &&
-                existing.rawText.orEmpty().split(RAW_SEPARATOR).any { it==text }
-            val merged = existing.copy(
-                merchant = correctedWalletMerchant(existing,pkg,text,now) ?: existing.merchant ?:
-                    best.merchant?.takeIf { walletEvidence?.fact(ReceiptEvidence.Field.MERCHANT)?.confidence==ReceiptEvidence.Confidence.VERIFIED &&
-                        ReceiptEvidence.evaluate(pkg,existing.rawText.orEmpty(),now).fact(ReceiptEvidence.Field.MERCHANT).confidence!=ReceiptEvidence.Confidence.CONFLICT },
-                sources = mergeSources(existing, channel, merchantMarker,
-                    CaptureEntryPolicy.WEAK_REVIEW_SOURCE.takeIf {matches.isNotEmpty()}),
-                likelyDuplicateOf = existing.likelyDuplicateOf ?: weakPosted,
-                evidenceCount = if(repeated) existing.evidenceCount else existing.evidenceCount + 1,
-                rawText = if(repeated) existing.rawText else (text.take(MAX_RAW) + RAW_SEPARATOR + existing.rawText.orEmpty()).take(MAX_RAW),
-                // 首读可能是半屏（字段还没渲染完），备注合成不出来；后续某次
-                // 读到了完整屏就把空备注补上。已有备注绝不被覆盖。
-                note = existing.note ?: NoteComposer.compose(text),
-                // The success receipt has no funding account/time. Enrich only a matched
-                // pending outgoing payment when its real bill fields become available.
-                accountId = if(nativeWechatDetail) resolvePaymentAccount(text,pkg) ?: existing.accountId else existing.accountId,
-                occurredAt = if(nativeWechatDetail || kapi.core.auto.TransactionTime.resolve(text,now,direction).let { !it.requiresReview && (it.paidAt!=null || it.refundAt!=null) }) parsed.occurredAt else existing.occurredAt,
-            )
-            val saved=refreshUnreviewedDraft(existing,merged)
-                ?: return Outcome.Ignored("草稿已在别处处理",retryable=true)
-            if(CaptureEntryPolicy.merchantChosen(saved))return Outcome.Drafted(saved.id,"商户已核对，仍需逐笔确认")
-            // 日志要说清是哪种合并。同源合并是"这一屏被读到两次"，
-            // 跨源合并是"两条通路都报了同一笔"——排查时看的方向完全不同。
-            val kind = if (AutoBook.CaptureChannel.from(existing.source) == channel) {
-                "同源近重复"
-            } else {
-                "跨来源"
-            }
-            Log.i(TAG, "$kind 合并，证据 ${merged.evidenceCount} 条")
-            markSeen(merged.id)
-            return Outcome.Merged(merged.id, merged.sources)
+            reopenWechatTab(existing)?.let {return it}
+            return mergeExistingDraft(existing,input,text,parsed,best,payId,walletEvidence,merchantMarker,
+                matches.isNotEmpty(),weakPosted,::markSeen)
         }
 
         val reviewRequired=commerceRelation?.needsReview == true
@@ -1141,10 +1235,63 @@ class AutoCapturePipeline(
         return routeDraft(draft,input,text,weakOnly,weakTwin,weakPosted,commerceRelation,walletEvidence,::markSeen)
     }
 
+    // Keep draft enrichment separate from candidate selection. The caller
+    // has already checked the ledger, receipt identity and any platform links.
+    private suspend fun mergeExistingDraft(
+        existing:AutoDraftEntity, input:CaptureInput, text:String, parsed:LocalTextParser.LocalParseResult,
+        best:kapi.core.llm.TransactionDraft, payId:PaymentId.Id?, walletEvidence:ReceiptEvidence.Assessment?,
+        merchantMarker:String?, hasMatches:Boolean, weakPosted:String?, markSeen:(String?) -> Unit,
+    ):Outcome {
+        val pkg=requireNotNull(input.originPackage)
+        val channel=input.channel
+        val now=input.occurredAt
+        val direction=parsed.direction.name
+        if(CaptureEntryPolicy.merchantChosen(existing))return Outcome.Drafted(existing.id,"商户已核对，仍需逐笔确认")
+        val nativeWechatDetail = pkg == CheckoutFlow.WECHAT && existing.originPackage == pkg &&
+            (kapi.core.auto.WechatPaymentResult.read(existing.rawText.orEmpty()) != null ||
+                kapi.core.auto.WechatMerchantPaymentResult.read(existing.rawText.orEmpty()) != null) &&
+            payId?.kind == PaymentId.Kind.WECHAT_TXN
+        // The same completed screen can return after the short capture
+        // cache expires. Repetitions are not independent evidence. Keep
+        // distinct variants, since a re-render may supply missing fields.
+        val repeated = existing.source==channel.name && existing.originPackage==pkg &&
+            existing.rawText.orEmpty().split(RAW_SEPARATOR).any { it==text }
+        val merged = existing.copy(
+            merchant = correctedWalletMerchant(existing,pkg,text,now) ?: existing.merchant ?:
+                best.merchant?.takeIf { walletEvidence?.fact(ReceiptEvidence.Field.MERCHANT)?.confidence==ReceiptEvidence.Confidence.VERIFIED &&
+                    ReceiptEvidence.evaluate(pkg,existing.rawText.orEmpty(),now).fact(ReceiptEvidence.Field.MERCHANT).confidence!=ReceiptEvidence.Confidence.CONFLICT },
+            sources = mergeSources(existing, channel, merchantMarker,
+                CaptureEntryPolicy.WEAK_REVIEW_SOURCE.takeIf {hasMatches}),
+            likelyDuplicateOf = existing.likelyDuplicateOf ?: weakPosted,
+            evidenceCount = if(repeated) existing.evidenceCount else existing.evidenceCount + 1,
+            rawText = if(repeated) existing.rawText else (text.take(MAX_RAW) + RAW_SEPARATOR + existing.rawText.orEmpty()).take(MAX_RAW),
+            // 首读可能是半屏（字段还没渲染完），备注合成不出来；后续某次
+            // 读到了完整屏就把空备注补上。已有备注绝不被覆盖。
+            note = existing.note ?: NoteComposer.compose(text),
+            // The success receipt has no funding account/time. Enrich only a matched
+            // pending outgoing payment when its real bill fields become available.
+            accountId = if(nativeWechatDetail) resolvePaymentAccount(text,pkg) ?: existing.accountId else existing.accountId,
+            occurredAt = if(nativeWechatDetail || kapi.core.auto.TransactionTime.resolve(text,now,direction).let { !it.requiresReview && (it.paidAt!=null || it.refundAt!=null) }) parsed.occurredAt else existing.occurredAt,
+        )
+        val saved=refreshUnreviewedDraft(existing,merged)
+            ?: return Outcome.Ignored("草稿已在别处处理",retryable=true)
+        if(CaptureEntryPolicy.merchantChosen(saved))return Outcome.Drafted(saved.id,"商户已核对，仍需逐笔确认")
+        // 日志要说清是哪种合并。同源合并是"这一屏被读到两次"，
+        // 跨源合并是"两条通路都报了同一笔"——排查时看的方向完全不同。
+        val kind = if (AutoBook.CaptureChannel.from(existing.source) == channel) {
+            "同源近重复"
+        } else {
+            "跨来源"
+        }
+        Log.i(TAG, "$kind 合并，证据 ${merged.evidenceCount} 条")
+        markSeen(merged.id)
+        return Outcome.Merged(merged.id, merged.sources)
+    }
+
     private suspend fun reviewDeleted(identified:kapi.ledger.data.TxnEntity, ledgerId:String,
         parsed:LocalTextParser.LocalParseResult, best:kapi.core.llm.TransactionDraft, pkg:String,
         text:String, channel:AutoBook.CaptureChannel, fingerprint:String, merchantMarker:String?,
-        markSeen:(String?)->Unit):Outcome {
+        reopenWechatTab:suspend (AutoDraftEntity)->Outcome?, markSeen:(String?)->Unit):Outcome {
         val direction=parsed.direction.name
         // Never restore another ledger, a transfer, or a mismatching receipt automatically.
         if (identified.ledgerId != ledgerId || identified.direction != direction ||
@@ -1152,8 +1299,11 @@ class AutoCapturePipeline(
             return Outcome.Ignored("原账单身份需要在原账本核对")
         }
         val previous = db.autoDraftDao().newestForRestore(ledgerId,identified.id)
-        if(previous!=null && CaptureEntryPolicy.merchantChosen(previous))
-            return Outcome.Drafted(previous.id,"商户已核对，仍需逐笔确认")
+        if(previous!=null) {
+            if(CaptureEntryPolicy.merchantChosen(previous))
+                return Outcome.Drafted(previous.id,"商户已核对，仍需逐笔确认")
+            reopenWechatTab(previous)?.let { return it }
+        }
         val draft = AutoDraftEntity(
             id = previous?.id ?: UUID.randomUUID().toString(), ledgerId=ledgerId,
             amountMinor=best.amountMinor, direction=direction, occurredAt=parsed.occurredAt,
@@ -1430,13 +1580,22 @@ class AutoCapturePipeline(
             listOf("交易详情","账单详情","支付详情","订单详情","退款详情").none(r.raw::contains)
         }==true
 
+    private fun screenFingerprint(input: CaptureInput, text: String): String {
+        if (input.channel == AutoBook.CaptureChannel.A11Y && input.originPackage == AlipayPaymentResult.PACKAGE &&
+            "充值号码" in text) {
+            kapi.core.auto.ReceiptAmountBreakdown.rechargeKey(input.originPackage, ReceiptEvidence.normalize(text))
+                ?.let { return "recharge/v1/$it" }
+        }
+        return AutoBook.exactFingerprint(input.channel, text)
+    }
+
     private suspend fun captureKey(input: CaptureInput, text: String): String =
         captureKey(input,text,repository.defaultLedgerId())
 
     private fun captureKey(input:CaptureInput,text:String,ledgerId:String,
         direction:String=LocalTextParser.parse(text,input.occurredAt)?.direction?.name ?: "EXPENSE"):String =
         ReceiptEvidence.captureIdentity(text,direction)?.key
-            ?.let { LedgerDedupe.cacheKey(ledgerId,it) } ?: ("fp2/${input.originPackage}/$ledgerId/" + AutoBook.exactFingerprint(input.channel,text) +
+            ?.let { LedgerDedupe.cacheKey(ledgerId,it) } ?: ("fp2/${input.originPackage}/$ledgerId/" + screenFingerprint(input,text) +
             if (input.originPackage == CheckoutFlow.WECHAT && input.checkoutFlowId != null)
                 "/checkout/" + input.checkoutFlowId else "") +
             (if(input.nativePaymentVisitId!=null && isNativeResult(input.originPackage,text)) "/native/"+input.nativePaymentVisitId else "")
@@ -1926,6 +2085,7 @@ class AutoCapturePipeline(
         /** 草稿算"还活着"的窗口。正常路径（确认/自动入账/✕ 放弃）都会删草稿，
          * 活过这个窗口的只剩异常泄漏，不再当作"记录存在"的证据。 */
         private const val DRAFT_ALIVE_MS = 30 * 60_000L
+        private val FULL_WECHAT_PAYMENT=Regex("WECHAT_TXN:4[0-9]{27}")
         private const val TAG = "AutoCapture"
         private const val DEFAULT_ACCOUNT_ID = "A1"
         private const val MAX_RAW = 2000

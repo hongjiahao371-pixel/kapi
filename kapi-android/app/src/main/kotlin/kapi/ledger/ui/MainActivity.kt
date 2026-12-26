@@ -336,6 +336,7 @@ fun KapiRoot(queueRequest:android.net.Uri?=null,onQueueRead:()->Unit={}) {
                                 contentPadding = if (page.screen == Screen.Search) PaddingValues(top = topInset) else rootPadding,
                                 listState = if (page.screen == Screen.Search) rememberLazyListState() else ledgerList,
                                 onOpenBooks = { push(Screen.Books) },
+                                onOpenReader = { push(Screen.AutoSettings) },
                                 searching = page.screen == Screen.Search,
                                 scrollTail = if (page.screen == Screen.Search) 0.dp else scrollTail,
                                 onSearch = { push(Screen.Search) }, onBack = pop)

@@ -14,11 +14,21 @@ object MerchantName {
         "当前状态","备注","收单机构","清算机构","经营者","支付服务商","支付渠道","受理机构","交易类别","账单分类","受理网络","优惠信息","支付时间","付款时间","交易时间","转账时间","收款时间")
     // A whole navigation row can be one OCR item, including its icon. Keep this
     // anchored so shop names containing 服务/会员/主页 remain legitimate names.
-    private val detailTabs=Regex("""^(?:(?:服务|会员|小程序|主页|首页)[\s　|丨｜·]*){0,4}[。0oO〇◯○●]?\s*交\s*易\s*详\s*[情惰婧清信]$""")
+    private val tabSeparators=Regex("""[\s　|丨｜·]+""")
+    private val detailTabs=Regex("""^((?:服务|会员|小程序|主页|首页){0,4}[。0oO〇◯○●]?)(交易(?:详|详[\p{IsHan}]|[\p{IsHan}]详)[情惰婧清信倩])$""")
+    // When both independent tabs are intact, allow a damaged icon or detail
+    // glyph, but only on a whole menu row. Never consume a shop suffix.
+    private val joinedTabs=Regex("""^服务会员[^\p{IsHan}]{0,2}交易(?:详.|.情|详..|..情)$""")
     private val tokenBreak=Regex("\\s+")
 
-    fun isDetailNavigationRow(value:String):Boolean = value.trim().trimStart('|','丨','く','〈','‹','<',' ').let {
-        detailTabs.matches(it.trim('｜','丨','|',' '))
+    fun isDetailNavigationRow(value:String):Boolean {
+        if(value.length !in 4..48 || '交' !in value || '易' !in value)return false
+        val compact=value.trim().trimStart('|','丨','く','〈','‹','<',' ').replace(tabSeparators,"")
+        val match=detailTabs.matchEntire(compact) ?: return joinedTabs.matches(compact) && (compact.endsWith("情") || compact.endsWith("清") || compact.endsWith("信"))
+        val title=match.groupValues[2]
+        // Permit one extra OCR glyph inside 详情 only on a row carrying tab/icon
+        // evidence. Never turn arbitrary "交易…情" words into receipt boundaries.
+        return title.length==4 || match.groupValues[1].isNotEmpty()
     }
     fun isInterfaceLabel(value: String?): Boolean {
         val v=value?.trim()?.trimEnd(':','：') ?: return false

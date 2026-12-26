@@ -11,6 +11,7 @@ class ReceiptSession(private val nextId:()->String = { UUID.randomUUID().toStrin
     data class Snapshot(val id:String,val phase:Phase,val draftId:String?,val txnId:String?,val attempt:Int=0,val retryAt:Long=0)
     private data class Visit(val id:String,val scope:String,val financial:String,
         var provider:String?,var nativeAliases:Set<String>,var ocrAliases:Set<String>,
+        var rechargeKey:String?=null,
         var paidAt:Long?=null,var timeSpan:Long=Long.MAX_VALUE,
         var phase:Phase=Phase.UNREAD,var draftId:String?=null,var txnId:String?=null,
         var attempt:Int=0,var retryAt:Long=0)
@@ -33,6 +34,7 @@ class ReceiptSession(private val nextId:()->String = { UUID.randomUUID().toStrin
         val span=when(time.precision) {"SECOND"->1000L;"MINUTE"->60000L;"DATE"->86400000L;else->Long.MAX_VALUE}
         val scope="$pkg/$windowId";val financial="$amount/${parsed.direction}"
         val provider=PaymentId.importIdentity(receiptText)
+        val rechargeKey=ReceiptAmountBreakdown.rechargeKey(pkg,evidence.text)
         val lines=ScreenFields.collapse(receiptText.lines());val order=ScreenFields.orientation(lines)
         fun normal(value:String)=Normalizer.normalize(value,Normalizer.Form.NFKC).replace(Regex("\\s+"),"").trim('|','丨','>','〉','›','»')
         val names=(listOf("商户全称","收款方全称","商户名称","商家名称").flatMap { ScreenFields.valuesNear(lines,it,order) }+
@@ -41,10 +43,12 @@ class ReceiptSession(private val nextId:()->String = { UUID.randomUUID().toStrin
         val sameProvider=provider!=null && old?.provider==provider && old.financial.substringAfterLast('/')==parsed.direction.name
         val changed=old==null || old.scope!=scope || (!sameProvider && old.financial!=financial) ||
             (provider!=null && old.provider!=null && provider!=old.provider) ||
+            (!sameProvider && rechargeKey!=null && old.rechargeKey!=null && rechargeKey!=old.rechargeKey) ||
             (!sameProvider && paidAt!=null && old.paidAt!=null && (paidAt>=old.paidAt!!+old.timeSpan || old.paidAt!!>=paidAt+span)) ||
             (old.phase in setOf(Phase.UNREAD,Phase.RETRY_WAIT,Phase.FAILED,Phase.SKIPPED) && !screenshot && old.nativeAliases.isNotEmpty() && names.isNotEmpty() && old.nativeAliases.intersect(names).isEmpty())
         val visit=if(changed) Visit(nextId(),scope,financial,provider,emptySet(),emptySet()).also { current=it } else requireNotNull(old)
         if(provider!=null)visit.provider=provider
+        if(rechargeKey!=null)visit.rechargeKey=rechargeKey
         if(paidAt!=null && (visit.paidAt==null || span<visit.timeSpan)) {visit.paidAt=paidAt;visit.timeSpan=span}
         if(screenshot)visit.ocrAliases=visit.ocrAliases+names else visit.nativeAliases=visit.nativeAliases+names
         return visit.id

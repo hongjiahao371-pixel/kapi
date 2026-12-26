@@ -2,7 +2,7 @@ package kapi.core.auto
 
 /** Single routing inventory for wallet scenes. Scene labels never authorize payment by themselves. */
 object WalletPageRules {
-    const val VERSION="wallet-20261103-r3"
+    const val VERSION="wallet-20261222-r4"
     enum class Surface { COMPLETION, DETAIL, OTHER }
     enum class Scene { MERCHANT, AUTOMATIC_DEBIT, TRANSFER, RED_PACKET, REFUND, OWN_ACCOUNT, UNKNOWN }
     data class Decision(val verdict:PaymentGate.Verdict,val surface:Surface,val scene:Scene,val evidence:ReceiptEvidence.Assessment?=null)
@@ -28,6 +28,8 @@ object WalletPageRules {
             pkg==AlipayPaymentResult.PACKAGE && surface==Surface.DETAIL && field("红包说明")->Scene.RED_PACKET
             pkg==AlipayPaymentResult.PACKAGE && surface==Surface.DETAIL && (field("对方账户") || field("转账备注"))->Scene.TRANSFER
             lines.any {it=="自动扣款成功" || it=="自动扣款" || it=="定时扣款成功"}->Scene.AUTOMATIC_DEBIT
+            pkg==AlipayPaymentResult.PACKAGE && surface==Surface.DETAIL && "充值成功" in text &&
+                ReceiptAmountBreakdown.read(evidence?.text ?: text)?.rechargeMerchant!=null->Scene.MERCHANT
             lines.any {it in setOf("还款成功","还款完成","提现成功","充值成功")}->Scene.OWN_ACCOUNT
             field("转账单号")->Scene.TRANSFER
             surface==Surface.DETAIL->Scene.MERCHANT

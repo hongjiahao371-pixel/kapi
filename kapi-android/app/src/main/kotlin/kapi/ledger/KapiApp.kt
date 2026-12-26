@@ -21,6 +21,20 @@ class KapiApp : Application(), Configuration.Provider {
 
     lateinit var privacy: kapi.ledger.privacy.PrivacyStore
         private set
+    // No background polling. The monitor only runs after consent and an explicit
+    // lifecycle signal. An enabled setting alone never starts an accessibility service.
+    internal val readerRecovery by lazy {
+        kapi.ledger.auto.ReaderRecovery(
+            scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate),
+            enabled = { kapi.ledger.privacy.PrivacyAccess.allowed && container.autoBookStore.accessibilityEnabled },
+            ensureBoundReader = { kapi.ledger.auto.KapiAccessibilityService.instance?.ensureReader() == true },
+            status = { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                kapi.ledger.auto.AutoPermissions.read(this@KapiApp).status
+            } },
+            report = { Log.i("KapiA11y", "读屏连接复核 " + it.name) },
+        )
+    }
     private var consentServicesStarted = false
     private var healthCallbacksRegistered = false
     override fun attachBaseContext(base: Context) {
@@ -53,7 +67,8 @@ class KapiApp : Application(), Configuration.Provider {
         kapi.ledger.privacy.PrivacyAccess.migrationPaused = true
         container.purchases.onBackground()
         container.updates.cancel()
-        kapi.ledger.auto.KapiAccessibilityService.instance?.pauseForLedgerUi()
+        readerRecovery.stop()
+        kapi.ledger.auto.KapiAccessibilityService.instance?.pauseReader()
         kapi.ledger.auto.ReceiptLiveNotification.cancel(this)
         stopService(android.content.Intent(this,kapi.ledger.auto.BillOverlayService::class.java))
         consentServicesStarted = false
@@ -73,7 +88,7 @@ class KapiApp : Application(), Configuration.Provider {
         if (kapi.ledger.privacy.PrivacyAccess.allowed) {
             startConsentedServices()
             container.purchases.onForeground()
-            kapi.ledger.auto.KapiAccessibilityService.instance?.onPrivacyAccepted()
+            readerRecovery.inspect()
         }
     }
 
@@ -89,7 +104,7 @@ class KapiApp : Application(), Configuration.Provider {
         privacy.accept()
         container.purchases.onPrivacyChanged()
         startConsentedServices()
-        kapi.ledger.auto.KapiAccessibilityService.instance?.onPrivacyAccepted()
+        readerRecovery.inspect()
     }
 
     fun useLocalOnly() {
@@ -98,7 +113,8 @@ class KapiApp : Application(), Configuration.Provider {
         container.purchases.onPrivacyChanged()
         kapi.ledger.privacy.PrivacyAccess.pauseOptionalSdkWork()
         consentServicesStarted = false
-        kapi.ledger.auto.KapiAccessibilityService.instance?.pauseForLedgerUi()
+        readerRecovery.stop()
+        kapi.ledger.auto.KapiAccessibilityService.instance?.pauseReader()
         kapi.ledger.auto.ReceiptLiveNotification.cancel(this)
         stopService(android.content.Intent(this, kapi.ledger.auto.BillOverlayService::class.java))
         kapi.ledger.llm.OcrRecognizer.releaseOnMemoryPressure()
@@ -112,11 +128,17 @@ class KapiApp : Application(), Configuration.Provider {
         consentServicesStarted = true
         runCatching { kapi.ledger.diagnostics.DiagnosticLog.initialize(this) }
         container.autoServiceHealth.started()
+        readerRecovery.inspect()
         kapi.ledger.diagnostics.DiagnosticLog.recordHealth(this)
         if (!healthCallbacksRegistered) {
         healthCallbacksRegistered = true
         registerActivityLifecycleCallbacks(object:ActivityLifecycleCallbacks {
-            override fun onActivityResumed(activity:android.app.Activity) {if(kapi.ledger.privacy.PrivacyAccess.allowed) kapi.ledger.diagnostics.DiagnosticLog.recordHealth(this@KapiApp)}
+            override fun onActivityResumed(activity:android.app.Activity) {
+                if (kapi.ledger.privacy.PrivacyAccess.allowed) {
+                    readerRecovery.inspect()
+                    kapi.ledger.diagnostics.DiagnosticLog.recordHealth(this@KapiApp)
+                }
+            }
             override fun onActivityCreated(activity:android.app.Activity,state:android.os.Bundle?) {}
             override fun onActivityStarted(activity:android.app.Activity) {}
             override fun onActivityPaused(activity:android.app.Activity) {}

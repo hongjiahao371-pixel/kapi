@@ -57,6 +57,7 @@ object NoteComposer {
 
     private val QTY_MARKER = Regex("""^共\d+件$""")
     private val INLINE_QTY = Regex("""\s+共\d+件$""")
+    private val ORDER_FIELD = Regex("""[|｜丨]?\s*商户(?:订)?单号(?:[\s:：]+[a-zA-Z0-9_-]*)?""")
     private val PRODUCT_DATE_PREFIX = Regex("""^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?\s+""")
 
     /** 说明这笔钱**已经退了**的状态词；入口按钮（申请/查看退款）不算。 */
@@ -137,6 +138,7 @@ object NoteComposer {
     private fun productOf(lines: List<String>): String? {
         fun productValue(raw: String): String? {
             val value = raw.trim().replace(PRODUCT_DATE_PREFIX, "").trim()
+            if (ORDER_FIELD.matches(value)) return null
             return value.takeIf(ScreenFields::isUsableValue)
         }
         // A dated product such as "2026-10-11 19:50 助力车" is content,

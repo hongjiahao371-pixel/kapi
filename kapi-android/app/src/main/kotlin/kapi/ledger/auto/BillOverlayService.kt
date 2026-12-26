@@ -310,10 +310,18 @@ class BillOverlayService : Service() {
                 container.db.autoDraftDao().byId(draftId)
             } ?: run {CaptureDiagnostics.draft(draftId,Stage.DEFERRED,Reason.STALE_RESULT);return@launch}
             if (request != cardRequestVersion || currentDraftId != draftId) return@launch
-            if(!forceDetailed && CaptureEntryPolicy.queueCard(draft)) {
+            if(CaptureEntryPolicy.queueCard(draft)) {
                 if(visit!=ReceiptLiveDismissals.visit(this@BillOverlayService) || ReceiptLiveDismissals.contains(this@BillOverlayService,draftId))return@launch
                 val token=java.util.UUID.randomUUID().toString()
                 val open=ReceiptLiveNotification.queueIntent(this@BillOverlayService,draftId,token)
+                // The draft may have gained a duplicate or dispute since the card was shown.
+                if (forceDetailed) {
+                    removeWindow()
+                    runCatching { open.send() }.onFailure {
+                        android.widget.Toast.makeText(this@BillOverlayService, "请打开归账，在待确认中逐笔核对", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    return@launch
+                }
                 if(capsule) {
                     val extras=withContext(Dispatchers.IO) { ReceiptVendorNotifications.prepare(this@BillOverlayService,open) }
                     if(request!=cardRequestVersion || currentDraftId!=draftId)return@launch
@@ -327,20 +335,17 @@ class BillOverlayService : Service() {
                 }
                 return@launch
             }
-            if (CaptureEntryPolicy.needsIndividualReview(draft) || CaptureEntryPolicy.bankRefund(draft) ||
+            if (CaptureEntryPolicy.requiresQueue(draft) || CaptureEntryPolicy.bankRefund(draft) ||
                 kapi.core.auto.ReceiptSettlement.problem(draft.rawText.orEmpty())!=null) {
                 ReceiptLiveNotification.cancel(this@BillOverlayService)
                 CaptureDiagnostics.draft(draftId,Stage.DEFERRED,Reason.WRONG_PAGE)
                 return@launch
             }
-            val shown = if (refresh) draft.copy(
-                amountMinor=pickedAmount?.let { Money.parse(it)?.minor }?.takeIf { it > 0 } ?: draft.amountMinor,
-                note=pickedNote ?: draft.note,
-                accountId=pickedAccountId ?: draft.accountId,
-            ) else draft
+            // Keep the captured row intact for eligibility and the final transaction check.
+            // The editor renders its in-progress amount, note and account from picked fields.
             if (minimal) {
                 if (request != cardRequestVersion || currentDraftId != draftId || visit != ReceiptLiveDismissals.visit(this@BillOverlayService)) return@launch
-                showCapsule(shown.amountMinor, false, shown.originPackage, shown.rawText) {
+                showCapsule(draft.amountMinor, false, draft.originPackage, draft.rawText) {
                     showConfirm(draftId, forceDetailed = true)
                 }
                 return@launch
@@ -351,15 +356,16 @@ class BillOverlayService : Service() {
                 if (request != cardRequestVersion || currentDraftId != draftId) return@launch
                 removeWindow()
                 val previewVersion = cardRequestVersion
-                val preview = withContext(Dispatchers.IO) { ReceiptInlineReview.preview(this@BillOverlayService, shown) }
+                val preview = withContext(Dispatchers.IO) { ReceiptInlineReview.preview(this@BillOverlayService, draft) }
                 if (currentDraftId != draftId || previewVersion != cardRequestVersion || visit != ReceiptLiveDismissals.visit(this@BillOverlayService)) return@launch
-                val posted = ReceiptLiveNotification.pending(this@BillOverlayService, shown, preview.category, preview.account, vendorExtras, preview,
+                val posted = ReceiptLiveNotification.pending(this@BillOverlayService, draft, preview.category, preview.account, vendorExtras, preview,
                     presentation = presentation, pageVisit = visit)
-                pendingFallback(shown, visit, presentation, posted, category = preview.category) {
+                pendingFallback(draft, visit, presentation, posted, category = preview.category) {
                     showConfirm(draftId, forceDetailed = true)
                 }
                 return@launch
             }
+            val selectedAccountId = pickedAccountId ?: draft.accountId
             val decision = withContext(Dispatchers.IO) {
                 runCatching {
                     AutoCategory.decision(
@@ -367,7 +373,7 @@ class BillOverlayService : Service() {
                         ledgerId = draft.ledgerId,
                         merchant = draft.merchant,
                         rawText = draft.rawText,
-                        direction = draft.direction, accountId=shown.accountId,
+                        direction = draft.direction, accountId=selectedAccountId,
                     )
                 }.getOrNull()
             }
@@ -384,13 +390,13 @@ class BillOverlayService : Service() {
                 container.db.accountDao().allForPush().filter { !it.deleted && !it.hidden && it.currency == "CNY" && it.availableIn(draft.ledgerId) }
             }
             val account = withContext(Dispatchers.IO) {
-                (pickedAccountId ?: draft.accountId)?.let { container.db.accountDao().byId(it) }
+                selectedAccountId?.let { container.db.accountDao().byId(it) }
             }
             if (request != cardRequestVersion || currentDraftId != draftId) return@launch
             if (!forceDetailed && (visit != ReceiptLiveDismissals.visit(this@BillOverlayService) || editing())) return@launch
             categoryDecision = decision
             allAccounts = accounts
-            showWindow(shown, pickedCategory?.id ?: resolved, categories, account?.name, refresh)
+            showWindow(draft, pickedCategory?.id ?: resolved, categories, account?.name, refresh)
             explicitlyEditing = forceDetailed && root != null
         }
     }
@@ -568,7 +574,7 @@ class BillOverlayService : Service() {
         accountName: String?,
         refresh: Boolean = false,
     ) {
-        if (CaptureEntryPolicy.needsIndividualReview(draft)) return
+        if (CaptureEntryPolicy.requiresQueue(draft)) return
         val existing = if (refresh && !dismissingWindow) root as? LinearLayout else null
         if (existing == null) removeWindow()
         val host=overlayHost(draft.originPackage,draft.rawText)
@@ -1242,7 +1248,7 @@ class BillOverlayService : Service() {
         }
         divider()
 
-        val effectiveAccountId = draft.accountId ?: if(kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(draft.originPackage)) null else guessAccountId(draft.originPackage)
+        val effectiveAccountId = pickedAccountId ?: draft.accountId ?: if(kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(draft.originPackage)) null else guessAccountId(draft.originPackage)
         val accountValue = expandableRow("账户", if((kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(draft.originPackage) || kapi.core.sync.SyncNamespace.isFamilyId(draft.ledgerId)) && draft.accountId==null && pickedAccountId==null) "未识别，请选择" else accountName ?: "默认账户", accountPanel)
         fieldCard.addView(accountPanel, panelLp())
         fun renderAccountChips(selectedId: String?) {
@@ -1480,7 +1486,7 @@ class BillOverlayService : Service() {
 
     /** 确认入账：落库路径与 DraftsScreen.confirmNow 相同，类目/备注以窗上为准。 */
     private fun onConfirm(draft: AutoDraftEntity) {
-        if (CaptureEntryPolicy.needsIndividualReview(draft)) {
+        if (CaptureEntryPolicy.requiresQueue(draft)) {
             showConfirmationIssue("请打开归账，在待确认中逐笔核对"); return
         }
         if(kapi.core.auto.ReceiptSettlement.problem(draft.rawText.orEmpty())!=null) {
@@ -1522,7 +1528,10 @@ class BillOverlayService : Service() {
                     container.db.withTransaction {
                         val fresh = container.db.autoDraftDao().byId(draft.id)
                         ?: throw IllegalStateException("该笔已在别处处理")
-                        check(!CaptureEntryPolicy.needsIndividualReview(fresh)) { "请在待确认中逐笔核对" }
+                        check(!CaptureEntryPolicy.requiresQueue(fresh)) { "请在待确认中逐笔核对" }
+                        if (CaptureEntryPolicy.needsIndividualReview(draft) || CaptureEntryPolicy.needsIndividualReview(fresh)) {
+                            check(fresh == draft) { "账单信息已更新，请重新核对卡片" }
+                        }
                         if (creationTime != null) {
                             check(ReceiptFieldReview.forManualConfirmation(fresh).creationTime == creationTime) {
                                 "账单时间已更新，请重新核对"

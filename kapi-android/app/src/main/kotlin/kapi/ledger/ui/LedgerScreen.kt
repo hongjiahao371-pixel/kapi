@@ -140,6 +140,7 @@ fun LedgerScreen(
     onDelete: suspend (String) -> Unit,
     onOpenHistory: (String) -> Unit,
     onOpenBooks: () -> Unit = {},
+    onOpenReader: () -> Unit = {},
     contentPadding: PaddingValues,
     searching: Boolean,
     scrollTail: androidx.compose.ui.unit.Dp,
@@ -147,6 +148,8 @@ fun LedgerScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as kapi.ledger.KapiApp
+    val recovery by app.readerRecovery.state.collectAsStateWithLifecycle()
     val reported by vm.state.collectAsStateWithLifecycle()
     val activeLedger by vm.selectedLedger.collectAsStateWithLifecycle()
     // On a book switch, never present the previous book's row snapshot under the new label.
@@ -312,6 +315,14 @@ fun LedgerScreen(
                     item(key = "ledger-heading") {
                         LedgerHeader(bookName, onOpenBooks, onSearch, { showFilters = true }, narrowList,
                             compact = showAllEntries, onToggle = { showAllEntries = !showAllEntries })
+                    }
+                }
+                if (!searching && recovery == kapi.ledger.auto.ReaderRecovery.State.NEEDS_ATTENTION) {
+                    item(key = "reader-offline") {
+                        Text("自动记账暂未连接，点此检查", color = Brand,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.clickable(onClick = onOpenReader)
+                                .padding(horizontal = 20.dp, vertical = 12.dp))
                     }
                 }
                 item(key = "ledger-period") {

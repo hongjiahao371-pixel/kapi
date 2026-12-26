@@ -223,7 +223,7 @@ object WalletOcrPolicy {
         }
         if(PaymentGate.authenticationPending(prepared) || nonPayment.any(prepared::contains))return null
         val clean = ScreenshotBillParser.normalize(prepared).let { value ->
-            if (Regex("上海哈[\\p{IsHan}]普惠科技有限公司").containsMatchIn(value)) value.replace("助カ车", "助力车") else value
+            ScreenshotBillParser.normalizeMobilityProduct(value)
         }
         // Display capture on API 30-33 includes the status bar. Remove only a
         // clock row immediately above a recognized receipt heading; no arbitrary

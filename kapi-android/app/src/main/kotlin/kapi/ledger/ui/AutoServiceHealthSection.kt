@@ -41,6 +41,7 @@ internal fun AutoServiceHealthSection(permission: AutoPermissionState, captureEn
             else "历史连接记录不代表当前服务已恢复。",
             style = MaterialTheme.typography.bodySmall, color = InkSoft)
         AppTextButton(enabled = !checking, onClick = {
+            (context.applicationContext as kapi.ledger.KapiApp).readerRecovery.inspect()
             checking = true; failed = false
             scope.launch {
                 try { report = withContext(Dispatchers.IO) { ServiceRuntimeInspection.read(context) } }

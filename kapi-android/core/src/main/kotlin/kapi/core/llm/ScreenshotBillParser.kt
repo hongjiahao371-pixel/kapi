@@ -38,6 +38,30 @@ object ScreenshotBillParser {
     private val currencyGlyph=Regex("[¥￥]")
     private val splitDigits=Regex("^\\s+\\d")
     private val mobilityCompany=Regex("上海哈[\\p{IsHan}]普惠科技有限公司")
+    private val damagedMobilityCompany=Regex("""上海哈[啰哩逻四]普惠料技有限公司""")
+    private val mobilityOrder=Regex("""^[A-Za-z,， ]{0,3}哈[啰逻罗哩喽][》〉>› ]*订单完成$""")
+    private val mobilityItem=Regex("""^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?\s+[|丨1 ]*助[力カ]车$""")
+    // If the legal suffix itself is damaged, require a branded fulfilment row
+    // and a dated ride next to its quantity, before recommendations start.
+    private fun rideOrder(lines:List<String>):Int? {
+        val i=lines.indices.singleOrNull { mobilityOrder.matches(lines[it]) } ?: return null
+        val payee=lines.indices.singleOrNull { lines[it].startsWith("收款方全称") } ?: return null
+        if(payee !in 4 until i || lines.take(payee).count {it=="交易成功"}!=1 ||
+            lines.getOrNull(i-1) !in setOf("交易详情","交易洋情") ||
+            lines.take(i).any { it.startsWith("为您推荐") || it.startsWith("账单管理") } ||
+            !mobilityItem.matches(lines.getOrNull(i+1).orEmpty()) ||
+            !itemCount.matches(lines.getOrNull(i+2).orEmpty()))return null
+        return i+1
+    }
+    internal fun normalizeMobilityProduct(value:String):String {
+        if ("助カ车" !in value) return value
+        if (mobilityCompany.containsMatchIn(value)) return value.replace("助カ车", "助力车")
+        val lines=value.lines()
+        val i=rideOrder(lines) ?: return value
+        val company=ScreenFields.valueNear(lines,"收款方全称",ScreenFields.orientation(lines))
+        if (company?.matches(damagedMobilityCompany)!=true) return value
+        return lines.toMutableList().apply { set(i, lines[i].replace("助カ车","助力车")) }.joinToString("\n")
+    }
     private val headingAmount=Regex("^(?:支出|收入)?[+-]?[¥￥]?\\s*((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?)\\s*元?$")
     private val nonHeading=Regex("[¥￥:：]|https?://|\\d{4}[-/年]")
 
@@ -106,7 +130,7 @@ object ScreenshotBillParser {
                 out[j-1]=previous+out.removeAt(j)
             } else j++
         }
-        return out.joinToString("\n")
+        return kapi.core.auto.ReceiptAmountBreakdown.repairOrderHeader(out).joinToString("\n")
     }
     /** Align left/right fields by actual vertical overlap, not by the taller item's half-height. */
     fun rows(lines:List<Line>,fallback:String=""):String {
@@ -148,13 +172,14 @@ object ScreenshotBillParser {
 
     fun verifiedHeading(normalized:String,amountMinor:Long):String? {
         val title=displayHeading(normalized,amountMinor) ?: return null
-        if(title !in setOf("哈逻出行","哈罗出行","哈喽出行"))return title
+        if(title !in setOf("哈逻出行","哈罗出行","哈喽出行","哈哩出行"))return title
         val cleaned=normalized.lines()
         // A known OCR confusion is corrected only with an independent legal counterparty AND product.
         // Never rename a similarly spelled business without both pieces of evidence.
         val company=ScreenFields.valueNear(cleaned,"收款方全称",ScreenFields.orientation(cleaned))
         return if(
-            company?.matches(mobilityCompany)==true &&
+            (company?.matches(mobilityCompany)==true ||
+                company?.matches(damagedMobilityCompany)==true && rideOrder(cleaned)!=null) &&
             kapi.core.auto.NoteComposer.productText(normalized)?.contains("助力车")==true) "哈啰出行" else title
     }
 

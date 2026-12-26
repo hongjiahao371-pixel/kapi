@@ -120,6 +120,20 @@ internal object WalletMerchantEvidence {
             else ScreenFields.valueNear(canonical.lines(), "收款方", ScreenFields.Orientation.VALUE_BEFORE_LABEL, ::usable)
             if (name != null && usable(name)) return verified(name, "支付完成页")
         }
+        // A merchant mini-program can put a long profile before its receipt tab.
+        // Only trust the platform in the tab's price slot, never promotional copy
+        // or the merchant order number. A split status label is not its owner.
+        if (pkg == WechatPaymentResult.PACKAGE && detail && parsed?.direction == Direction.EXPENSE &&
+            orientation != ScreenFields.Orientation.VALUE_BEFORE_LABEL) {
+            val at=lines.indices.singleOrNull { paidLine.matches(lines[it]) }
+            if (at!=null && lines.getOrNull(at-1)=="交易详情") {
+                val title=lines.getOrNull(at+1)
+                if (title!=null && MerchantName.platform(title)!=null &&
+                    lines.getOrNull(at+2)?.substringBefore(' ')?.substringBefore(':')?.substringBefore('：')=="当前状态" &&
+                    ScreenFields.valueNear(lines,"当前状态",ScreenFields.Orientation.VALUE_AFTER_LABEL)
+                        ?.let(PaymentGate::isSettledStatusLine)==true) return verified(title,"平台交易标题")
+            }
+        }
         // A settled WeChat header may put its unsigned price between the status
         // and store. Require both status rows, the exact price slot and funding evidence.
         if (pkg == WechatPaymentResult.PACKAGE && detail && parsed?.direction == Direction.EXPENSE &&

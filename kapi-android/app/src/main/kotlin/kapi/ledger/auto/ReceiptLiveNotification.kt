@@ -214,6 +214,43 @@ internal object ReceiptLiveNotification {
             .setData(Uri.parse("guizhang-queue://${context.packageName}/$id/$token"))
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    // The promoted card only shows two short lines on ColorOS. Keep the timestamp
+    // independent of user-defined names. Warnings are prepended by pending().
+    internal fun receiptLines(occurredAt: Long, category: String?, account: String?,
+        preview: ReceiptInlineReview.Preview?, fontScale: Float): List<String> {
+        val pattern = if (preview?.showSeconds == true) "MM/dd HH:mm:ss" else "MM/dd HH:mm"
+        val time = java.text.SimpleDateFormat(pattern, java.util.Locale.CHINA).format(java.util.Date(occurredAt))
+        val clock = when {
+            preview?.creationTime != null -> "创建 $time"
+            preview?.timeLabel == "识别时间" -> "识别时间 $time"
+            else -> time
+        }
+        val path = "分类：${category?.takeIf(String::isNotBlank) ?: "待核对"}"
+        val wallet = account?.takeIf(String::isNotBlank) ?: "账户待核对"
+        val summary = "$path · $wallet"
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 100f }
+        fun fits(value: String) = value.length <= 32 && value.none(Char::isISOControl) &&
+            paint.measureText(value) * fontScale.coerceAtLeast(1f) <= 10.5f * paint.textSize
+        return buildList {
+            when {
+                fits(summary) -> { add(summary); add(clock) }
+                fits(path) -> { add(path); add(clock); add("账户：$wallet") }
+                else -> { add(clock); add(path); add("账户：$wallet") }
+            }
+            if (preview?.creationTime != null) add("创建时间仅供参考，请核对实际付款时间")
+        }
+    }
+
+    // ColorOS reserves two lines for both text and bigText. A third line
+    // causes an ellipsis even when the entire timestamp fits on line two.
+    // Keep the explanation in the editor and never suppress a review warning.
+    internal fun categoryExplanation(preview: ReceiptInlineReview.Preview?, phone: ReceiptPhoneFamily): String? {
+        if (phone == ReceiptPhoneFamily.OPPO || phone == ReceiptPhoneFamily.ONEPLUS ||
+            phone == ReceiptPhoneFamily.REALME) return null
+        val reason = preview?.categoryReason?.takeIf { it.isNotBlank() && it != preview.warning } ?: return null
+        return if (reason.startsWith("依据")) reason else "依据：$reason"
+    }
+
     fun pending(context: Context, draft: AutoDraftEntity, category: String?, account: String?, vendorExtras: android.os.Bundle? = null,
         preview: ReceiptInlineReview.Preview? = null, lifetimeMillis: Long = 90_000,
         presentation: String = java.util.UUID.randomUUID().toString(),
@@ -227,8 +264,6 @@ internal object ReceiptLiveNotification {
         }
         val public = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_receipt_status)
             .setContentTitle("归账 · 一笔账单待确认").setContentText("解锁后核对账单").build()
-        val timeFormat = if (preview?.creationTime?.precision == "SECOND") "MM/dd HH:mm:ss" else "MM/dd HH:mm"
-        val time = java.text.SimpleDateFormat(timeFormat, java.util.Locale.CHINA).format(java.util.Date(draft.occurredAt))
         val family=kapi.core.sync.SyncNamespace.isFamilyId(draft.ledgerId)
         // Some OEMs show only the first two lines. Keep essential warnings, amount,
         // category, account and time ahead of the explanation for a suggested category.
@@ -239,9 +274,9 @@ internal object ReceiptLiveNotification {
                 "对方来自账单标题，请核对名称和账户" else preview?.warning,
             if (family) "将保存至家庭账本，家庭成员可见" else null,
             kapi.core.llm.CurrencyConversion.decode(draft.currencyConversionJson)?.let {it.currency+" "+it.originalAmount+" · "+(if(it.kind=="IDENTIFIED")"币种已确认" else if(it.kind=="SETTLED")"人民币实付" else "参考换算，待核对")+" · "+it.rateDate},
-            "分类：${category?.takeIf { it.isNotBlank() } ?: "待核对"}",
-            "${account ?: "账户待核对"} · ${preview?.timeLabel ?: "交易时间"} $time",
-            preview?.categoryReason?.takeIf { it.isNotBlank() && it != preview.warning }?.let { "依据：$it" },
+            receiptLines(draft.occurredAt, category, account, preview,
+                context.resources.configuration.fontScale).joinToString("\n"),
+            categoryExplanation(preview, ReceiptLiveCompatibility.family()),
         ).joinToString("\n")
         val pendingState = if (queueTarget != null || reviewName) "待核对" else "待确认"
         val builder = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_receipt_status)

@@ -168,6 +168,8 @@ fun SyncSettingsScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val pro by LocalContext.current.container.proStore.status.collectAsStateWithLifecycle()
     val autoPermissions by rememberAutoPermissions()
+    val readerRecovery = (LocalContext.current.applicationContext as kapi.ledger.KapiApp).readerRecovery
+    val recoveryState by readerRecovery.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var showPair by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -242,6 +244,7 @@ fun SyncSettingsScreen(
                                     when {
                                         !autoBookStore.accessibilityEnabled -> "已暂停"
                                         autoPermissions.accessibilityLive -> "已开启"
+                                        recoveryState == kapi.ledger.auto.ReaderRecovery.State.WAITING -> "等待系统重连"
                                         else -> autoPermissions.label
                                     }, Color(0xFF326BDE)) { onOpenDetail("自动记账") },
                                 SettingsShortcut(Icons.Filled.Inbox, "待确认账单",
@@ -879,6 +882,13 @@ internal fun AutoBookSection(
     }
 
     val perm by rememberAutoPermissions()
+    val reader = (context.applicationContext as kapi.ledger.KapiApp).readerRecovery
+    val recovery by reader.state.collectAsStateWithLifecycle()
+    val waiting = a11yOn && perm.status == kapi.ledger.auto.AutoPermissionState.Status.DISCONNECTED &&
+        recovery == kapi.ledger.auto.ReaderRecovery.State.WAITING
+    androidx.compose.runtime.LaunchedEffect(perm.status, a11yOn) {
+        if (a11yOn) reader.inspect() else reader.stop()
+    }
 
     SettingsCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -892,7 +902,7 @@ internal fun AutoBookSection(
             }
             Spacer(Modifier.width(10.dp))
             Text(
-                if (!a11yOn) "已暂停" else perm.label,
+                if (!a11yOn) "已暂停" else if (waiting) "等待系统重连" else perm.label,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (perm.anythingWorks) Brand else InkFaint,
             )
@@ -903,10 +913,24 @@ internal fun AutoBookSection(
         PermRow(
             icon = Icons.Outlined.Visibility,
             title = "读支付页面",
-            subtitle = if (!a11yOn) "自动记账已暂停，不会读取支付页面；重新打开后恢复识别" else perm.explain(),
+            subtitle = when {
+                !a11yOn -> "自动记账已暂停，重新开启后恢复识别"
+                waiting -> "系统仍保留授权，连接恢复后归账会自动继续识别。"
+                perm.status == kapi.ledger.auto.AutoPermissionState.Status.DISCONNECTED ->
+                    "请在系统无障碍设置里关闭再开启「归账 · 读支付页面」。"
+                else -> perm.explain()
+            },
             permission = perm,
+            waiting = waiting,
             enabled = a11yOn,
-            onToggle = { a11yOn = it; store.accessibilityEnabled = it },
+            onToggle = {
+                a11yOn = it
+                store.accessibilityEnabled = it
+                if (it) reader.inspect() else {
+                    reader.stop()
+                    kapi.ledger.auto.KapiAccessibilityService.instance?.pauseReader()
+                }
+            },
             onOpenSettings = { permissionDisclosure = true },
         )
 
@@ -944,7 +968,7 @@ internal fun AutoBookSection(
 
         // A granted-but-disconnected service needs recovery guidance, not another
         // "allow restricted settings" prompt. Keep the system switch distinct.
-        if (!perm.anythingWorks) {
+        if (!waiting && !perm.anythingWorks && (a11yOn || !perm.accessibilityGranted)) {
             var showPermissionHelp by remember { mutableStateOf(false) }
             AppTextButton(onClick = { showPermissionHelp = !showPermissionHelp }) {
                 Text(if (showPermissionHelp) "收起说明" else when (perm.status) {
@@ -959,7 +983,7 @@ internal fun AutoBookSection(
                 when (perm.status) {
                     kapi.ledger.auto.AutoPermissionState.Status.DISCONNECTED ->
                         "开关已开启与服务已连接是两件事。更新应用或系统回收进程后，服务可能需要重新连接。" +
-                            "若持续未连接，请到系统无障碍设置关闭再开启本版本的归账服务。" +
+                            "归账会在系统接回后自动继续识别。若长时间未连接，请到系统无障碍设置关闭再开启本版本的归账服务。" +
                             "华为用户还可在手机设置中搜索「应用启动管理」，检查归账是否允许后台活动。" +
                             "仍未恢复时请导出诊断日志，无需卸载或清空账本。"
                     kapi.ledger.auto.AutoPermissionState.Status.SYSTEM_PAUSED -> perm.explain()
@@ -1128,6 +1152,7 @@ private fun PermRow(
     title: String,
     subtitle: String,
     permission: kapi.ledger.auto.AutoPermissionState,
+    waiting: Boolean,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
     onOpenSettings: () -> Unit,
@@ -1153,16 +1178,15 @@ private fun PermRow(
                 Text(title, style = MaterialTheme.typography.titleMedium, color = Ink)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (!enabled) "已暂停" else permission.label,
+                    if (!enabled) "已暂停" else if (waiting) "已授权" else permission.label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (granted) Brand else ExpenseRed,
+                    color = if (!enabled || waiting) InkSoft else if (permission.accessibilityLive) Brand else ExpenseRed,
                 )
             }
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = InkSoft,
-                maxLines = 3,
             )
         }
         Spacer(Modifier.width(8.dp))
@@ -1180,7 +1204,7 @@ private fun PermRow(
             },
         )
     }
-    if (!permission.accessibilityLive) {
+    if (!waiting && !permission.accessibilityLive && (enabled || !granted)) {
         Spacer(Modifier.height(4.dp))
         Text(
             if (granted) "检查系统服务连接 →" else "查看系统无障碍设置 →",

@@ -100,8 +100,15 @@ internal class WalletOcrFallback(
             // ~100 ms. Let it replace the outgoing page before reserving the
             // global capture slot. Reused windows still get their normal read.
             pause(if(attempt==0 && !awaitingBody) {
-                if(departingLauncher && expected.pkg==kapi.core.auto.WechatPaymentResult.PACKAGE &&
-                    expected.activity==WalletOcrPolicy.OPAQUE_NATIVE_RECOVERY && expected.opaqueNativeRoot) 190L else 80L
+                when {
+                    // An opaque merchant applet animates its tabs and receipt together.
+                    // Avoid committing the first scaled title before the window settles.
+                    expected.pkg==kapi.core.auto.WechatPaymentResult.PACKAGE && expected.opaqueNativeRoot &&
+                        expected.nodeText.isBlank() && expected.activity=="com.tencent.mm.plugin.appbrand.ui.AppBrandPluginUI" -> 320L
+                    departingLauncher && expected.pkg==kapi.core.auto.WechatPaymentResult.PACKAGE &&
+                        expected.activity==WalletOcrPolicy.OPAQUE_NATIVE_RECOVERY && expected.opaqueNativeRoot -> 190L
+                    else -> 80L
+                }
             } else maxOf(80L,target-clock()))
             if (!stillEligible(expected)) return
             reserve(expected,loadingRecovery=attempt>=3,profileRetry=profileRetry,bodyRetry=bodyRetry) ?: run {unreadable(expected);return}

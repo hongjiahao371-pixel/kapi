@@ -9,7 +9,7 @@ import kapi.core.llm.ScreenshotBillParser
 /** One field-level decision for native text, local OCR, routing and the review UI.
  * Values are private evidence. Only enum names/counts belong in diagnostics. */
 object ReceiptEvidence {
-    const val VERSION="receipt-evidence-20261221-r8"
+    const val VERSION="receipt-evidence-20261222-r9"
     const val AMOUNT_REVIEW_TAG = "证据金额待核对\n"
     enum class Field { PAID_AMOUNT, ORIGINAL_AMOUNT, CURRENCY, STATUS, MERCHANT, PAYMENT_TIME, PAYMENT_ID, ACCOUNT, DIRECTION }
     enum class Confidence { VERIFIED, REFERENCE, MISSING, UNVERIFIED, CONFLICT }
@@ -66,6 +66,11 @@ object ReceiptEvidence {
         if(PaymentPageIdentity.isKnownNonDetail(text) || lines.any {it in setOf("聊天记录","账单列表","按住说话","选择联系人","选择聊天","发送给朋友")})
             return result(Verdict.REJECT,Reason.WRONG_PAGE)
         if(ReceiptSettlement.problem(text)!=null)return result(Verdict.REJECT,Reason.SETTLEMENT_CONFLICT)
+        // A failed reconciliation must not fall through to a bare debit, even
+        // when an incomplete frame currently shows no coupon amounts.
+        if (pkg == AlipayPaymentResult.PACKAGE && ReceiptAmountBreakdown.hasOrderPanel(lines) &&
+            ReceiptAmountBreakdown.read(text)?.rechargeMerchant == null)
+            return result(Verdict.REJECT,Reason.SETTLEMENT_CONFLICT)
         val wallet=WalletReceiptRecognition.status(pkg,lines)
         if(wallet.blocked)return result(Verdict.REJECT,Reason.NOT_SETTLED)
         val partial=wallet.partialRefund && WalletReceiptRecognition.originalPayment(text)!=null
@@ -212,6 +217,12 @@ object ReceiptEvidence {
         if(b.reason in setOf(Reason.AUTHENTICATION,Reason.NOT_SETTLED,Reason.SETTLEMENT_CONFLICT))return b.reason
         if(!a.canPrompt || !b.canPrompt)return null
         if(a.identity!=null && b.identity!=null && a.identity.provider!=b.identity.provider)return Reason.IDENTITY_CONFLICT
+        if (a.packageName == AlipayPaymentResult.PACKAGE && b.packageName == a.packageName &&
+            "充值号码" in a.text && "充值号码" in b.text) {
+            val first = ReceiptAmountBreakdown.rechargeSection(a.text)
+            val second = ReceiptAmountBreakdown.rechargeSection(b.text)
+            if (first != null && second != null && first != second) return Reason.IDENTITY_CONFLICT
+        }
         if(a.parsed?.direction!=null && b.parsed?.direction!=null && a.parsed.direction!=b.parsed.direction)return Reason.DIRECTION_CONFLICT
         if(a.fact(Field.PAID_AMOUNT).confidence==Confidence.VERIFIED && b.fact(Field.PAID_AMOUNT).confidence==Confidence.VERIFIED &&
             a.fact(Field.PAID_AMOUNT).value!=b.fact(Field.PAID_AMOUNT).value)return Reason.AMOUNT_CONFLICT
