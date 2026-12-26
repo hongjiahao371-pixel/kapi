@@ -69,7 +69,11 @@ jobs:
           curl -fsS -H 'Range: bytes=0-31' http://127.0.0.1:18787/android/apk -o /tmp/apk-range
           head -c 32 /tmp/downloaded.apk | cmp - /tmp/apk-range
           docker restart nas-ci
-          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:18787/v1/health -o /tmp/restart.json
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 3 http://127.0.0.1:18787/v1/health -o /tmp/restart.json; then break; fi
+            sleep 1
+          done
+          python3 -c 'import json; j=json.load(open("/tmp/restart.json")); assert j["ok"] and j["server_version"]=="0.6.3"'
           curl -fsS http://127.0.0.1:18787/android/apk | cmp - /tmp/downloaded.apk
           python3 -c 'import json; assert json.load(open("/tmp/restart.json"))["rows"]==0'
       - name: Export a deployable offline image
