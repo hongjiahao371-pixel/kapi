@@ -9,7 +9,7 @@
 
 services:
   kapi-sync:
-    image: "${KAPI_IMAGE:-ghcr.io/hongjiahao371-pixel/kapi-nas:0.6.3}"
+    image: "${KAPI_IMAGE:-ghcr.io/hongjiahao371-pixel/kapi-nas:0.6.3-android-0.1.237}"
     container_name: kapi-sync
     restart: unless-stopped
     ports:

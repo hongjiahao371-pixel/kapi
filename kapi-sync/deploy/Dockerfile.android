@@ -1,0 +1,20 @@
+# Android-only refresh. Copy the shipped NAS 0.6.3 runtime files into the
+# identical JRE base. The old APK must not be in any layer of the new image.
+FROM ghcr.io/hongjiahao371-pixel/kapi-nas@sha256:714895a9197d9cb2baac0398ec3abfe8277e9e061e210b4c2e8080b32a89b651 AS shipped
+FROM eclipse-temurin:17-jre-alpine@sha256:3c472129dc75a8d1d7a3f2df5b2093a8077e4493deff046754d4764d0371de63
+ARG SOURCE_REVISION=unknown
+LABEL org.opencontainers.image.title="归账 NAS" \
+      org.opencontainers.image.version="0.6.3-android-0.1.237" \
+      org.opencontainers.image.source="https://github.com/hongjiahao371-pixel/kapi" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}" \
+      org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
+COPY --from=shipped /kapi-sync /kapi-sync
+COPY --from=shipped /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=shipped /opt/guizhang/guizhang-import.jar /opt/guizhang/guizhang-import.jar
+COPY --from=shipped /opt/guizhang/licenses/ /opt/guizhang/licenses/
+COPY --from=shipped /opt/guizhang/project-license/ /opt/guizhang/project-license/
+COPY android-release/guizhang-android-0.1.237.apk android-release/release.json android-release/SHA256SUMS /opt/guizhang/android/
+VOLUME ["/data"]
+EXPOSE 8787 8789
+ENV KAPI_DATA=/data KAPI_ADDR=0.0.0.0:8787 KAPI_IMPORT_JAR=/opt/guizhang/guizhang-import.jar
+ENTRYPOINT ["/kapi-sync"]

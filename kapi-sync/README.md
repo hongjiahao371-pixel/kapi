@@ -2,7 +2,7 @@
 
 自托管同步服务端。给一个「数据只存在自己 NAS 上」的记账 App 用的那一半。
 
-公开稳定镜像 **0.6.3** 内置 Android 0.1.232 正式版。可逐笔对比疑似重复账单，确认后先备份再移除选中的一笔。历史流水继续显示已归档账户名称及划转双方。使用方法见 [版本说明](RELEASE-0.6.3.md) 和 [部署文档](DEPLOYMENT.md)。
+镜像 `0.6.3-android-0.1.237` 内置 Android 0.1.237 正式版，沿用 NAS 0.6.3 的同步服务与导入组件。可逐笔对比疑似重复账单，确认后先备份再移除选中的一笔。历史流水继续显示已归档账户名称及划转双方。使用方法见 [NAS 0.6.3 原版说明](RELEASE-0.6.3.md) 和 [部署文档](DEPLOYMENT.md)。
 
 ---
 
@@ -49,7 +49,7 @@
 docker run -d --name kapi-sync \
   -v /volume1/docker/kapi-sync:/data \
   -p 8787:8787 \
-  ghcr.io/hongjiahao371-pixel/kapi-nas:0.6.3
+  ghcr.io/hongjiahao371-pixel/kapi-nas:0.6.3-android-0.1.237
 ```
 
 默认以 HTTP 8787 兼容旧手机。面板地址为 `/panel/`，维护令牌可设置 `KAPI_PANEL_TOKEN`；未设置时自动生成并私密保存在 `/data/panel-token`，重启保持不变，日志不输出令牌或配对码。登录面板后再生成手机配对码。HTTPS 部署与家庭空间请见 [安全部署](DEPLOYMENT.md)。
