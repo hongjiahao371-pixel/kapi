@@ -1,0 +1,104 @@
+{
+  "color": [
+    {
+      "name": "start_background",
+      "value": "#101010"
+    },
+    {
+      "name": "paper",
+      "value": "#101010"
+    },
+    {
+      "name": "surface",
+      "value": "#202022"
+    },
+    {
+      "name": "ink",
+      "value": "#F4F4F5"
+    },
+    {
+      "name": "soft",
+      "value": "#C0C3C7"
+    },
+    {
+      "name": "faint",
+      "value": "#AEB2B8"
+    },
+    {
+      "name": "brand",
+      "value": "#90BDFF"
+    },
+    {
+      "name": "brand_deep",
+      "value": "#B1D1FF"
+    },
+    {
+      "name": "brand_soft",
+      "value": "#213F65"
+    },
+    {
+      "name": "expense",
+      "value": "#FF9B92"
+    },
+    {
+      "name": "income",
+      "value": "#6CD6A7"
+    },
+    {
+      "name": "field",
+      "value": "#303034"
+    },
+    {
+      "name": "glass_top",
+      "value": "#202022"
+    },
+    {
+      "name": "glass_bottom",
+      "value": "#202022"
+    },
+    {
+      "name": "glass_border",
+      "value": "#323237"
+    },
+    {
+      "name": "divider",
+      "value": "#414145"
+    },
+    {
+      "name": "on_brand",
+      "value": "#00264E"
+    },
+    {
+      "name": "glow_corner",
+      "value": "#101010"
+    },
+    {
+      "name": "summary_top",
+      "value": "#202022"
+    },
+    {
+      "name": "summary_bottom",
+      "value": "#202022"
+    },
+    {
+      "name": "dock",
+      "value": "#DE28282B"
+    },
+    {
+      "name": "shadow",
+      "value": "#54000000"
+    },
+    {
+      "name": "segment",
+      "value": "#29292C"
+    },
+    {
+      "name": "row_line",
+      "value": "#22FFFFFF"
+    },
+    {
+      "name": "paper_clear",
+      "value": "#00101010"
+    }
+  ]
+}

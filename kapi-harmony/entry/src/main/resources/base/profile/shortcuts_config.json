@@ -1,0 +1,49 @@
+{
+  "shortcuts": [
+    {
+      "shortcutId": "entry",
+      "label": "$string:short_entry",
+      "icon": "$media:desk_album",
+      "wants": [
+        {
+          "bundleName": "cn.guizhang.ledger",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "gzAction": "entry"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "write",
+      "label": "$string:short_write",
+      "icon": "$media:desk_write",
+      "wants": [
+        {
+          "bundleName": "cn.guizhang.ledger",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "gzAction": "write"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "review",
+      "label": "$string:short_review",
+      "icon": "$media:desk_review",
+      "wants": [
+        {
+          "bundleName": "cn.guizhang.ledger",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "gzAction": "review"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "归账"
+    },
+    {
+      "name": "module_desc",
+      "value": "本地优先的个人账本"
+    },
+    {
+      "name": "ability_desc",
+      "value": "记账、账单核对与统计"
+    },
+    {
+      "name": "desk_label",
+      "value": "快捷记账"
+    },
+    {
+      "name": "desk_description",
+      "value": "记一笔、选择账单截图、核对草稿或查看预算。桌面不显示金额和账单内容。"
+    },
+    {
+      "name": "desk_write",
+      "value": "记一笔"
+    },
+    {
+      "name": "desk_album",
+      "value": "相册识别"
+    },
+    {
+      "name": "desk_review",
+      "value": "待核对"
+    },
+    {
+      "name": "desk_budget",
+      "value": "看预算"
+    },
+    {
+      "name": "capture_permission_reason",
+      "value": "在你点击截屏识别时读取当前一张账单画面，仅用于本机核对；不会录屏或保存到相册"
+    },
+    {
+      "name": "short_entry",
+      "value": "快捷识别"
+    },
+    {
+      "name": "short_write",
+      "value": "记一笔"
+    },
+    {
+      "name": "short_review",
+      "value": "待核对"
+    }
+  ]
+}

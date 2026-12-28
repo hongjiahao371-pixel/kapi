@@ -1,0 +1,28 @@
+/.hvigor/
+/oh_modules/
+/entry/oh_modules/
+/entry/build/
+/.test-build/
+/build/
+/local.properties
+/.idea/
+/signing/
+
+# Generated private native acceptance fixtures
+entry/src/ohosTest/resources/rawfile/
+
+# Local tooling and signing files
+node_modules/
+*.p12
+*.p7b
+*.cer
+*.csr
+*.hap
+*.app
+*.hsp
+*.jks
+*.key
+*.pem
+*.keystore
+*.log
+.DS_Store

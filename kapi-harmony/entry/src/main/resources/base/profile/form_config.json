@@ -1,0 +1,21 @@
+{
+  "forms": [
+    {
+      "name": "QuickLedger",
+      "displayName": "$string:desk_label",
+      "description": "$string:desk_description",
+      "src": "./ets/widget/pages/LedgerCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "colorMode": "auto",
+      "isDynamic": true,
+      "isDefault": true,
+      "updateEnabled": false,
+      "defaultDimension": "2*2",
+      "supportDimensions": ["2*2", "2*4"]
+    }
+  ]
+}

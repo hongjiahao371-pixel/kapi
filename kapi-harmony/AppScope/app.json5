@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "cn.guizhang.ledger",
+    "vendor": "guizhang",
+    "versionCode": 10049,
+    "versionName": "0.4.30",
+    "icon": "$media:app_icon",
+    "label": "$string:app_name"
+  }
+}
