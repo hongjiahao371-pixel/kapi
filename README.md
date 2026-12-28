@@ -15,6 +15,15 @@
 
 Android 源码在独立分支 `android/0.1.237` 维护。主分支提供 NAS 与订单服务源码和部署配置。最新安卓客户端以 Release 中的正式 APK 为准。
 
+## 纯血鸿蒙 · HarmonyOS 0.4.30
+
+支持手机和平板。本版优化了悬浮 Dock、横屏侧边导航、分屏滚动与页面切换。
+
+**安装前请注意**　HAP 使用华为应用市场发布签名（`release / app_gallery`）。普通用户无法从 GitHub 下载后直接安装，已有测试版请保留原应用与数据。当前未提供应用市场或邀请测试链接。[华为安装限制说明（9568402）](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/bm-tool/)
+
+- [下载鸿蒙 0.4.30 发布构建 HAP](https://github.com/hongjiahao371-pixel/kapi/releases/download/harmony-v0.4.30/guizhang-harmony-0.4.30.hap) · [发布说明](https://github.com/hongjiahao371-pixel/kapi/releases/tag/harmony-v0.4.30) · [SHA-256 校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/download/harmony-v0.4.30/SHA256SUMS)
+- [鸿蒙独立分支、源码和开发者调试方法](https://github.com/hongjiahao371-pixel/kapi/tree/harmony/0.4.30/kapi-harmony)
+
 ## 官方爱发电主页
 
 打开安卓 App 的「设置 → 归账 Pro」发起购买。月度 ¥6.90（31 天）、年度 ¥69（365 天）、终身 ¥99。月度和年度手动续费。付款后返回归账，App 会自动核对。建议在 App 内保存购买凭据，换机或重装时可恢复权益。
