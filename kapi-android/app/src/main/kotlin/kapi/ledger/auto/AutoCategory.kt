@@ -47,7 +47,10 @@ object AutoCategory {
             val builtin=primary?.let {category(it,kind,raw)}
             val candidates=CategoryRules.candidates(raw,kind=="INCOME",primary,merchant)
                 .filterNot { it==primary }.mapNotNull {category(it,kind,raw)}
-            val learning=learned[kind to MerchantLearning.key(merchant)]
+            // Preserve explicit rules but do not learn the purpose of a top-up from
+            // other payments at this merchant (for example an actual delivery).
+            val learning=if (kind=="EXPENSE" && kapi.core.auto.WechatMerchantLayout.storedValue(raw.orEmpty()))
+                null else learned[kind to MerchantLearning.key(merchant)]
             return Intelligence.decide(Intelligence.Input(merchant,raw,kind,accountId),rules,learning,builtin,candidates)
         }
     }

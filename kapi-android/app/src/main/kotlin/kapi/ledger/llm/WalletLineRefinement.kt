@@ -10,7 +10,7 @@ import kapi.ledger.llm.OcrRecognizer.OcrText
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-/** Recheck only named cells from a single image. No numeric cell, account or identifier is writable. */
+/** Recheck only named cells from a single image. Never rewrite numeric cells, bank details or identifiers. */
 internal object WalletLineRefinement {
     private val amount=Regex("""[-−][¥￥]?\s*[0-9,]+[.][0-9]{2}""")
     private val shop=Regex("""[一-鿿a-zA-Z0-9·() -]{2,46}""")
@@ -20,22 +20,72 @@ internal object WalletLineRefinement {
     private fun header(s:String)=clean(s).trimStart('く','<','〈','‹','|','丨',' ')
     private fun differs(a:String,b:String)=a.length==b.length && a.indices.count {a[it]!=b[it]}==1
 
-    suspend fun refine(bitmap:Bitmap,ocr:OcrText,engine:()->ReceiptLineReader):OcrText {
+    // Use the whole right-hand row, not a prefix of a potentially clipped ML Kit box.
+    // Include every dark glyph. The faint circled information icon is not part of the word.
+    private fun walletInk(bitmap:Bitmap,label:OcrLine,value:OcrLine,chars:Int):OcrLine? {
+        val unit=(label.right-label.left)/4
+        val center=(label.top+label.bottom)/2
+        val x0=label.right+unit/2
+        val y0=center-unit*3/4
+        val w=bitmap.width-x0
+        val h=unit*3/2
+        if(unit !in 16..100 || x0<0 || w<=0 || y0<0 || y0+h>bitmap.height || w.toLong()*h>350_000)return null
+        val box=inkBounds(bitmap,value,x0,y0,w,h) ?: return null
+        val l=box.left-x0;val r=box.right-x0-1;val t=box.top-y0;val b=box.bottom-y0-1
+        if(l<unit/4 || r>=w-unit/4 || t<=0 || b>=h-1 ||
+            kotlin.math.abs(l+x0-value.left)>unit/2 ||
+            kotlin.math.abs((r-l+1)-chars*unit)>unit*.40 ||
+            b-t+1 !in unit*2/3..unit*5/4)return null
+        return box
+    }
+
+    // All coordinates are in the unscaled receipt. Reject clipped strokes or
+    // a dark background instead of treating an arbitrary patch as a full line.
+    private fun inkBounds(bitmap:Bitmap,line:OcrLine,x0:Int,y0:Int,w:Int,h:Int):OcrLine? {
+        if(x0<0 || y0<0 || w<=0 || h<=0 || w.toLong()*h>350_000 ||
+            w>bitmap.width-x0 || h>bitmap.height-y0)return null
+        val pixels=IntArray(w*h)
+        bitmap.getPixels(pixels,0,w,x0,y0,w,h)
+        var l=w;var r=-1;var t=h;var b=-1
+        for(i in pixels.indices) {
+            val rgb=pixels[i]
+            // Keep blue funding links without admitting the pale trailing icon.
+            val luma=299*((rgb ushr 16) and 255)+587*((rgb ushr 8) and 255)+114*(rgb and 255)
+            if(luma>=160000)continue
+            val x=i%w;val y=i/w
+            l=minOf(l,x);r=maxOf(r,x);t=minOf(t,y);b=maxOf(b,y)
+        }
+        if(l<=0 || t<=0 || r>=w-1 || b>=h-1 || r-l<19 || b-t<11)return null
+        return line.copy(left=x0+l,right=x0+r+1,top=y0+t,bottom=y0+b+1)
+    }
+
+    private fun tightRow(bitmap:Bitmap,line:OcrLine):OcrLine? {
+        val h=line.bottom-line.top
+        val w=line.right-line.left
+        if(h !in 12..180 || w !in 20..2400)return null
+        val pad=h/3
+        val visible=inkBounds(bitmap,line,line.left-pad,line.top-pad,w+2*pad,h+2*pad) ?: return null
+        return visible.takeIf { it.bottom-it.top in h*2/3..h*4/3 && it.right-it.left in w-h/2..w+h/2 }
+    }
+
+    suspend fun refine(bitmap:Bitmap,ocr:OcrText,frame:MerchantRetry.Frame,engine:()->ReceiptLineCascade):OcrText {
         val lines=ocr.lines
         if(lines.size !in 7..100)return ocr
         // Exclude status/navigation bars before interpreting page-level blockers.
         val text=ocr.copy(lines=lines.filter { it.top>=bitmap.height*.05 && it.bottom<=bitmap.height*.97 }).rowText()
         if(bad.any(text::contains) || PaymentGate.authenticationPending(text))return ocr
         val refund="退款进度" in text && "银行处理成功" in text && "退款方式" in text && "创建时间" in text
-        if(!refund && (("支付时间" !in text && "付款时间" !in text) ||
+        val credit="退款状态" in text && "已退款" in text && "退款方式" in text && "退款时间" in text &&
+            "退款单号" in text && "交易单号" in text && "原订单" in text && "支付时间" !in text
+        if(!credit && !refund && (("支付时间" !in text && "付款时间" !in text) ||
             ("支付方式" !in text && "付款方式" !in text)))return ocr
         val edits=mutableMapOf<OcrLine,String>()
         var budget=8
-        var uncertain=false
-        suspend fun read(line:OcrLine,pad:Float):ReceiptLineReader.Read? {
+        var uncertain=ocr.merchantDisputed
+        suspend fun read(line:OcrLine,pad:Float,original:String?=null):ReceiptLineReader.Read? {
             currentCoroutineContext().ensureActive()
             if(budget--<=0)return null
-            return engine().read(bitmap,line,pad)
+            return engine().read(bitmap,line,pad,original)
         }
         suspend fun agree(line:OcrLine, expected:String):Boolean {
             if(budget<2)return false
@@ -48,6 +98,28 @@ internal object WalletLineRefinement {
             if(edits.isEmpty() && !uncertain)return ocr
             val changed=lines.map {l->edits[l]?.let {l.copy(text=it)} ?: l}
             return ocr.copy(text=changed.joinToString("\n"){it.text},lines=changed,merchantDisputed=uncertain)
+        }
+        if(credit) {
+            val paid=lines.singleOrNull {it.top<bitmap.height*.43 && it.text.trim().startsWith("+") &&
+                amount.matches("-"+it.text.trim().drop(1))} ?: return ocr
+            val title=lines.singleOrNull {it.bottom<=paid.top && it.top>bitmap.height*.10 &&
+                it.left<bitmap.width*.5 && it.right>bitmap.width*.5 && OcrNameConsensus.refundLabel(it.text).endsWith("-退款")} ?: return ocr
+            if(paid.top-title.bottom>bitmap.height*.09 || !OcrNameConsensus.needsRefundVote(title.text))return ocr
+            val box=tightRow(bitmap,title)
+            val a=read(box ?: title,.12f) ?: return ocr
+            val b=read(box ?: title,.04f) ?: return ocr
+            val strong=minOf(a.mean,b.mean)>=.97f && minOf(a.weakest,b.weakest)>=.88f
+            val fixed=if(strong)OcrNameConsensus.refundTitle(title.text,a.text,b.text) else null
+            val decision=when {
+                !strong -> "LOW"
+                fixed!=null -> "MATCH"
+                a.text!=b.text -> "CONFLICT"
+                else -> "DIFFERENT"
+            }
+            kapi.ledger.diagnostics.DiagnosticLog.d("OcrRecognizer","stage=REFUND_TITLE result=$decision reason="+
+                if(box==null)"ORIGINAL" else "TIGHT")
+            edits[title]=fixed ?: return ocr
+            return output()
         }
         if(refund) {
             val status=lines.singleOrNull {it.top<bitmap.height*.49 && it.text.matches(Regex("退[一-鿿]{2}功"))} ?: return ocr
@@ -75,31 +147,96 @@ internal object WalletLineRefinement {
                     edits.clear()
             }
         }
+        // WeChat paid detail only. Verify the exact two-column layout before a pixel vote.
+        suspend fun checkWechatCells() {
+            // A vertical stroke can be attached to a standalone left-column
+            // label. Never strip characters from the right-hand value or ID.
+            fun label(name:String)=labels.singleOrNull { clean(it.text).removePrefix("|")==name }
+            fun valueOf(key:OcrLine)=lines.singleOrNull {
+                it!==key && kotlin.math.abs((it.top+it.bottom)-(key.top+key.bottom))<key.bottom-key.top
+            }?.takeIf {it.left>key.right && it.right<bitmap.width}
+            val state=label("当前状态") ?: return
+            val success=valueOf(state)?.takeIf {clean(it.text)=="支付成功"} ?: return
+            val time=label("支付时间") ?: return
+            val goods=label("商品") ?: return
+            val method=label("支付方式") ?: return
+            val order=label("交易单号") ?: return
+            if(!(state.bottom<time.top && time.bottom<goods.top && goods.bottom<method.top &&
+                    method.bottom<order.top) || lines.count {amount.matches(it.text.trim())}!=1)return
+            val tolerance=(state.right-state.left)/8
+            fun aligned(key:OcrLine)=kotlin.math.abs(key.left-state.left)<=tolerance &&
+                kotlin.math.abs(key.right-state.right)<=tolerance
+            suspend fun verified(box:OcrLine,expected:String):Boolean {
+                if(budget<2)return false
+                return listOf(.12f,.04f).all { pad ->
+                    val r=read(box,pad) ?: return@all false
+                    r.text==expected && r.mean>=.97f && r.weakest>=.88f
+                }
+            }
+            val company=labels.singleOrNull {
+                it.top>goods.bottom && it.bottom<method.top && aligned(it) &&
+                    it.text.matches(Regex("商户[一-鿿]{2}")) && differs(it.text,"商户全称")
+            }
+            if(company!=null && label("商户全称")==null && valueOf(company)?.let {
+                    kotlin.math.abs(it.left-success.left)<=tolerance
+                }==true && verified(company,"商户全称"))edits[company]="商户全称"
+            if(!aligned(method))return
+            val value=valueOf(method) ?: return
+            val token=value.text.trim()
+            if(kotlin.math.abs(value.left-success.left)>tolerance ||
+                token=="零钱" || token=="零钱通" || !token.matches(Regex("零[一-鿿]{1,3}")))return
+            // A longer token can never become 零钱. The width and both complete
+            // pixel reads must support the same wallet name, without extra characters.
+            val expected=if(token.length==2)"零钱" else "零钱通"
+            val ink=walletInk(bitmap,method,value,expected.length) ?: return
+            if(verified(ink,expected))edits[value]=expected
+        }
+        checkWechatCells()
         if(!shop.matches(heading) || !MerchantConsensus.specific(heading) && heading !in setOf("美团","京东","淘宝","拼多多","抖音","饿了么"))return output()
         suspend fun recheck(line:OcrLine,store:Boolean=false) {
             val original=clean(line.text)
             if(store && marketplace.find(original)==null)return
-            if(original.length !in 4..48 || budget<2)return
-            val a=read(line,.12f) ?: return
-            if(clean(a.text)==original)return
+            // A short name needs both high-confidence crops and a complete
+            // payment layout. Never reinterpret a short peer, platform or method.
+            val short=original.length==3
+            if(original.length !in 3..48 || budget<2 || short && (store ||
+                !original.all { it in '一'..'鿿' } || !MerchantConsensus.specific(original) ||
+                !(("交易成功" in text && "商品说明" in text && "收款方全称" in text) ||
+                  ("当前状态" in text && "支付成功" in text && "交易单号" in text))))return
+            val a=read(line,.12f,original.takeUnless {uncertain || store || edits.isNotEmpty()}) ?: return
+            if(MerchantRetry.confirmed(original,a) || ReceiptLineCascade.corroborates(original,a))return
             val b=read(line,.04f) ?: return
             val suggestion=clean(a.text)
-            if(clean(b.text)==original)return
             if(store && (marketplace.find(original)?.value!=marketplace.find(suggestion)?.value ||
                 marketplace.find(original)?.value!=marketplace.find(clean(b.text))?.value)) {
                 uncertain=true
                 return
             }
-            if(suggestion==clean(b.text) && minOf(a.mean,b.mean)>=.97f && minOf(a.weakest,b.weakest)>=.88f &&
-                OcrNameConsensus.similarName(original,suggestion) &&
-                OcrNameConsensus.choose(original,listOf(suggestion,clean(b.text)))==suggestion) {
-                edits[line]=suggestion
-            } else if(kotlin.math.abs(suggestion.length-original.length)<=1 &&
-                kotlin.math.abs(clean(b.text).length-original.length)<=1 &&
-                suggestion.count {it in '一'..'鿿'}>=3 && clean(b.text).count {it in '一'..'鿿'}>=3) uncertain=true
+            val complete=("当前状态" in text && "支付成功" in text && "交易单号" in text) ||
+                ("交易成功" in text && "商品说明" in text && "收款方全称" in text)
+            val result=MerchantRetry.decide(original,a,b,complete && !uncertain,frame) {
+                engine().merchantPair(bitmap,tightRow(bitmap,line) ?: line)
+            }
+            when(result.reason) {
+                MerchantRetry.Reason.REVIEW -> uncertain=true
+                MerchantRetry.Reason.RECHECKED, MerchantRetry.Reason.AGREED ->
+                    result.replacement?.let { edits[line]=it }
+                MerchantRetry.Reason.KEEP -> Unit
+            }
         }
-        if(heading.length>=4 && heading==clean(title.text) && MerchantConsensus.specific(heading)) {
+        if(heading.length>=3 && heading==clean(title.text) && MerchantConsensus.specific(heading)) {
             recheck(title)
+            if (title in edits && "当前状态" in text && "交易单号" in text) {
+                val company=labels.singleOrNull { header(edits[it] ?: it.text)=="商户全称" }
+                if (company!=null && lines.singleOrNull {
+                        it.left>company.right && kotlin.math.abs((it.top+it.bottom)-(company.top+company.bottom))<
+                            company.bottom-company.top
+                    }?.let { WechatMerchantLayout.sameCompany(heading,clean(it.text)) }==true) {
+                    // Two close crops of one word cannot outvote two independent rows.
+                    edits.remove(title)
+                    uncertain=true
+                }
+            }
             if(title in edits) {
                 // A repeated legal name must be independently verified at its own position.
                 val duplicates=lines.filter {it!==title && clean(it.text)==heading && it.top>paid.bottom}

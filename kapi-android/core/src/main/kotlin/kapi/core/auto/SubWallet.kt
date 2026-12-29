@@ -28,6 +28,28 @@ package kapi.core.auto
  * 但改任何一边都要同步另一边，`SubWalletTest` 里有 id 对照测试钉着。
  */
 object SubWallet {
+    /** 普通收支按平台归账。只匹配付款/收款字段整值，原文继续保存。
+     * 子钱包间划转仍走 match，切勿将该规则用于改写用户指定账户。 */
+    fun platformAccount(method:String?):String? = when(method?.filterNot(Char::isWhitespace)) {
+        "微信","微信支付","零钱","零钱通","微信零钱","微信零钱通" -> "A4"
+        "支付宝","支付宝支付","余额","账户余额","支付宝余额","支付宝账户余额","余额宝","支付宝余额宝" -> "A3"
+        else -> null
+    }
+
+    // 只校正从截图中单独提取的付款方式值。文件导入、商户和备注不能套用字形容错。
+    private val ocrYuEBao = Regex("余[额领颖颜]宝[>›〉＞]?")
+    fun normalizeOcrPaymentMethod(method: String?): String? {
+        if (method == null || '\n' in method || '\r' in method) return method
+        return if (ocrYuEBao.matches(method.filterNot(Char::isWhitespace))) "余额宝" else method
+    }
+
+    /** 仅用于筛选旧记录的查重候选。两个不同的历史子账户不能据此相互合并。 */
+    fun legacyPaymentWallet(platform:String?, old:String?):Boolean = when(platform) {
+        "A4" -> old=="A6" || old=="A7"
+        "A3" -> old=="A5" || old=="A9"
+        else -> false
+    }
+
 
     /** 一个子钱包：读屏词、账本账户行（固定 id/名/类型）。 */
     data class Wallet(

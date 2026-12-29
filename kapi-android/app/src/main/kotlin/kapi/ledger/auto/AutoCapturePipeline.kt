@@ -67,6 +67,21 @@ class AutoCapturePipeline(
 ) {
 
     private val captureLock = Mutex()
+
+    // Use the new method only for manual review of this exact draft. Do not
+    // change its source, account or review flags in the database on a reread.
+    private data class WalletRead(val id:String, val version:Int, val time:Long, val old:String, val method:String)
+    @Volatile private var walletRead:WalletRead?=null
+
+    internal fun forPresentation(d:AutoDraftEntity):AutoDraftEntity {
+        val v=walletRead ?: return d
+        if (v.id!=d.id || v.version!=d.hashCode() || android.os.SystemClock.elapsedRealtime()-v.time !in 0L..90000L) return d
+        val text=d.rawText ?: return d
+        val field=Regex("""(?m)^([|丨｜]?(?:支付方式|付款方式|支付万式)[ \t:：\n]+)"""+Regex.escape(v.old)+"""(?=\s*$)""")
+        if (field.findAll(text).take(2).count()!=1) return d
+        val candidate=d.copy(accountId="A4",rawText=field.replace(text) { it.groupValues[1]+v.method })
+        return if (CaptureEntryPolicy.requiresQueue(candidate)) d else candidate
+    }
     private data class WechatEvidence(val key: String, val raw: String, val amount: Long,
         val direction: String, val capturedAt: Long, val flowId: String?, var orderKey: String? = null)
     private val wechatEvidence = mutableListOf<WechatEvidence>()
@@ -461,6 +476,62 @@ class AutoCapturePipeline(
             kapi.core.auto.WalletReceiptRecognition.originalPayment(previous)!=null) previous else incoming
     }
 
+    private suspend fun reopenWechatReview(
+        input:CaptureInput, text:String, ledgerId:String, incomingKey:String?, accountId:String?,
+        walletEvidence:ReceiptEvidence.Assessment?, reviewExisting:suspend (AutoDraftEntity)->AutoDraftEntity,
+        evidenceFor:(String)->ReceiptEvidence.Assessment
+    ):Outcome? {
+        val pkg=input.originPackage
+        val channel=input.channel
+        // A clean wallet read can supersede an old subaccount suggestion. An account
+        // filter or a short-lived cache must not manufacture a second payment.
+        // Reopen the original for review, without rewriting evidence or user edits.
+        if (pkg==CheckoutFlow.WECHAT && channel==AutoBook.CaptureChannel.A11Y &&
+            input.checkoutFlowId==null && input.currencyConversionJson==null &&
+            incomingKey!=null && FULL_WECHAT_PAYMENT.matches(incomingKey) && PaymentId.authoritative(text)?.key==incomingKey &&
+            walletEvidence?.strictDetailProof==true && walletEvidence.canPrompt && walletEvidence.detail &&
+            !walletEvidence.completion && walletEvidence.identity==ReceiptEvidence.Identity(incomingKey,"EXPENSE")) {
+            val stamp=walletEvidence.time
+            val sum=walletEvidence.parsed?.best?.amountMinor
+            if (stamp!=null && stamp.source=="PAYMENT" && stamp.precision=="SECOND" && !stamp.requiresReview &&
+                sum!=null && sum>0 && walletEvidence.fact(ReceiptEvidence.Field.PAID_AMOUNT).confidence==ReceiptEvidence.Confidence.VERIFIED) {
+                val at=stamp.selectedAt
+                val found=db.autoDraftDao().nearMisses(ledgerId,null,sum,"EXPENSE",at,at).filter {
+                    it.originPackage==pkg && it.source==channel.name && it.restoreTxnId==null &&
+                        it.currencyConversionJson==null && PaymentId.authoritative(it.rawText.orEmpty())?.key==incomingKey
+                }
+                if (found.isNotEmpty() && found.any {
+                        CaptureEntryPolicy.needsIndividualReview(it) ||
+                            !LedgerDedupe.compatibleAccount(it.accountId,accountId)
+                    } && db.txnDao().byExternalKey(ledgerId,incomingKey,"EXPENSE")==null) {
+                    val saved=found.singleOrNull() ?: return Outcome.Ignored("同一交易已有多条待核对记录")
+                    if (!MerchantName.isDetailNavigationRow(saved.merchant.orEmpty())) {
+                        val before=evidenceFor(saved.rawText.orEmpty().substringBefore(RAW_SEPARATOR))
+                        if (before.identity==walletEvidence.identity && before.time?.selectedAt==at &&
+                            before.parsed?.best?.amountMinor==sum && before.strictDetailProof &&
+                            saved.merchant==walletEvidence.parsed?.merchant) {
+                            val reviewed=reviewExisting(saved)
+                            val method=walletEvidence.fact(ReceiptEvidence.Field.ACCOUNT)
+                            val oldMethod=before.fact(ReceiptEvidence.Field.ACCOUNT).value
+                            if (reviewed==saved && accountId=="A4" && !SyncNamespace.isFamilyId(ledgerId) &&
+                                saved.accountId in setOf(null,"A4","A6","A7") &&
+                                method.confidence==ReceiptEvidence.Confidence.VERIFIED &&
+                                SubWallet.platformAccount(method.value)=="A4" && oldMethod!=null &&
+                                (kapi.core.auto.WechatMerchantLayout.unclearWallet(oldMethod) ||
+                                    SubWallet.platformAccount(oldMethod)=="A4") &&
+                                CaptureEntryPolicy.manualProof(saved)!=null) {
+                                walletRead=WalletRead(saved.id,saved.hashCode(),android.os.SystemClock.elapsedRealtime(),
+                                    oldMethod,requireNotNull(method.value))
+                            }
+                            return Outcome.Drafted(reviewed.id,"同一笔微信支付，沿用原待确认记录")
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
     private suspend fun decide(input:CaptureInput,receiptKeys:List<String>,
         parseText:(String)->LocalTextParser.LocalParseResult?,
         evidenceFor:(String)->ReceiptEvidence.Assessment):Outcome {
@@ -650,6 +721,20 @@ class AutoCapturePipeline(
                 if(old.restoreTxnId==null || incomingKey==null ||
                     PaymentId.authoritative(old.rawText.orEmpty())?.key!=incomingKey)return null
                 val short=kapi.core.auto.WalletOcrPolicy.shortWechatNumber(incomingKey)
+                // Do not rewrite the wallet, evidence or timestamp on every re-read.
+                if (!short && !platform && channel==AutoBook.CaptureChannel.A11Y &&
+                    input.checkoutFlowId==null && input.currencyConversionJson==null &&
+                    CaptureEntryPolicy.merchantDisputed(old) && CaptureEntryPolicy.manualProof(old)!=null) {
+                    val row=db.txnDao().byExternalKey(ledgerId,incomingKey,old.direction)
+                    if(row?.deleted!=true || row.id!=old.restoreTxnId || row.amountMinor!=old.amountMinor ||
+                        row.toAccountId!=null || row.refundOfId!=null || old.merchant!=name ||
+                        !receipt.strictDetailProof || receipt.identity!=ReceiptEvidence.Identity(incomingKey,old.direction) ||
+                        old.amountMinor!=receipt.parsed?.best?.amountMinor || old.occurredAt!=receipt.time?.selectedAt ||
+                        !LedgerDedupe.compatibleAccount(old.accountId,accountId) ||
+                        db.autoDraftDao().newestForRestore(ledgerId,row.id)?.id!=old.id)
+                        return Outcome.Ignored("交易证据不一致，保留原草稿")
+                    return Outcome.Drafted(old.id,"沿用原待确认草稿")
+                }
                 if(!short && !(platform && old.merchant==name && CaptureEntryPolicy.needsIndividualReview(old)))return null
                 val linked=db.txnDao().byExternalKey(ledgerId,incomingKey,old.direction)
                 if(linked?.deleted!=true || linked.id!=old.restoreTxnId)return null
@@ -773,6 +858,7 @@ class AutoCapturePipeline(
         fun weakCompatible(row:kapi.ledger.data.TxnEntity):Boolean =
             compatibleTxn(row) && LedgerDedupe.compatibleAccount(accountId,row.accountId)
         var deletedReceiptId: String? = null
+        reopenWechatReview(input,text,ledgerId,incomingKey,accountId,walletEvidence,::reviewExisting,evidenceFor)?.let { return it }
         for(key in receiptKeys) {
             val id=autoStore.seenTxnId(LedgerDedupe.cacheKey(ledgerId,key))?.txnId
             if(id!=null) {
@@ -797,7 +883,7 @@ class AutoCapturePipeline(
                     val reviewed=reviewExisting(draft)
                     val recovered=correctedWalletMerchant(reviewed,pkg,text,now)
                     val update=walletEvidence?.reviewFields?.contains(kapi.core.auto.ReceiptEvidence.Field.STATUS)==true &&
-                        "部分退款" !in draft.rawText.orEmpty() && draft.amountMinor==sourceProof.amount
+                        kapi.core.auto.ReceiptEvidence.STATUS_REVIEW_TAG !in text && "部分退款" !in draft.rawText.orEmpty() && draft.amountMinor==sourceProof.amount
                     if(update || recovered!=null)refreshUnreviewedDraft(reviewed,reviewed.copy(merchant=recovered ?: draft.merchant,
                         rawText=if(update || recovered!=null)keepReview(reviewed,text).take(MAX_RAW) else draft.rawText))
                     return Outcome.Drafted(id,"同次账单识别证据沿用待确认草稿")
@@ -1336,7 +1422,9 @@ class AutoCapturePipeline(
         val routed = AutoBook.route(
             parser = AutoBook.ParserKind.RULE,
             confidence = draft.confidence,
-            autoPostEnabled = !history && walletEvidence?.merchantProof?.retry!=true && autoStore.allowLegacyHighConfidenceEntry && !SyncNamespace.isFamilyId(ledgerId) && input.currencyConversionJson==null && walletEvidence?.requiresReview!=true,
+            autoPostEnabled = !history && !(pkg==CheckoutFlow.WECHAT && walletEvidence?.fact(ReceiptEvidence.Field.ACCOUNT)
+                    ?.value?.let(kapi.core.auto.WechatMerchantLayout::unclearWallet)==true) &&
+                !kapi.core.auto.WechatMerchantLayout.storedValue(text) && walletEvidence?.merchantProof?.retry!=true && autoStore.allowLegacyHighConfidenceEntry && !SyncNamespace.isFamilyId(ledgerId) && input.currencyConversionJson==null && walletEvidence?.requiresReview!=true,
             threshold = autoStore.autoPostThreshold,
         )
         val postAccountId = draft.accountId ?: DEFAULT_ACCOUNT_ID
@@ -1888,15 +1976,9 @@ class AutoCapturePipeline(
         return if (row.deleted || !row.availableIn(ledger)) null else row.id
     }
 
-    /**
-     * 消费落哪个账户：**付款方式写的什么钱包，就落哪个子钱包**。
-     *
-     * 花呗扫码的 20 块落「支付宝」还是「花呗」，要到对账那天才看得出差别——
-     * 花呗的欠款只有把消费记进花呗才是对的。读屏原文里有 `付款方式` 字段，
-     * 值经 [SubWallet] 能对上子钱包就用它；对不上（银行卡等）退回按来源
-     * App 猜平台级账户。猜错的可能性不小（见 [guessAccountId]），这里只是
-     * 给确认页一个预选值。
-     */
+    private val bankMethod=Regex("""([一-鿿]{2,12}银行)(储蓄卡|借记卡|信用卡)[(（]([0-9]{4})[)）][>›]?""")
+
+    /** 日常收支先按支付平台选账户，花呗等保留独立负债。划转单独解析两端。 */
     private suspend fun resolvePaymentAccount(text: String, pkg: String, allowGuess:Boolean=true): String? {
         if(pkg==kapi.core.auto.UnionPayReceipt.PACKAGE) {
             val receipt=kapi.core.auto.UnionPayReceipt.read(text) ?: return null
@@ -1910,10 +1992,51 @@ class AutoCapturePipeline(
                 Regex("(?<!\\d)"+receipt.tail+"(?!\\d)").containsMatchIn(a.name)}?.id
         }
         val lines = ScreenFields.collapse(text.lines())
-        val paidBy = ScreenFields.valueNear(lines,"付款方式",ScreenFields.orientation(lines))
-            ?: ScreenFields.valueNear(lines,"支付方式",ScreenFields.orientation(lines))
-        resolveWalletAccount(paidBy)?.let { return it }
+        val orientation=ScreenFields.orientation(lines)
+        val paidBy = listOf("付款方式","支付方式","付款账户","退款方式","退回方式","收款方式","收款账户")
+            .firstNotNullOfOrNull { ScreenFields.valueNear(lines,it,orientation) }
         val ledger=repository.selectedLedger.value
+        val alipay=pkg=="com.eg.android.AlipayGphone" || pkg=="com.alipay.mobile.androidclient"
+        // Alipay can expose a wallet and its navigation button in one accessibility node.
+        // Accept only a complete wallet before that exact suffix, never split a mixed payment.
+        val funding=if (alipay && paidBy!=null && "查看扣款顺序" in paidBy) {
+            val label=paidBy.filterNot(Char::isWhitespace).trimEnd('>', '›', '〉', '＞')
+            val wallet=label.removeSuffix("查看扣款顺序").trimEnd('>', '›', '〉', '＞')
+            if (SubWallet.platformAccount(wallet)=="A3") wallet else paidBy
+        } else paidBy
+        val method=SubWallet.normalizeOcrPaymentMethod(funding)?.filterNot(Char::isWhitespace)
+        val platform=SubWallet.platformAccount(method)
+        if (platform!=null) {
+            // Bare balance is not sufficient evidence in a third-party shop.
+            if ((method=="余额" || method=="账户余额") && !alipay ||
+                pkg==CheckoutFlow.WECHAT && platform!="A4" || alipay && platform!="A3") return null
+            val expected=if(platform=="A4") "微信" else "支付宝"
+            val family=SyncNamespace.isFamilyId(ledger)
+            val scopedId=if(family) ledger.substringBeforeLast(':')+":"+platform else platform
+            val accounts=db.accountDao()
+            val primary=accounts.byId(scopedId)
+            if (primary!=null) return primary.takeIf { !it.deleted && !it.hidden &&
+                it.currency=="CNY" && it.availableIn(ledger) }?.id
+            return accounts.allForPush().singleOrNull { !it.deleted && !it.hidden &&
+                it.currency=="CNY" && it.availableIn(ledger) && it.name==expected }?.id
+        }
+        // Do not let substring matching of a damaged or combined method select a sub-account.
+        if (SubWallet.match(method)?.accountId in setOf("A5","A6","A7","A9") ||
+            method?.let { kapi.core.auto.WechatMerchantLayout.unclearWallet(it) }==true) return null
+        // Explicit card evidence overrides the payment channel. Never select a
+        // generic wallet when a card is legible but missing from this ledger.
+        if ((pkg==CheckoutFlow.WECHAT || alipay) && !method.isNullOrEmpty() &&
+            (method.contains("银行") || method.contains("卡") || method.contains("尾号"))) {
+            val card=bankMethod.matchEntire(method) ?: return null
+            val (issuer, type, tail)=card.destructured
+            val kind=if (type=="信用卡") "CREDIT" else "DEBIT"
+            val digits=Regex("(?<![0-9])"+tail+"(?![0-9])")
+            return db.accountDao().allForPush().singleOrNull { a ->
+                !a.deleted && !a.hidden && a.availableIn(ledger) && a.currency=="CNY" &&
+                    a.kind==kind && issuer in a.name && digits.containsMatchIn(a.name)
+            }?.id
+        }
+        resolveWalletAccount(method)?.let { return it }
         if(SyncNamespace.isFamilyId(ledger)) {
             // Only accounts in this shared space are candidates. Never publish a private bank account.
             val name=when {
@@ -1924,8 +2047,6 @@ class AutoCapturePipeline(
             }
             return db.accountDao().allForPush().singleOrNull {!it.deleted && it.availableIn(ledger) && it.name==name}?.id
         }
-        val platform = when (paidBy) { "微信支付" -> "A4"; "支付宝", "支付宝支付", "支付宝余额" -> "A3"; else -> null }
-        if (platform != null && db.accountDao().byId(platform)?.deleted == false) return platform
         if(pkg==CommerceOrder.PDD) {
             if(paidBy!=null && listOf("银行卡","储蓄卡","信用卡").any(paidBy::contains) && db.accountDao().byId("A2")?.deleted==false) return "A2"
             return null // 多多支付是支付通道，不能凭通道名假定现金/多多钱包。

@@ -13,7 +13,7 @@ internal data class WalletWindow(val pkg: String, val activity: String, val wind
 
     // A wallet may reuse one Activity/window for many bills. Exhausting the first
     // bill's attempts must not disable OCR on every subsequent bill in that window.
-    val key: String get() = "$pkg/$windowId/$generation/$preferScreenshot/$activity/${kapi.core.auto.PaymentPageIdentity.key(nodeText,0)}"
+    val key: String by lazy { "$pkg/$windowId/$generation/$preferScreenshot/$activity/${kapi.core.auto.PaymentPageIdentity.key(nodeText,0)}" }
     fun samePage(other: WalletWindow?) = other != null && pkg == other.pkg && windowId == other.windowId && generation == other.generation && activity == other.activity && nodeText == other.nodeText && preferScreenshot == other.preferScreenshot && opaqueNativeRoot==other.opaqueNativeRoot
 }
 
@@ -32,6 +32,9 @@ internal class WalletOcrFallback(
     private val firstCapture:suspend (Int)->CommerceScreenReader.Capture = capture,
     private val onOrdinary: () -> Unit = {},
     private val onSubmitted:(WalletWindow,String)->Unit = {_,_->},
+    private val alipayInitialCapture:(suspend (Int)->CommerceScreenReader.Capture)? = null,
+    private val timeoutRetryCapture:(suspend (Int)->CommerceScreenReader.Capture)? = null,
+    private val onEmptyBody:()->Unit = {},
 ) {
     fun finished(page:WalletWindow):Boolean = budget.retryAfter(page.key,clock(),loadingRecovery=true)==null
 
@@ -79,6 +82,8 @@ internal class WalletOcrFallback(
         val visitStarted=clock()
         var previousOrdinary=false
         var previousLoading=false
+        var initialCaptureTimedOut=false
+        var lastTimeoutProbe=false
         var settleOnce=false
         var nextFrameAt=0L
         var profileRetry=false
@@ -114,11 +119,40 @@ internal class WalletOcrFallback(
             reserve(expected,loadingRecovery=attempt>=3,profileRetry=profileRetry,bodyRetry=bodyRetry) ?: run {unreadable(expected);return}
             val started = clock()
             report("capture-start window=${expected.windowId} generation=${expected.generation}")
-            val frame = if(attempt==0 && !awaitingBody)firstCapture(expected.windowId) else capture(expected.windowId)
+            // The compositor can lose a later callback even after returning the
+            // first frame. Bound each Alipay window read, including loading retries.
+            // Keep the older display-capture path and all visit limits intact.
+            val frame = when {
+                attempt==0 && !awaitingBody && expected.pkg==kapi.core.auto.AlipayPaymentResult.PACKAGE &&
+                    alipayInitialCapture!=null -> alipayInitialCapture.invoke(expected.windowId)
+                (attempt==0 && !awaitingBody) || lastTimeoutProbe -> firstCapture(expected.windowId)
+                (alipayInitialCapture!=null || (attempt==1 && initialCaptureTimedOut)) &&
+                    expected.pkg==kapi.core.auto.AlipayPaymentResult.PACKAGE &&
+                    timeoutRetryCapture!=null -> timeoutRetryCapture.invoke(expected.windowId)
+                else -> capture(expected.windowId)
+            }
             report("capture-finished elapsedMs=${clock()-started} success=${frame.bitmap!=null}")
             val bitmap = frame.bitmap
             if (bitmap == null) {
                 report("capture-failed error=${frame.error}")
+                // If both callbacks timed out without returning pixels, the window
+                // compositor may still be settling. Use the remaining normal slot
+                // once, with the short timeout and the same foreground/page guard.
+                // Never extend the budget for a protected window or a denied read.
+                if (attempt == 0) {
+                    initialCaptureTimedOut = frame.error == CommerceScreenReader.CAPTURE_TIMEOUT
+                    if(initialCaptureTimedOut && expected.pkg==kapi.core.auto.AlipayPaymentResult.PACKAGE &&
+                        alipayInitialCapture!=null) nextFrameAt=started+500L
+                }
+                if (attempt == 1 && (initialCaptureTimedOut ||
+                    (alipayInitialCapture!=null && expected.pkg==kapi.core.auto.AlipayPaymentResult.PACKAGE)) &&
+                    frame.error == CommerceScreenReader.CAPTURE_TIMEOUT && clock()-visitStarted < 4500L &&
+                    stillEligible(expected)) {
+                    lastTimeoutProbe=true
+                    nextFrameAt=clock()+250L
+                    report("timeout-recheck generation=${expected.generation}")
+                    continue
+                }
                 // Some OEMs require longer between window reads. Use the
                 // remaining normal slot at a conservative interval, once.
                 if(bodyRetry && frame.error==android.accessibilityservice.AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
@@ -156,6 +190,7 @@ internal class WalletOcrFallback(
                 // bounded retry. Calling it here as well dispatches recovery twice.
                 continue
             }
+            initialCaptureTimedOut=false
             val checks=WalletOcrPolicy.FrameChecks(expected.pkg)
             val text = try {
                 currentCoroutineContext().ensureActive()
@@ -164,7 +199,7 @@ internal class WalletOcrFallback(
                 if(state==WalletBodyProbe.BANNER) {
                     val elapsed=clock()-visitStarted
                     report("banner-wait elapsedMs=$elapsed")
-                    if(elapsed>=5500 || !budget.deferObscured(expected.key)) {
+                    if(lastTimeoutProbe || elapsed>=5500 || !budget.deferObscured(expected.key)) {
                         budget.stop(expected.key)
                         return
                     }
@@ -182,20 +217,22 @@ internal class WalletOcrFallback(
                 bodyRetry=false
                 if(state!=WalletBodyProbe.READY) {
                     val elapsed=clock()-visitStarted
-                    report("body-wait elapsedMs=$elapsed")
-                    if(elapsed>=5500 || !budget.deferEmpty(expected.key,rapid=fastBody)) {
+                    val kind=if (state==WalletBodyProbe.EMPTY) "EMPTY" else "COVERED"
+                    report("body-wait elapsedMs=$elapsed reason=$kind")
+                    if(lastTimeoutProbe || elapsed>=5500 || !budget.deferEmpty(expected.key,rapid=fastBody)) {
                         budget.stop(expected.key)
                         return
                     }
+                    if(!awaitingBody && expected.waitForBody && state==WalletBodyProbe.EMPTY)onEmptyBody()
                     awaitingBody=true
-                    // Only poll a still-owned window faster once the receipt has begun to
-                    // paint. The loading mask still blocks OCR and all UI actions.
-                    bodyRetry=fastBody && (state==WalletBodyProbe.COVERED || elapsed>=900)
+                    // The probe can only defer work. Use the fast same-window
+                    // interval from the first confirmed blank frame.
+                    bodyRetry=fastBody
                     nextFrameAt=started+if(bodyRetry) kapi.core.auto.WalletOcrBudget.BODY_INTERVAL_MS else 500L
                     attempt--
                     continue
                 }
-                if(expected.waitForBody)report("body-ready elapsedMs=${clock()-visitStarted}")
+                report("body-ready elapsedMs=${clock()-visitStarted}")
                 recognizeFrame?.invoke(expected,bitmap,checks) ?: recognize(bitmap)
             } finally { bitmap.recycle() }
             currentCoroutineContext().ensureActive()
@@ -213,6 +250,11 @@ internal class WalletOcrFallback(
             if (accepted != null) {
                 budget.stop(expected.key)
                 if(submit(expected.pkg, accepted, System.currentTimeMillis()))onSubmitted(expected,accepted)
+                return
+            }
+            if (lastTimeoutProbe) {
+                budget.stop(expected.key)
+                if (!loading && !kapi.core.auto.PaymentPageIdentity.isKnownNonDetail(text)) unreadable(expected)
                 return
             }
             // The outgoing statement may still be visible during navigation.
@@ -284,6 +326,26 @@ internal object WalletBodyProbe {
             val points=IntArray(9){tone(28+it*11,y)}
             points.sort()
             return points[4]
+        }
+        // A system activity can expand down from a small pill. The wide
+        // card can extend below the title and cover the merchant, while the
+        // collapsed pill never reaches these rows. Defer only: do not cut or
+        // splice any part of a receipt. Check both shapes on the same frame.
+        fun darkBand(y:Int,from:Int,to:Int):Boolean {
+            var dark=0
+            for (x in from..to) if (tone(x,y)<80) dark++
+            return dark*4 >= (to-from+1)*3
+        }
+        fun lightSide(from:Int)= (from..from+11).count { x -> tone(x,24)>140 } >= 6
+        if (band(15)>140 && lightSide(31) && lightSide(101) &&
+            darkBand(21,54,89) && darkBand(28,54,89) && darkBand(34,54,89) &&
+            !darkBand(42,54,89)) return true
+        if (band(14)>140 && (69..83 step 3).any {band(it)>140} && darkBand(22,21,122) &&
+            darkBand(40,21,122) && darkBand(55,21,122)) {
+            val edges=(24..54 step 5).count { y ->
+                tone(1,y)>140 && tone(142,y)>140 && tone(10,y)<80 && tone(133,y)<80
+            }
+            if (edges>=5) return true
         }
         for(edge in 4..13) {
             var run=0

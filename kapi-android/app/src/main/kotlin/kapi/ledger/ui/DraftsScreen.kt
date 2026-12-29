@@ -9,6 +9,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import kapi.ledger.auto.ReceiptFieldReview
+import kapi.ledger.auto.ReceiptReviewHint
 import kapi.core.auto.ReceiptEvidence
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -68,6 +69,8 @@ import kapi.ledger.auto.AutoPermissionState
 import kapi.ledger.auto.AutoPermissions
 import kapi.ledger.data.AutoDraftEntity
 import kapi.ledger.data.KapiDatabase
+import kapi.ledger.data.availableIn
+import kapi.ledger.data.AccountEntity
 import kapi.ledger.data.LedgerRepository
 import kapi.ledger.sync.LocalEditWriter
 import androidx.room.withTransaction
@@ -178,10 +181,10 @@ class DraftsViewModel(
         autoBookStore?.receiptSession?.confirmed(draft.id, existing.id)
         _feedback.value = "已保留原账，未新增流水"
     }
-    fun confirmReviewed(draft:AutoDraftEntity, merchant:String?, time:Long, separate:Boolean=false) = action {
-        confirmNow(draft, Reviewed(merchant?.trim(), time), separate)
+    fun confirmReviewed(draft:AutoDraftEntity, merchant:String?, time:Long, separate:Boolean=false, accountId:String?=null) = action {
+        confirmNow(draft, Reviewed(merchant?.trim(), time, accountId), separate)
     }
-    private data class Reviewed(val merchant:String?,val time:Long)
+    private data class Reviewed(val merchant:String?,val time:Long,val accountId:String?)
 
     fun chooseDirection(draft: AutoDraftEntity, direction: String) = action {
         require(direction == "INCOME" || direction == "EXPENSE")
@@ -235,7 +238,7 @@ class DraftsViewModel(
         // Read the current queue even when its screen observer has not subscribed yet.
         for (draft in db.autoDraftDao().observeAll().first()) {
             try {
-                require(!draft.isRmbAmountReview() && !CaptureEntryPolicy.needsIndividualReview(draft)) {
+                require(draft.restoreTxnId==null && !draft.isRmbAmountReview() && !CaptureEntryPolicy.needsIndividualReview(draft)) {
                     "这笔草稿需要逐笔确认"
                 }
                 require(draft.likelyDuplicateOf == null && !kapi.core.auto.PaymentLink.needsReview(draft.rawText)) {
@@ -279,7 +282,12 @@ class DraftsViewModel(
                             !kapi.core.auto.MerchantName.isInterfaceLabel(reviewed.merchant)) {"请填写实际商户或交易对方"}
                         reviewed.merchant
                     } else current.merchant
-                    current.copy(merchant=name, occurredAt=if(ReceiptEvidence.Field.PAYMENT_TIME in review.reviewFields) reviewed.time else current.occurredAt)
+                    val account=if (ReceiptEvidence.Field.ACCOUNT in review.reviewFields) {
+                        val id=requireNotNull(reviewed.accountId) { "请选择实际付款账户" }
+                        require(db.accountDao().byId(id)?.reviewableFor(current.ledgerId)==true) { "账户已变化，请重新核对" }
+                        id
+                    } else current.accountId
+                    current.copy(merchant=name, accountId=account, occurredAt=if(ReceiptEvidence.Field.PAYMENT_TIME in review.reviewFields) reviewed.time else current.occurredAt)
                 }
                 require(fresh.amountMinor > 0) { "请先核对并填写大于 0 的金额" }
                 if (fresh.isRmbAmountReview()) require(MANUAL_AMOUNT_SOURCE in fresh.sources.split(',').map(String::trim)) {
@@ -300,7 +308,7 @@ class DraftsViewModel(
                 db = db,
                 ledgerId = fresh.ledgerId,
                 merchant = fresh.merchant,
-                rawText = if(conflict)null else fresh.rawText,
+                rawText = CaptureEntryPolicy.categoryText(fresh,discardMerchantEvidence=conflict),
                 direction = fresh.direction, accountId=fresh.accountId,
                 )
                 val txn = editor.createTransaction(
@@ -501,9 +509,13 @@ fun DraftsScreen(
     }
     }
     reviewing?.let { d ->
-        ReviewDraftDialog(d, onDismiss={reviewing=null}) {name,time ->
+        val accounts by androidx.compose.runtime.produceState<List<AccountEntity>>(emptyList(),d) {
+            if (ReceiptEvidence.Field.ACCOUNT in ReceiptFieldReview.assessment(d)?.reviewFields.orEmpty())
+                value=container.db.accountDao().allForPush().filter { it.reviewableFor(d.ledgerId) }
+        }
+        ReviewDraftDialog(d, onDismiss={reviewing=null},accounts=accounts) {name,time,account ->
             reviewing=null
-            vm.confirmReviewed(d,name,time,separate=d.needsComparison())
+            vm.confirmReviewed(d,name,time,separate=d.needsComparison(),accountId=account)
         }
     }
     drafts.firstOrNull { it.id == rmbDraftId && it.isRmbAmountReview() }?.let { draft ->
@@ -555,7 +567,8 @@ fun DraftsScreen(
             text = {
                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                     Text("账本："+(ledgerNames[draft.ledgerId] ?: "原账本"))
-                    Text("请按实际账单填写。这里只更新草稿，随后还需单笔确认。")
+                    Text(if (draft.merchant.isNullOrBlank()) "请按实际账单填写商户，保存后仍需单笔确认。"
+                        else "名称无误可直接保存，有误请修改。保存后仍需单笔确认。")
                     if(shop!=null && name==draft.merchant)
                         MiniAction("商品里的门店 · "+shop,BrandDeep,true) {name=shop}
                     suggestion?.takeIf {it!=name}?.let {s->
@@ -583,9 +596,15 @@ fun DraftsScreen(
     }
 }
 
+private fun AccountEntity.reviewableFor(ledger:String) =
+    !deleted && !hidden && currency=="CNY" && availableIn(ledger)
+
 @Composable
-internal fun ReviewDraftDialog(draft:AutoDraftEntity,onDismiss:()->Unit,onSave:(String?,Long)->Unit) {
+internal fun ReviewDraftDialog(draft:AutoDraftEntity,onDismiss:()->Unit,accounts:List<AccountEntity> = emptyList(),
+    onSave:(String?,Long,String?)->Unit) {
     val review=remember(draft){ReceiptFieldReview.assessment(draft)} ?: return
+    val needsAccount=ReceiptEvidence.Field.ACCOUNT in review.reviewFields
+    var picked by remember(draft) { mutableStateOf<String?>(null) }
     val needsName=ReceiptEvidence.Field.MERCHANT in review.reviewFields
     val needsTime=ReceiptEvidence.Field.PAYMENT_TIME in review.reviewFields
     var name by remember(draft){mutableStateOf(draft.merchant.orEmpty())}
@@ -602,6 +621,13 @@ internal fun ReviewDraftDialog(draft:AutoDraftEntity,onDismiss:()->Unit,onSave:(
             Text(review.reviewMessage.orEmpty())
             if(needsName) OutlinedTextField(name,{name=it.take(100)},singleLine=true,label={Text("商户或交易对方")})
             else Text(name)
+            if(needsAccount) {
+                Text("请选择实际付款账户，未选中前不会入账")
+                accounts.forEach { row ->
+                    androidx.compose.material3.FilterChip(selected=picked==row.id,
+                        onClick={picked=row.id},label={Text(row.name)})
+                }
+            }
             if(needsTime) {
                 Text(when(review.time?.source) {
                     "CREATION" -> "仅识别到创建时间，请核对实际交易时间。"
@@ -615,7 +641,8 @@ internal fun ReviewDraftDialog(draft:AutoDraftEntity,onDismiss:()->Unit,onSave:(
                 Notice("可能与已有账单重复，请核对后再记。",warn=true)
         }
     },confirmButton={
-        TextButton(enabled=validName && stamp!=null,onClick={stamp?.let {onSave(name,it)}}){Text("已核对，确认入账")}
+        TextButton(enabled=validName && stamp!=null && (!needsAccount || accounts.any { it.id==picked }),
+            onClick={stamp?.let {onSave(name,it,picked)}}){Text("已核对，确认入账")}
     },dismissButton={TextButton(onClick=onDismiss){Text("取消")}})
 }
 
@@ -729,6 +756,11 @@ private fun DraftCard(
     val fieldReview=receiptReview?.reviewMessage
     val merchantMissing=ReceiptEvidence.Field.MERCHANT in receiptReview?.reviewFields.orEmpty()
     val merchantChosen=CaptureEntryPolicy.merchantChosen(draft)
+    val merchantAction = when {
+        !merchantMissing -> "修改商户"
+        draft.merchant.isNullOrBlank() -> "填写商户"
+        else -> "核对商户"
+    }
     val showMerchantEdit=settlementProblem==null && !transfer && (merchantMissing || merchantChosen || receiptReview?.merchantProof!=null)
 
     SurfaceCard(modifier = Modifier.fillMaxWidth()) {
@@ -745,7 +777,7 @@ private fun DraftCard(
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        draft.merchant ?: "（没读到商户）",
+                        draft.merchant ?: if (transfer) "划转账户待核对" else "（没读到商户）",
                         style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
                         color = if (draft.merchant != null) Ink else InkFaint,
                         maxLines = 1,
@@ -767,6 +799,11 @@ private fun DraftCard(
             // 两条来源都提到了这一笔。必须写出来：用户知道"这是同一笔被读了两次"
             // 才不会奇怪地数成两杯咖啡。
             if(settlementProblem!=null) {Spacer(Modifier.height(8.dp));Notice(settlementProblem+"。可移除这条草稿，不会删除已入账账单。",warn=true)}
+            if (transfer) {
+                val hint = remember(draft) { ReceiptReviewHint.queue(draft) }
+                Spacer(Modifier.height(8.dp))
+                Notice(hint.message, warn = true)
+            }
             if(fieldReview!=null) {Spacer(Modifier.height(8.dp));Notice(fieldReview,warn=true)}
             if(!merchantChosen)receiptReview?.merchantProof?.let {proof->
                 val grade=when(proof.grade) {
@@ -776,12 +813,13 @@ private fun DraftCard(
                 }
                 Text("商户 · "+grade+" · "+proof.basis,style=androidx.compose.material3.MaterialTheme.typography.bodySmall,color=InkSoft)
             }
+            if (draft.restoreTxnId!=null) Notice("请单笔确认。入账后沿用原记录编号。")
             if (showMerchantEdit) {
                 Spacer(Modifier.height(8.dp))
                 Text("账本：$ledgerName",style=androidx.compose.material3.MaterialTheme.typography.bodySmall,color=InkSoft)
-                if(!merchantChosen && CaptureEntryPolicy.HISTORY in draft.sources.split(',')) Notice("近期有相似纠正，点「修改商户」核对。")
+                if(!merchantChosen && CaptureEntryPolicy.HISTORY in draft.sources.split(',')) Notice("近期有相似更正，请点「$merchantAction」查看。")
                 if (merchantChosen && !merchantMissing) Notice("商户已核对，这笔仍需单独确认。")
-                MiniAction(if(merchantMissing) "填写商户" else "修改商户", BrandDeep, enabled, onEditMerchant)
+                MiniAction(merchantAction, BrandDeep, enabled, onEditMerchant)
             }
             if (multi) {
                 Spacer(Modifier.height(10.dp))
@@ -793,11 +831,11 @@ private fun DraftCard(
             // 账本里已经有一笔很像的。**标出来但不自动丢**——大模型先入账、
             // 另一条通路随后收成草稿的情况是真实存在的，照点"记下"就会重复。
             if (unknown) Notice("无法判断是收入还是支出，请先选方向。选择后还需确认才会入账。", warn = true)
-            if (CaptureEntryPolicy.weakMatch(draft) && draft.likelyDuplicateOf == null) {
+            if (!transfer && CaptureEntryPolicy.weakMatch(draft) && draft.likelyDuplicateOf == null) {
                 Spacer(Modifier.height(8.dp))
                 Notice("有金额和商户相近的待确认记录。不能确定是否同一笔，请逐笔核对。", warn = true)
             }
-            if (draft.likelyDuplicateOf != null) {
+            if (!transfer && draft.likelyDuplicateOf != null) {
                 Spacer(Modifier.height(8.dp))
                 Notice(if (CaptureEntryPolicy.weakMatch(draft)) "发现相似流水，请先对照商户、时间和账户。" else if (kapi.core.auto.PaymentLink.needsReview(draft.rawText))
                     "微信已识别同金额付款；若是同一次消费，请保留微信记录并丢弃这条。"

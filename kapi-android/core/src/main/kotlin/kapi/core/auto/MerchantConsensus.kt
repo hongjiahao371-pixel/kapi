@@ -59,6 +59,78 @@ object MerchantConsensus {
         return p==h || p==h+"订单" || (brand.length>=4 && h.endsWith("店)") && p==brand+"订单") ||
             (h.length>=4 && p.startsWith(h) && p.drop(h.length).matches(Regex("[一-鿿]{1,12}店")))
     }
+    // Prefer an independently visible brand over a damaged corporate suffix.
+    // No name is synthesized. All characters of the brand must be present in
+    // the title, a numbered outlet / brand order and the legal payee field.
+    private val damagedSuffixes=setOf("服份有限公司","股分有限公司","股份有限公可","股份有限公同","有限公可","有限公同")
+    private val companyEndings=damagedSuffixes+setOf("股份有限公司","有限公司","有限责任公司")
+    private val outletCode=Regex("[0-9]{3,9}(?:门?店)?")
+    private val brandTitle=Regex("[一-鿿A-Za-z·][一-鿿A-Za-z0-9·]{2,21}")
+    private val competingPayee=listOf("收款商户","商户名称","商家名称","收款人","消费门店","店铺名称","门店名称")
+    private val productCells=listOf("商品说明","商品名称","商品")
+    private val companyCells=listOf("商户全称","收款方全称")
+    // Restrict joined OCR cells to the specific product and legal-name labels;
+    // never strip arbitrary prefixes from a payee or transaction number.
+    private fun brandCells(lines:List<String>,labels:List<String>):List<String> {
+        val order=ScreenFields.orientation(lines)
+        return lines.indices.mapNotNull { i->
+            val row=lines[i]
+            val label=labels.firstOrNull(row::startsWith) ?: return@mapNotNull null
+            val raw=if(row==label) lines.getOrNull(if(order==ScreenFields.Orientation.VALUE_BEFORE_LABEL)i-1 else i+1)
+                else row.drop(label.length).trimStart(' ',':','：')
+            raw.orEmpty().filterNot(Char::isWhitespace)
+        }
+    }
+    private fun brandReceipt(lines:List<String>,heading:String):String? {
+        if(!brandTitle.matches(heading) || !specific(heading) || heading.endsWith("公司") ||
+            lines.any {row-> competingPayee.any(row::startsWith)})return null
+        val item=brandCells(lines,productCells).singleOrNull() ?: return null
+        if(!item.startsWith(heading))return null
+        val tail=item.drop(heading.length)
+        if(tail !in setOf("","订单") && !outletCode.matches(tail))return null
+        val company=brandCells(lines,companyCells).filterNot { it==heading }.singleOrNull() ?: return null
+        return company.takeIf { it.startsWith(heading) && it.drop(heading.length) in companyEndings }
+    }
+
+    private const val BRAND_PROOF="标题、商品与收款主体名称一致"
+    /** Only propose a correction for an already matched OCR row. Never use
+     * the company suffix as a payment key or teach it to the category model. */
+    @JvmOverloads fun damagedCompanyUpdate(previous:String?,e:ReceiptEvidence.Assessment,note:String?=null):Boolean {
+        val proof=e.merchantProof ?: return false
+        if(previous==null ||
+            e.verdict!=ReceiptEvidence.Verdict.READY || !e.detail || e.completion ||
+            e.fact(Field.MERCHANT).confidence!=Confidence.VERIFIED || e.reviewFields.isNotEmpty())return false
+        val heading=e.fact(Field.MERCHANT).value ?: return false
+        if(!previous.startsWith(heading) || previous.drop(heading.length) !in damagedSuffixes)return false
+        if(proof.basis!=BRAND_PROOF || proof.grade!=Grade.CORROBORATED) {
+            // The legal-name label may be missing. Only an exact stored transaction
+            // may offer a review from the title, outlet code and merchant mini-app.
+            // Do not raise the evidence grade or change the stored merchant.
+            if(proof.grade!=Grade.SINGLE || proof.retry || !e.strictDetailProof ||
+                e.packageName!=WechatPaymentResult.PACKAGE || e.identity?.provider?.startsWith("WECHAT_TXN:")!=true ||
+                !brandTitle.matches(heading) || !specific(heading))return false
+            val rows=e.text.lines().map { it.trim() }
+            if(rows.any {row->row==OCR_REVIEW || competingPayee.any(row::startsWith)})return false
+            val amount=e.parsed?.best?.amountMinor ?: return false
+            if(ScreenshotBillParser.displayHeading(e.text,amount)!=heading)return false
+            val outlet=brandCells(rows,productCells).singleOrNull() ?: return false
+            if(!outlet.startsWith(heading) || !outletCode.matches(outlet.drop(heading.length)))return false
+            val mini=brandCells(rows,listOf("商家小程序")).singleOrNull()?.trimEnd('>','›','〉')
+            if(mini!=heading)return false
+            val legal=brandCells(rows,companyCells).filterNot {it==heading}
+            if(legal.size>1 || legal.any { !it.startsWith(heading) || it.drop(heading.length) !in companyEndings })return false
+        }
+        if(e.identity!=null)return e.strictDetailProof &&
+            (e.packageName==WechatPaymentResult.PACKAGE && e.identity.provider.startsWith("WECHAT_TXN:") ||
+             e.packageName==AlipayPaymentResult.PACKAGE && e.identity.provider.startsWith("ALIPAY_TXN:"))
+        if(note==null || e.packageName!=WechatPaymentResult.PACKAGE ||
+            e.fact(Field.ACCOUNT).confidence!=Confidence.VERIFIED ||
+            listOf("单号","交易号","订单号").any {it in e.text || it in note})return false
+        val product=brandCells(e.text.lines(),productCells).singleOrNull() ?: return false
+        return product==note.trim() && product.startsWith(heading) && product.endsWith("店") &&
+            outletCode.matches(product.drop(heading.length))
+    }
+
     // Never substitute a brand from the title alone. This is only a review suggestion
     // for conflicting OCR, not a verified payee, classification or payment identity.
     private data class Service(val title:String,val product:String,val payee:String)
@@ -113,6 +185,15 @@ object MerchantConsensus {
         val store=stores.singleOrNull()
         val heading=ScreenshotBillParser.displayHeading(text,amount)?.let(MerchantName::storefrontText)
         val item=products.singleOrNull()
+        if(store==null && branch==null && heading!=null && products.size<=1 &&
+            (item!=null || lines.any {it.startsWith("商品"+heading)}) &&
+            name!=null && primary.confidence==Confidence.VERIFIED && lines.none {it==OCR_REVIEW} &&
+            (name==heading || name.endsWith("公司") || damagedSuffixes.any(name::endsWith))) {
+            val company=brandReceipt(lines,heading)
+            if(company!=null && (name==heading || allowBranch && name==company))
+                return WalletMerchantEvidence.Choice(heading,Confidence.VERIFIED,"账单标题与商品") to
+                    Proof(Grade.CORROBORATED,BRAND_PROOF)
+        }
         val repeated=store!=null && item!=null && (key(item)==key(store) ||
             key(item).startsWith(key(store)+"-") || key(item).startsWith(key(store)+"·"))
         if(heading!=null && item!=null && name!=null && name!=heading && supports(heading,item) &&

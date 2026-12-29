@@ -17,4 +17,14 @@ class WalletWindowBudgetKeyTest {
         assertNull(budget.retryAfter(merchant.key,3000))
         assertEquals(merchant.key,merchant.copy().key)
     }
+
+    @Test fun sameAmountInReusedWindowIsNotAnIdenticalNativeRepaint() {
+        val first=WalletWindow("com.eg.android.AlipayGphone","XRiverActivity",12,1,
+            "账单详情\n甲商店\n-35.00\n交易成功\n支付时间\n2025-01-02 10:00:00")
+        assertTrue(first.samePage(first.copy()))
+        assertFalse(first.samePage(first.copy(nodeText=first.nodeText.replace("甲","乙").replace("支付时间","创建时间"))))
+        assertFalse(first.samePage(first.copy(generation=2)))
+        assertFalse(first.samePage(first.copy(nodeText="")))
+        assertFalse(first.samePage(first.copy(preferScreenshot=true)))
+    }
 }

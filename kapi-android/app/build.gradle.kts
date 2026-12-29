@@ -23,7 +23,7 @@ android {
         val beta = providers.gradleProperty("kapiBeta").orNull?.toInt()
         require(beta == null || (!legacySigningMigration && beta in 1..99))
         // Reserve 99 increasing preview codes below each stable release.
-        val patch = 237
+        val patch = 249
         versionCode = 2073308 + (patch - 209) * 100 + (beta ?: 100)
         versionName = "0.1." + patch + (beta?.let { "-beta." + it } ?: "")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -162,6 +162,9 @@ android {
     }
 
     sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
+
+    // Permit read-only direct mapping of the large, optional merchant recognizer.
+    androidResources { noCompress += "onnx" }
 
     packaging {
         // Compress native libraries for direct distribution of the universal APK.

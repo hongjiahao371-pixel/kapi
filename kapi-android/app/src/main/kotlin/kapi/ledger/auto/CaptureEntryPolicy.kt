@@ -1,6 +1,8 @@
 package kapi.ledger.auto
 
 import kapi.core.auto.ReceiptEvidence
+import kapi.core.auto.WechatMerchantLayout
+import kapi.core.auto.MerchantConsensus
 import kapi.ledger.data.AutoDraftEntity
 
 /** Missing direction is not evidence of spending and never permits a quick or automatic save. */
@@ -20,46 +22,117 @@ internal object CaptureEntryPolicy {
     // with independent receipt evidence may offer a shortcut to the queue.
     fun bankRefund(draft:AutoDraftEntity)=draft.originPackage==kapi.core.auto.AlipayPaymentResult.PACKAGE &&
         kapi.core.auto.AlipayRefundReceipt.REVIEW in draft.rawText.orEmpty()
-    fun queueCard(draft:AutoDraftEntity):Boolean {
-        if(!requiresQueue(draft) && !bankRefund(draft))return false
-        val evidence=ReceiptFieldReview.assessment(draft) ?: return false
+    fun queueCard(draft:AutoDraftEntity):Boolean = DraftReview(draft).queueCard
+
+    fun queueCard(review: DraftReview):Boolean {
+        val draft = review.draft
+        if(!review.requiresQueue && !bankRefund(draft))return false
+        val evidence=review.assessment ?: return false
         return evidence.detail && evidence.canPrompt &&
             kapi.core.auto.ReceiptSettlement.problem(draft.rawText.orEmpty())==null
     }
 
-    /** Only explicit one-at-a-time confirmation can use the verified platform.
-     * Keep the weak-shop flag for history, automatic posting and batch saving. */
-    fun requiresQueue(draft:AutoDraftEntity):Boolean =
-        needsIndividualReview(draft) && !canConfirmPlatform(draft)
+    // A noisy long wallet label must not match its shorter prefix (e.g. 零钱通 -> 零钱).
+    // For the new single-review path only accept an exact, known wallet binding.
+    fun accountNeedsSelection(draft:AutoDraftEntity, e:ReceiptEvidence.Assessment, proof:MerchantConsensus.Proof?):Boolean {
+        if (draft.accountId.isNullOrBlank() && kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(draft.originPackage)) return true
+        if (draft.originPackage!=kapi.core.auto.WechatPaymentResult.PACKAGE || draft.direction!="EXPENSE" ||
+            !e.detail || e.completion || draft.currencyConversionJson!=null || e.merchantProof==null) return false
+        val method=e.fact(ReceiptEvidence.Field.ACCOUNT).value?.filterNot(Char::isWhitespace)
+        if (method!=null && WechatMerchantLayout.unclearWallet(method)) return true
+        if (proof!=null && draft.accountId.isNullOrBlank()) return true
+        if (proof==null || WechatMerchantLayout.read(e.text.lines(),draft.merchant.orEmpty()).kind==
+            WechatMerchantLayout.Kind.PROFILE) return false
+        if (kapi.core.auto.SubWallet.platformAccount(method)!="A4") return true
+        val id=if (kapi.core.sync.SyncNamespace.isFamilyId(draft.ledgerId))
+            draft.ledgerId.substringBeforeLast(':')+":A4" else "A4"
+        return id!=draft.accountId
+    }
 
-    private val orderCell=Regex("""[|丨｜]?商户单号[:：]?([A-Za-z0-9_-]{12,80})""")
+    fun requiresQueue(draft:AutoDraftEntity):Boolean = DraftReview(draft).requiresQueue
+
+    fun requiresQueue(review: DraftReview):Boolean {
+        val draft = review.draft
+        if (ReceiptEvidence.STATUS_REVIEW_TAG in draft.rawText.orEmpty()) return true
+        if (!needsIndividualReview(draft))
+            return draft.originPackage==kapi.core.auto.WechatPaymentResult.PACKAGE &&
+                draft.rawText?.contains("零")==true &&
+                ReceiptEvidence.Field.ACCOUNT in review.assessment?.reviewFields.orEmpty()
+        // Only a corroborated merchant can skip the queue, never a guessed account.
+        if (draft.originPackage!=kapi.core.auto.WechatPaymentResult.PACKAGE) return true
+        val proof=review.manualProof ?: return true
+        return accountNeedsSelection(draft,review.evidence,proof)
+    }
+
+    // The draft, evidence, dispute marker and history stay intact. Only an
+    // explicit single confirmation gets this narrower view of the evidence.
+    fun merchantNeedsCheck(draft:AutoDraftEntity):Boolean =
+        merchantDisputed(draft) && manualProof(draft)==null
+
+    fun categoryText(draft:AutoDraftEntity, discardMerchantEvidence:Boolean=false):String? =
+        categoryText(DraftReview(draft), discardMerchantEvidence)
+
+    fun categoryText(review:DraftReview, discardMerchantEvidence:Boolean=false):String? {
+        val draft = review.draft
+        val text = draft.rawText ?: return null
+        if (discardMerchantEvidence) return if (WechatMerchantLayout.storedValue(text))
+            "商品 "+kapi.core.auto.NoteComposer.productText(text) else null
+        return if (merchantDisputed(draft) && review.manualProof!=null)
+            MerchantConsensus.withoutReview(text) else text
+    }
+
     private val paymentKey=Regex("""WECHAT_TXN:4[0-9]{26,27}""")
     private val signedPrice=Regex("""[-−]\s*[¥￥]?\s*\d+(?:,\d{3})*(?:\.\d{1,2})?""")
-    private fun canConfirmPlatform(draft:AutoDraftEntity):Boolean {
-        if(draft.originPackage!=kapi.core.auto.WechatPaymentResult.PACKAGE ||
+    fun manualProof(draft: AutoDraftEntity, evaluated: ReceiptEvidence.Assessment?=null): MerchantConsensus.Proof? =
+        checkedProof(draft) { evaluated ?: ReceiptEvidence.evaluate(draft.originPackage,draft.rawText.orEmpty(),draft.createdAt) }
+
+    fun checkedProof(draft: AutoDraftEntity, evidence: () -> ReceiptEvidence.Assessment): MerchantConsensus.Proof? {
+        if (draft.originPackage!=kapi.core.auto.WechatPaymentResult.PACKAGE ||
             draft.source!="A11Y" || draft.direction!="EXPENSE" || draft.amountMinor<=0 ||
-            draft.accountId.isNullOrBlank() || draft.currencyConversionJson!=null || draft.likelyDuplicateOf!=null ||
-            draft.sources.split(',').map(String::trim).toSet()!=setOf("A11Y",WEAK_MERCHANT))return false
-        val name=draft.merchant ?: return false
-        if(kapi.core.auto.MerchantName.platform(name)==null)return false
-        val raw=draft.rawText ?: return false
-        if(AutoCapturePipeline.RAW_SEPARATOR in raw || merchantDisputed(draft) ||
-            kapi.core.auto.PaymentLink.needsReview(raw) || kapi.core.auto.ReceiptSettlement.problem(raw)!=null)return false
-        val e=ReceiptEvidence.evaluate(draft.originPackage,raw,draft.createdAt)
-        if(!e.strictDetailProof || e.verdict!=ReceiptEvidence.Verdict.READY || !e.detail || e.completion ||
-            e.merchantProof?.grade!=kapi.core.auto.MerchantConsensus.Grade.WEAK ||
+            draft.currencyConversionJson!=null || draft.likelyDuplicateOf!=null) return null
+        val name=draft.merchant ?: return null
+        val raw=draft.rawText ?: return null
+        val disputed=merchantDisputed(draft)
+        val marker=if (disputed) DISPUTED_MERCHANT else WEAK_MERCHANT
+        if (draft.sources.split(',').map(String::trim).toSet()!=setOf("A11Y",marker) ||
+            AutoCapturePipeline.RAW_SEPARATOR in raw || kapi.core.auto.PaymentLink.needsReview(raw) ||
+            kapi.core.auto.ReceiptSettlement.problem(raw)!=null ||
+            (disputed && !raw.endsWith("\n"+MerchantConsensus.OCR_REVIEW))) return null
+        val e=evidence()
+        val time=e.time ?: return null
+        val key=e.identity?.provider ?: return null
+        if (!e.strictDetailProof || !e.detail || e.completion || !e.canPrompt ||
+            e.merchantProof?.grade!=MerchantConsensus.Grade.WEAK ||
             e.fact(ReceiptEvidence.Field.MERCHANT).value!=name || e.parsed?.best?.amountMinor!=draft.amountMinor ||
-            e.identity?.direction!="EXPENSE" || !paymentKey.matches(e.identity?.provider.orEmpty()) ||
+            e.identity?.direction!="EXPENSE" || !paymentKey.matches(key) ||
             e.fact(ReceiptEvidence.Field.CURRENCY).confidence!=ReceiptEvidence.Confidence.VERIFIED ||
             e.fact(ReceiptEvidence.Field.ORIGINAL_AMOUNT).value!=null ||
             e.fact(ReceiptEvidence.Field.ACCOUNT).confidence!=ReceiptEvidence.Confidence.VERIFIED ||
-            e.time?.source!="PAYMENT" || e.time?.precision!="SECOND" || e.time?.selectedAt!=draft.occurredAt)return false
+            time.source!="PAYMENT" || time.precision!="SECOND" || time.selectedAt!=draft.occurredAt || time.requiresReview) return null
         val lines=e.text.lines()
-        val at=lines.indices.singleOrNull { signedPrice.matches(lines[it]) } ?: return false
-        if(at !in 2..14 || lines[at-1]!="交易详情" || lines.getOrNull(at+1)!=name ||
+        val layout=WechatMerchantLayout.read(lines,name)
+        if(layout.kind==WechatMerchantLayout.Kind.PROFILE) {
+            if (disputed || e.verdict!=ReceiptEvidence.Verdict.READY ||
+                kapi.core.auto.MerchantName.platform(name)==null || !profileMatches(lines,name,layout.amountRow)) return null
+            return MerchantConsensus.Proof(MerchantConsensus.Grade.CORROBORATED,"商户页与订单号吻合，按平台名称记录",true)
+        }
+        // A link to a deleted transaction says nothing about the merchant.
+        // Only relax the merchant check for a direct receipt bound to this
+        // ledger and full provider number. Preview rechecks the row in Room.
+        if (draft.restoreTxnId!=null && (draft.restoreTxnId.isBlank() || !disputed ||
+                layout.kind!=WechatMerchantLayout.Kind.DIRECT ||
+                draft.fingerprint!=kapi.ledger.data.LedgerDedupe.cacheKey(draft.ledgerId,key))) return null
+        if (kapi.core.auto.WalletOcrPolicy.shortWechatNumber(key) ||
+            kapi.core.auto.PaymentId.authoritative(raw)?.key!=key ||
+            if (disputed) layout.kind!=WechatMerchantLayout.Kind.DIRECT ||
+                e.reviewFields!=setOf(ReceiptEvidence.Field.MERCHANT)
+            else layout.kind!=WechatMerchantLayout.Kind.PLATFORM || e.verdict!=ReceiptEvidence.Verdict.READY) return null
+        return WechatMerchantLayout.corroboration(e,name,layout)
+    }
+
+    private fun profileMatches(lines:List<String>,name:String,at:Int):Boolean {
+        if(at !in 2..14 || !signedPrice.matches(lines[at]) ||
             lines.getOrNull(at+2)?.startsWith("当前状态")!=true)return false
-        // An old generated 商户全称 label is neither another vote nor a shop.
-        // Only its exact navigation copy can be disregarded here.
         val profile=lines.take(at-1)
         if(profile.none { it==name || it.startsWith("$name ") } ||
             profile.none { "小程序" in it } || profile.none { "喜欢" in it })return false
@@ -68,16 +141,7 @@ internal object CaptureEntryPolicy {
             if(row.startsWith("商户全称") && (i>1 || !kapi.core.auto.MerchantName.isDetailNavigationRow(
                     row.removePrefix("商户全称").trimStart(' ',':','：'))))return false
         }
-        // Compare the two complete wrapped references. Neither identifies a payment.
-        val product=lines.indices.singleOrNull {lines[it].startsWith("商品")} ?: return false
-        val end=(product+1 until lines.size).firstOrNull {lines[it].startsWith("收单机构") ||
-            lines[it].startsWith("支付方式") || lines[it].startsWith("付款方式")} ?: return false
-        val order=(end until lines.size).singleOrNull {lines[it].startsWith("商户单号")} ?: return false
-        if(product<=at+2 || end-product>4)return false
-        fun ref(cell:String)=orderCell.matchEntire(cell.filterNot(Char::isWhitespace))?.groupValues?.get(1)
-        val item=ref(lines.subList(product,end).joinToString("").removePrefix("商品").trimStart(' ',':','：')) ?: return false
-        val rest=lines.drop(order+1).take(2).takeWhile { row->row.isNotEmpty() && row.all {it.isDigit() || it in 'a'..'z' || it in 'A'..'Z'} }
-        return item.any(Char::isDigit) && ref(lines[order]+rest.joinToString(""))==item
+        return WechatMerchantLayout.repeatedOrderReference(lines,at)!=null
     }
 
     fun needsIndividualReview(draft: AutoDraftEntity): Boolean =

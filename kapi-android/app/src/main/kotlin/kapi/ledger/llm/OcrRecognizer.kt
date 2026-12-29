@@ -88,21 +88,31 @@ object OcrRecognizer {
     }
 
     // Accessed under engineLock only. A missing ABI/model falls back to the existing reader.
-    private var lineReader:ReceiptLineReader?=null
+    private var lineReader:ReceiptLineCascade?=null
     private var unavailable=false
-    private suspend fun secondReader(bitmap:Bitmap,ocr:OcrText):OcrText {
+    // A blank WeChat WebView leaves one probe interval to load Tiny. Never
+    // displace a warm Small model, request another frame or retain a second model.
+    internal suspend fun prepareLineReader() {
+        if(engineLock.isLocked || !kapi.ledger.privacy.PrivacyAccess.allowed)return
+        try {
+            withEngine {
+                if(!unavailable && lineReader==null && kapi.ledger.privacy.PrivacyAccess.allowed)
+                    lineReader=ReceiptLineCascade().also { it.prepareTiny() }
+            }
+        } catch(e:CancellationException) {throw e}
+        catch(_:LinkageError) { /* Optional. A real read still has its normal fallback. */ }
+        catch(_:Exception) { /* Retry on the first eligible crop. */ }
+    }
+    private suspend fun secondReader(bitmap:Bitmap,ocr:OcrText,frame:MerchantRetry.Frame):OcrText {
         if(unavailable || !kapi.ledger.privacy.PrivacyAccess.allowed)return ocr
         return try {
-            WalletLineRefinement.refine(bitmap,ocr) {
-                lineReader ?: try {ReceiptLineReader.open().also {lineReader=it}}
-                catch(e:Exception) {
-                    if(e !is CancellationException && kapi.ledger.privacy.PrivacyAccess.allowed)unavailable=true
-                    throw e
-                }
+            WalletLineRefinement.refine(bitmap,ocr,frame) {
+                lineReader ?: ReceiptLineCascade().also {lineReader=it}
             }
         } catch(e:CancellationException){throw e}
         catch(e:LinkageError){unavailable=true;ocr}
         catch(e:Exception){Log.w(TAG,"本地复核跳过 "+e.javaClass.simpleName);ocr}
+        finally {lineReader?.finishFrame()}
     }
     private fun closeEngines() {
         try {lineReader?.close()} catch(_:Exception){} finally {lineReader=null}
@@ -343,10 +353,11 @@ object OcrRecognizer {
         // model's edge used to irreversibly discard detail before re-reading it.
         val bitmap=decodeScaled(context,uri,3200)
         try {
-            val first=billResult(recognizeReceiptBitmap(bitmap))
+            val frame=MerchantRetry.Frame()
+            val first=billResult(recognizeReceiptBitmap(bitmap,frame=frame))
             if(!kapi.core.llm.ScreenshotBillParser.needsRefinement(first.parsed,first.ocr.text) ||
                 maxOf(bitmap.width,bitmap.height)<=2400)return@withContext first
-            val high=try {billResult(recognizeReceiptBitmap(bitmap,3200))}
+            val high=try {billResult(recognizeReceiptBitmap(bitmap,3200,frame))}
                 catch(e:CancellationException){throw e} catch(_:OcrFailed){return@withContext first}
             // Never select a nicer-looking second pass with different money,
             // direction, currency or transaction identity.
@@ -359,11 +370,11 @@ object OcrRecognizer {
     }
 
     /** Shared pixel/field path for selected screenshots and automatic captures. */
-    internal suspend fun recognizeReceiptBitmap(bitmap:Bitmap,maxEdge:Int=2400):OcrText =
-        recognizeReadable(bitmap,refineBillNames=true,maxEdge=maxEdge,refineReceiptFields=true)
+    internal suspend fun recognizeReceiptBitmap(bitmap:Bitmap,maxEdge:Int=2400,frame:MerchantRetry.Frame=MerchantRetry.Frame()):OcrText =
+        recognizeReadable(bitmap,refineBillNames=true,maxEdge=maxEdge,refineReceiptFields=true,frame=frame)
 
     /** Normalize mostly-dark backgrounds, magnify small text, then restore original coordinates. */
-    private suspend fun recognizeReadable(bitmap: Bitmap,refineBillNames:Boolean=false,maxEdge:Int=2400,refineReceiptFields:Boolean=false):OcrText {
+    private suspend fun recognizeReadable(bitmap: Bitmap,refineBillNames:Boolean=false,maxEdge:Int=2400,refineReceiptFields:Boolean=false,frame:MerchantRetry.Frame?=null):OcrText {
         var dark=0
         for(y in 0..6)for(x in 0..6) {
             val pixel=bitmap.getPixel((bitmap.width-1)*x/6,(bitmap.height-1)*y/6)
@@ -380,7 +391,7 @@ object OcrRecognizer {
                 val full=recognizeBitmap(pixels,maxEdge,refineNumbers=refineReceiptFields,refineBillNames=refineBillNames)
                 return if(refineReceiptFields) {
                     val cells=refineWalletFields(pixels,full)
-                    withContext(Dispatchers.Default) {withEngine {secondReader(pixels,cells)}}
+                    withContext(Dispatchers.Default) {withEngine {secondReader(pixels,cells,requireNotNull(frame))}}
                 } else full
             }
             val ratio=if(light.width<700)minOf(2f,maxEdge.toFloat()/maxOf(light.width,light.height)) else 1f

@@ -6,6 +6,8 @@ import android.os.Build
 import android.view.Display
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
+import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kapi.ledger.llm.OcrRecognizer
@@ -34,42 +36,60 @@ internal object CommerceScreenReader {
 
     // One stalled initial window callback should not consume the full slow-device retry.
     internal const val FIRST_WINDOW_TIMEOUT_MS = 650L
+    // Window only. One bounded retry still waits for the global capture slot.
+    internal const val ALIPAY_FIRST_WINDOW_MS = 450L
     suspend fun windowFrame(service: AccessibilityService, window: Int, timeoutMs:Long=3_000L): Capture {
         if (!captureAllowed(service)) return Capture(error = -31)
         if (Build.VERSION.SDK_INT < 30) return Capture(error = -30)
+        val start=SystemClock.elapsedRealtime()
         val root=service.windows.firstOrNull {it.id==window}?.root ?: service.rootInActiveWindow
         if(containsPassword(root))return Capture(error=SENSITIVE_INPUT)
         var delivered:Capture?=null
         return try {
-            val complete=withTimeoutOrNull(timeoutMs) {
-                delivered=suspendCancellableCoroutine<Capture> { continuation ->
-                    val callback = object : AccessibilityService.TakeScreenshotCallback {
-                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                            val buffer = result.hardwareBuffer
-                            if (!continuation.isActive) { buffer.close(); return }
-                            val bitmap = try { Bitmap.wrapHardwareBuffer(buffer, result.colorSpace) }
-                                finally { buffer.close() }
-                            if (continuation.isActive && captureAllowed(service)) continuation.resume(Capture(bitmap), onCancellation = { _, value, _ -> value.bitmap?.recycle() }) else { bitmap?.recycle(); if (continuation.isActive) continuation.resume(Capture(error = -31)) }
+            // The framework deadline must not include the serial reader queue.
+            // Only the completion flag crosses the dispatcher boundary. Until
+            // the caller resumes this function owns any delivered pixels.
+            var requestedAt=0L
+            var callbackAt=0L
+            var completedAt=0L
+            val complete=withContext(Dispatchers.IO) {
+                requestedAt=SystemClock.elapsedRealtime()
+                withTimeoutOrNull(timeoutMs) {
+                    delivered=suspendCancellableCoroutine<Capture> { continuation ->
+                        val callback = object : AccessibilityService.TakeScreenshotCallback {
+                            override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                                callbackAt=SystemClock.elapsedRealtime()
+                                val buffer = result.hardwareBuffer
+                                if (!continuation.isActive) { buffer.close(); return }
+                                val bitmap = try { Bitmap.wrapHardwareBuffer(buffer, result.colorSpace) }
+                                    finally { buffer.close() }
+                                if (continuation.isActive && captureAllowed(service)) continuation.resume(Capture(bitmap), onCancellation = { _, value, _ -> value.bitmap?.recycle() }) else { bitmap?.recycle(); if (continuation.isActive) continuation.resume(Capture(error = -31)) }
+                            }
+                            override fun onFailure(errorCode: Int) {
+                                callbackAt=SystemClock.elapsedRealtime()
+                                if (continuation.isActive) continuation.resume(Capture(error = errorCode))
+                            }
                         }
-                        override fun onFailure(errorCode: Int) {
-                            if (continuation.isActive) continuation.resume(Capture(error = errorCode))
+                        try {
+                            if (!captureAllowed(service)) {
+                                continuation.resume(Capture(error = -31))
+                                return@suspendCancellableCoroutine
+                            }
+                            if (Build.VERSION.SDK_INT >= 34) service.takeScreenshotOfWindow(window, Dispatchers.IO.asExecutor(), callback)
+                            else service.takeScreenshot(Display.DEFAULT_DISPLAY, Dispatchers.IO.asExecutor(), callback)
+                        } catch (_: SecurityException) {
+                            if (continuation.isActive) continuation.resume(Capture(error = -1))
+                        } catch (_: IllegalStateException) {
+                            if (continuation.isActive) continuation.resume(Capture(error = -2))
                         }
                     }
-                    try {
-                    if (!captureAllowed(service)) {
-                        continuation.resume(Capture(error = -31))
-                        return@suspendCancellableCoroutine
-                    }
-                        if (Build.VERSION.SDK_INT >= 34) service.takeScreenshotOfWindow(window, Dispatchers.IO.asExecutor(), callback)
-                        else service.takeScreenshot(Display.DEFAULT_DISPLAY, Dispatchers.IO.asExecutor(), callback)
-                    } catch (_: SecurityException) {
-                        if (continuation.isActive) continuation.resume(Capture(error = -1))
-                    } catch (_: IllegalStateException) {
-                        if (continuation.isActive) continuation.resume(Capture(error = -2))
-                    }
-                }
-                true
+                    true
+                }.also { completedAt=SystemClock.elapsedRealtime() }
             }
+            val callbackMs=if(complete==true && callbackAt>0L) callbackAt-requestedAt else -1L
+            kapi.ledger.diagnostics.DiagnosticLog.d("WalletOcr",
+                "window-frame preflightMs=${requestedAt-start} callbackMs=$callbackMs " +
+                "waitMs=${completedAt-requestedAt} resumeMs=${SystemClock.elapsedRealtime()-completedAt}")
             if(complete==true) requireNotNull(delivered).also {delivered=null}
             else Capture(error = CAPTURE_TIMEOUT)
         } finally {
@@ -84,6 +104,7 @@ internal object CommerceScreenReader {
         val pixels = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
         return try {
             // Scope disagreement to this bitmap only, across all resolutions and fallbacks.
+            val frame=kapi.ledger.llm.MerchantRetry.Frame()
             var disputed=false
             fun carry(text:String)=kapi.core.auto.MerchantConsensus.carryReview(text,disputed)
             fun rows(result:OcrRecognizer.OcrText):String {
@@ -100,7 +121,7 @@ internal object CommerceScreenReader {
             var compact:String?=null
             suspend fun compactRead():String {
                 compact?.let { return carry(it) }
-                val text=try { rows(OcrRecognizer.recognizeReceiptBitmap(pixels,1920)) }
+                val text=try { rows(OcrRecognizer.recognizeReceiptBitmap(pixels,1920,frame)) }
                     catch(e:OcrRecognizer.OcrFailed) { if(e.noText) "" else throw e }
                 compact=text
                 return text
@@ -112,6 +133,9 @@ internal object CommerceScreenReader {
             if(checks?.pkg==kapi.core.auto.WechatPaymentResult.PACKAGE && pixels.height>2400 &&
                 pixels.width>=1080 && pixels.height<=pixels.width*2.4) {
                 val quick=compactRead()
+                // The outer reader still requires two independent negative frames.
+                if(kapi.core.auto.WalletOcrPolicy.isClearWechatStatement(checks.pkg,quick))return quick
+                if(WalletReadPass.isClearRefund(quick,checks))return quick
                 val receipt=checks.acceptedText(quick)
                 if(receipt!=null) {
                     val proof=checks.evidence(receipt)
@@ -120,25 +144,38 @@ internal object CommerceScreenReader {
                         !kapi.core.auto.WalletOcrPolicy.shortWechatNumber(proof.identity?.provider) &&
                         proof.fact(kapi.core.auto.ReceiptEvidence.Field.ACCOUNT).confidence==kapi.core.auto.ReceiptEvidence.Confidence.VERIFIED &&
                         proof.fact(kapi.core.auto.ReceiptEvidence.Field.PAID_AMOUNT).confidence==kapi.core.auto.ReceiptEvidence.Confidence.VERIFIED) {
-                        if(proof.merchantProof?.retry!=true || WalletReadPass.onlyOrderReference(proof)) {
-                            kapi.ledger.diagnostics.DiagnosticLog.d("WalletOcr",
-                                if(proof.merchantProof?.retry==true) "source=ORDER_REFERENCE_ONLY" else "source=VERIFIED_DETAIL")
+                        val source=when {
+                            WalletReadPass.needsOriginalCells(proof) -> {
+                                kapi.ledger.diagnostics.DiagnosticLog.d("WalletOcr","stage=RECHECK_CELLS")
+                                null
+                            }
+                            proof.merchantProof?.retry!=true -> "VERIFIED_DETAIL"
+                            WalletReadPass.corroboratedDetail(proof) -> "CORROBORATED_DETAIL"
+                            WalletReadPass.onlyOrderReference(proof) -> "ORDER_REFERENCE_ONLY"
+                            else -> null
+                        }
+                        if(source!=null) {
+                            kapi.ledger.diagnostics.DiagnosticLog.d("WalletOcr","source=$source")
                             return quick
                         }
                     }
                 }
             }
             val first=try {
-                rows(OcrRecognizer.recognizeReceiptBitmap(pixels))
+                rows(OcrRecognizer.recognizeReceiptBitmap(pixels,frame=frame))
             }
                 catch(e:OcrRecognizer.OcrFailed) {if(e.noText)return "" else throw e}
             val longest=maxOf(pixels.width,pixels.height)
             val edge=if(checks!=null && longest>2400)kapi.core.auto.WalletOcrPolicy.alternateEdge(first,checks) else null
             if(edge!=null && checks!=null) {
-                val alternate=try {rows(OcrRecognizer.recognizeReceiptBitmap(pixels,edge))}
+                val alternate=try {rows(OcrRecognizer.recognizeReceiptBitmap(pixels,edge,frame))}
                     catch(e:OcrRecognizer.OcrFailed) {""}
                 kapi.core.auto.WalletOcrPolicy.shopRead(first,alternate,checks)?.let {return carry(it)}
                 if(edge==3200 && checks.acceptedText(first)!=null)return carry(first)
+            }
+            if(compact!=null && checks!=null && WalletReadPass.keepDisputedDetail(first,checks)) {
+                kapi.ledger.diagnostics.DiagnosticLog.d("WalletOcr","source=RETAIN_DISPUTE")
+                return first
             }
             val retryMerchant=checks?.evidence(first)?.merchantProof?.retry==true
             if((longest>2400 || retryMerchant && longest>=1600) && kapi.core.auto.WalletOcrPolicy.needsSharperRead(first,checks)) {
@@ -146,7 +183,7 @@ internal object CommerceScreenReader {
                     val alternate=compactRead()
                     if(kapi.core.auto.WalletOcrPolicy.verifiedStatusRead(checks,first,alternate))return alternate
                 }
-                val high=try {rows(OcrRecognizer.recognizeReceiptBitmap(pixels,if(longest>2400)3200 else longest*4/5))}
+                val high=try {rows(OcrRecognizer.recognizeReceiptBitmap(pixels,if(longest>2400)3200 else longest*4/5,frame))}
                     catch(e:OcrRecognizer.OcrFailed) {return carry(first)}
                 carry(kapi.core.auto.WalletOcrPolicy.clearerRead(first,high,checks))
             } else carry(first)

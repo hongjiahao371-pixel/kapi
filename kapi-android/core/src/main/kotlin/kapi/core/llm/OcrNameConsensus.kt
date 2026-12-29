@@ -16,6 +16,24 @@ object OcrNameConsensus {
         val changed=a.indices.singleOrNull { a[it]!=b[it] } ?: return false
         return a[changed] in '一'..'鿿' && b[changed] in '一'..'鿿'
     }
+    // Only remove one duplicated glyph in the platform label, never in a name.
+    private val refundDash=Regex("""[－−—–‐﹣]退款$""")
+    fun refundLabel(raw:String):String = ReceiptOcrScript.normalize(raw).filterNot(Char::isWhitespace)
+        .replace(refundDash,"-退款")
+    private fun refundCandidate(raw:String):String? {
+        val original=refundLabel(raw)
+        if(original.length !in 9..50 || !original.endsWith("-退款"))return null
+        val prefix=original.dropLast(8)
+        if(prefix.isEmpty() || kapi.core.auto.MerchantName.platform(prefix)==null || prefix.endsWith("平台商户"))return null
+        val expected=prefix+"平台商户-退款"
+        return expected.takeIf { (prefix.length until prefix.length+4).any { i ->
+            original[i]==original[i+1] && original.removeRange(i,i+1)==expected
+        } }
+    }
+    fun needsRefundVote(raw:String)=refundCandidate(raw)!=null
+    fun refundTitle(original:String,first:String,second:String):String? =
+        refundCandidate(original)?.takeIf { it==refundLabel(first) && it==refundLabel(second) }
+
     private fun unsafeReplacement(value:String)=kapi.core.auto.MerchantName.isInterfaceLabel(value) ||
         kapi.core.auto.MerchantName.isMetadataRow(value) || kapi.core.auto.MerchantName.isFundingValue(value) ||
         kapi.core.auto.PaymentGate.isSettledStatusLine(value) || value.any {it in "*＊…"}

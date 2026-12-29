@@ -65,7 +65,7 @@ internal class WalletFrameOcr(
                     else -> {
                         val pixels=requireNotNull(owned);owned=null
                         val visitEpoch=epoch
-                        val task=scope.async(start=CoroutineStart.LAZY) {
+                        val task=scope.async(Dispatchers.Default,start=CoroutineStart.LAZY) {
                             val text=recognize?.invoke(pixels) ?: CommerceScreenReader.walletText(pixels,checks)
                             currentCoroutineContext().ensureActive()
                             if(retain?.invoke(pkg,text) ?: (checks.acceptedText(text)!=null)) synchronized(guard) {

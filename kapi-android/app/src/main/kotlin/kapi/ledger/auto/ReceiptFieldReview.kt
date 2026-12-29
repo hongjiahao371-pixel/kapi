@@ -39,6 +39,9 @@ internal object ReceiptFieldReview {
         if(original.source in setOf("A11Y","OCR","LOCAL_FALLBACK") &&
             (key!=null || (original.externalKey.isNullOrBlank() && kapi.core.auto.PaymentId.extract(evidence.text)==null)) &&
             kapi.core.auto.MerchantConsensus.corroboratedStoreUpdate(original.merchant,original.note,evidence))return name
+        if(original.source in setOf("A11Y","OCR","LOCAL_FALLBACK","LLM") &&
+            (key!=null || original.externalKey.isNullOrBlank() && kapi.core.auto.PaymentId.extract(evidence.text)==null) &&
+            kapi.core.auto.MerchantConsensus.damagedCompanyUpdate(original.merchant,evidence,original.note))return name
         if(key==null)return null
         if(!store && (evidence.verdict!=ReceiptEvidence.Verdict.READY ||
             merchant.confidence!=ReceiptEvidence.Confidence.VERIFIED ||
@@ -60,8 +63,11 @@ internal object ReceiptFieldReview {
     private val creationLabel = Regex("""^(?:交易)?创建时间(?:[ :：]+(.+))?$""")
     private val fullDateTime = Regex("""^\d{4}[-/.年]\s*\d{1,2}[-/.月]\s*\d{1,2}日?[ T]+\d{1,2}[:：]\d{2}(?:[:：]\d{2})?$""")
 
-    fun forManualConfirmation(draft: AutoDraftEntity): ManualReview {
-        val receipt = assessment(draft)
+    fun forManualConfirmation(draft: AutoDraftEntity): ManualReview = DraftReview(draft).manualConfirmation
+
+    fun forManualConfirmation(review: DraftReview): ManualReview {
+        val draft = review.draft
+        val receipt = review.assessment
         val creationTime = receipt?.let { completeAlipayCreationTime(draft, it) }
         val raw = draft.rawText.orEmpty()
         val hasUnconfirmedCreationTime = draft.originPackage == AlipayPaymentResult.PACKAGE &&
@@ -97,18 +103,29 @@ internal object ReceiptFieldReview {
         return time.takeIf { visible.source == "CREATION" && !visible.requiresReview && visible.selectedAt == time.selectedAt }
     }
 
-    fun assessment(draft:AutoDraftEntity):ReceiptEvidence.Assessment? {
+    fun assessment(draft:AutoDraftEntity):ReceiptEvidence.Assessment? = DraftReview(draft).assessment
+
+    fun assessment(review: DraftReview):ReceiptEvidence.Assessment? {
+        val draft = review.draft
         if(draft.originPackage !in WalletOcrPolicy.packages)return null
-        val text=draft.rawText.orEmpty().substringBefore("\n———\n")
-        val e=ReceiptEvidence.evaluate(draft.originPackage,text,draft.createdAt)
+        val e=review.evidence
         if(!e.canPrompt)return null
         val selections=draft.sources.split(',').map(String::trim)
         // Later, clearer reads cannot silently confirm a disputed merchant. The cached
         // text may predate the dispute or be truncated, so also consult the draft tag.
+        val proof = if (CaptureEntryPolicy.needsIndividualReview(draft))
+            review.manualProof else null
+        // Full merchant evidence is only used by one-at-a-time review. Keep
+        // needsIndividualReview true for both automatic and batch entry.
+        val checkAccount = CaptureEntryPolicy.accountNeedsSelection(draft,e,proof)
+        if (proof != null) return e.copy(merchantProof=proof,
+            reviewFields=if (checkAccount) setOf(ReceiptEvidence.Field.ACCOUNT) else emptySet(),
+            verdict=if(checkAccount) ReceiptEvidence.Verdict.REVIEW else ReceiptEvidence.Verdict.READY)
         val needsMerchantCheck=CaptureEntryPolicy.merchantDisputed(draft) ||
             (ReceiptEvidence.Field.MERCHANT in e.reviewFields && e.merchantProof?.retry==true)
         val fields=if(needsMerchantCheck)e.reviewFields+ReceiptEvidence.Field.MERCHANT else e.reviewFields
-        val pending=fields.filterNot {field->
+        val required=if(checkAccount) fields+ReceiptEvidence.Field.ACCOUNT else fields
+        val pending=required.filterNot {field->
             (field==ReceiptEvidence.Field.CURRENCY && draft.currencyConversionJson!=null) ||
                 (field==ReceiptEvidence.Field.MERCHANT && !draft.merchant.isNullOrBlank() &&
                     !MerchantName.isInterfaceLabel(draft.merchant) &&

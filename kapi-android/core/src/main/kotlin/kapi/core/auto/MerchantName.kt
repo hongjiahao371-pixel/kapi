@@ -33,7 +33,7 @@ object MerchantName {
     fun isInterfaceLabel(value: String?): Boolean {
         val v=value?.trim()?.trimEnd(':','：') ?: return false
         val tokens=v.split(tokenBreak).filter(String::isNotEmpty)
-        return WechatQrCounterparty.isLabel(v) || v in chrome || isDetailNavigationRow(v) || card.matches(v) || v in ScreenFields.FIELD_LABELS ||
+        return WechatQrCounterparty.isLabel(v) || v in chrome || isFundingValue(v) || isDetailNavigationRow(v) || card.matches(v) || v in ScreenFields.FIELD_LABELS ||
             (tokens.size>1 && tokens.all {it in chrome})
     }
     private val formattedMetadata = Regex("""^(?:商品(?:说明|名称|详情)?|收单机构|清算机构|经营者|支付服务商|支付渠道|受理机构|付款方备注|收款方备注|付款方式|支付方式|收款方式|退款方式|交易类型|交易类别|当前状态|退款状态|订单编号|商家订单号|备注)[:：\s]+.+$""")
@@ -48,7 +48,10 @@ object MerchantName {
     fun platform(value:String?):String? = value?.trim()?.removeSuffix("平台商户")?.let(platformNames::get)
     private val funding = setOf("零钱", "零钱通", "余额", "余额宝", "花呗", "支付宝余额", "账户余额")
     private val fundingCard = Regex("""^.{1,40}(?:银行|信用社|储蓄卡|借记卡|信用卡|银行卡).{0,24}[（(]\d{4}[）)](?:\s.*)?$""")
-    fun isFundingValue(value: String): Boolean = value in funding || fundingCard.matches(value)
+    fun isFundingValue(value: String): Boolean {
+        val label=value.filterNot(Char::isWhitespace)
+        return label in funding || label=="微信零钱通" || label=="微信零钱" || fundingCard.matches(value)
+    }
 
     fun isMetadataRow(value: String): Boolean {
         val text=value.trim()

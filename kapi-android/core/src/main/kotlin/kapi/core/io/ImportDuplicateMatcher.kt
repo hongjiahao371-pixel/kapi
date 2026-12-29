@@ -1,5 +1,7 @@
 package kapi.core.io
 
+import kapi.core.auto.SubWallet
+
 /** Weak evidence only: callers must offer review, never silently delete or merge a bill. */
 class ImportDuplicateMatcher(private val rows: List<TransferRow>) {
     enum class Reason(val label: String) {
@@ -90,9 +92,9 @@ class ImportDuplicateMatcher(private val rows: List<TransferRow>) {
         }
         private fun merchant(name: String?): String? = name?.trim()?.takeUnless { it.isEmpty() || it in generic }
             ?.lowercase()?.replace(Regex("[\\s\\p{P}\\p{S}]"), "")?.takeIf { it.isNotEmpty() }
-        private fun walletLabel(name: String?): String? = when (name?.trim()) {
-            "支付宝", "支付宝余额", "余额宝" -> "ALIPAY"
-            "微信", "微信支付", "微信零钱", "零钱" -> "WECHAT"
+        private fun walletLabel(name: String?): String? = when (SubWallet.platformAccount(name)) {
+            "A3" -> "ALIPAY"
+            "A4" -> "WECHAT"
             else -> null
         }
         private fun wallet(row: TransferRow): String? = when {

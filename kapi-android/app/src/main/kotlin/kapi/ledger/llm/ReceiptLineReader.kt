@@ -3,10 +3,11 @@ package kapi.ledger.llm
 import ai.onnxruntime.*
 import android.graphics.Bitmap
 import java.nio.FloatBuffer
+import java.nio.channels.FileChannel
 import kapi.ledger.privacy.PrivacyAccess
 import kotlin.math.roundToInt
 
-/** PP-OCRv4 recognition only. The caller owns layout, lifetime and serialization. */
+/** Single PP-OCR recognition session with the alphabet of the selected model. The caller owns layout, lifetime and serialization. */
 internal class ReceiptLineReader private constructor(private val env:OrtEnvironment, private val session:OrtSession) : AutoCloseable {
     private val alphabet=listOf("") + session.metadata.customMetadata.getValue("character").split('\n') + " "
     private val input=session.inputNames.single()
@@ -65,8 +66,18 @@ internal class ReceiptLineReader private constructor(private val env:OrtEnvironm
     }
     override fun close()=session.close()
     companion object {
-        fun open():ReceiptLineReader {
-            val model=checkNotNull(PrivacyAccess.receiptAssets()).open("ch_PP-OCRv4_rec_infer.onnx").use {it.readBytes()}
+        fun open(tiny:Boolean=false)=openAsset(if(tiny)"tiny" else "small")
+        fun openMedium()=openAsset("medium")
+
+        private fun openAsset(name:String):ReceiptLineReader {
+            val assets=checkNotNull(PrivacyAccess.receiptAssets())
+            // Map the signed APK entry directly. No 77 MB byte[] or extracted model on disk.
+            val model=assets.openFd("PP-OCRv6_rec_${name}.onnx").use { fd ->
+                fd.createInputStream().use { stream ->
+                    stream.channel.map(FileChannel.MapMode.READ_ONLY,fd.startOffset,fd.length)
+                }
+            }
+            PrivacyAccess.requireConsent()
             val env=OrtEnvironment.getEnvironment()
             val session=OrtSession.SessionOptions().use {
                 it.setIntraOpNumThreads(2);it.setInterOpNumThreads(1)

@@ -10,6 +10,7 @@ import kapi.core.llm.ScreenshotBillParser
  * Values are private evidence. Only enum names/counts belong in diagnostics. */
 object ReceiptEvidence {
     const val VERSION="receipt-evidence-20261222-r9"
+    const val STATUS_REVIEW_TAG = "支付状态文字待核对"
     const val AMOUNT_REVIEW_TAG = "证据金额待核对\n"
     enum class Field { PAID_AMOUNT, ORIGINAL_AMOUNT, CURRENCY, STATUS, MERCHANT, PAYMENT_TIME, PAYMENT_ID, ACCOUNT, DIRECTION }
     enum class Confidence { VERIFIED, REFERENCE, MISSING, UNVERIFIED, CONFLICT }
@@ -41,6 +42,12 @@ object ReceiptEvidence {
     private val negative=setOf("支付失败","付款失败","交易失败","待付款","等待付款","未支付","未付款","支付处理中","付款处理中","交易关闭","已关闭","已取消","取消支付","退款处理中","待收款")
     private val statusLabels=listOf("当前状态","交易状态","退款状态")
     private val methods=listOf("付款方式","支付方式","收款方式","退款方式")
+    private val adjacentLabels=ScreenFields.FIELD_LABELS+listOf("退款方式","交易号","微信支付交易单号","支付宝交易号","交易状态","付款时间")
+    // When OCR loses a payment-method value the neighbouring row can
+    // contain a label AND its value. Neither acquirer nor ID is an account.
+    private fun usableMethod(value:String)=ScreenFields.isUsableValue(value) &&
+        adjacentLabels.none { key -> value==key || value.startsWith(key) && value[key.length] in " :：" }
+
     private val signed=Regex("^[+\\-−]\\s*(?:[¥￥]\\s*)?(\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?)\\s*元?$")
     fun evaluate(pkg:String?,raw:String,now:Long=0):Assessment {
         val body=MerchantConsensus.withoutReview(raw)
@@ -90,7 +97,7 @@ object ReceiptEvidence {
         val bank=if(pkg==UnionPayReceipt.PACKAGE)UnionPayReceipt.read(text) else null
         val settled=partial || bank!=null || peer!=null || refund!=null || completed!=null || statuses.any(PaymentGate::isSettledStatusLine)
         fields[Field.STATUS]=Fact(statuses.firstOrNull(PaymentGate::isSettledStatusLine) ?: if(settled)"SETTLED" else statuses.firstOrNull(),
-            if(settled)Confidence.VERIFIED else if(statuses.isEmpty())Confidence.MISSING else Confidence.UNVERIFIED)
+            if(STATUS_REVIEW_TAG in lines)Confidence.UNVERIFIED else if(settled)Confidence.VERIFIED else if(statuses.isEmpty())Confidence.MISSING else Confidence.UNVERIFIED)
         val foreign=ForeignReceipt.review(text,now)
         val candidate=refund?.text ?: completed?.canonicalText ?: peer?.text ?: text
         val shape=PaymentShape.inspect(candidate.lines().map {PaymentShape.Node(it)})
@@ -158,7 +165,7 @@ object ReceiptEvidence {
         fields[Field.MERCHANT]=merchantEvidence.fact()
         fields[Field.PAYMENT_TIME]=Fact(time.selectedAt.takeIf {time.source in setOf("PAYMENT","REFUND") && !time.requiresReview}?.toString(),
             if(time.source in setOf("PAYMENT","REFUND") && !time.requiresReview)Confidence.VERIFIED else Confidence.UNVERIFIED,time.source)
-        val method=methods.firstNotNullOfOrNull {label->ScreenFields.valueNear(lines,label,order)}
+        val method=methods.firstNotNullOfOrNull {label->ScreenFields.valueNear(lines,label,order,::usableMethod)}
         fields[Field.ACCOUNT]=Fact(method,if(method!=null)Confidence.VERIFIED else Confidence.MISSING)
         if(foreign!=null && settled) {
             fields[Field.PAID_AMOUNT]=Fact(null,Confidence.UNVERIFIED)
@@ -206,7 +213,7 @@ object ReceiptEvidence {
         if(gate!=PaymentGate.Verdict.LooksLikePayment && !proof)return result(Verdict.REJECT,Reason.WRONG_PAGE,p,time,identity,detail,completed!=null)
         if(merchant==null && merchantEvidence.label!="个人交易")reviews+=Field.MERCHANT
         if(detail && fields[Field.PAYMENT_TIME]?.confidence!=Confidence.VERIFIED)reviews+=Field.PAYMENT_TIME
-        if(AlipayRefundReceipt.REVIEW in text)reviews+=Field.STATUS
+        if(AlipayRefundReceipt.REVIEW in text || STATUS_REVIEW_TAG in lines)reviews+=Field.STATUS
         return result(if(reviews.isEmpty())Verdict.READY else Verdict.REVIEW,
             if(reviews.isEmpty())Reason.COMPLETE else Reason.FIELDS_NEED_REVIEW,p,time,identity,detail,completed!=null,proof)
     }

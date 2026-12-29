@@ -177,9 +177,12 @@ internal object ReceiptLiveNotification {
     }
 
     /** Only presentation changes. Keep the full candidate on the draft for explicit review. */
-    internal fun reviewMerchant(draft: AutoDraftEntity): String {
+    internal fun reviewMerchant(draft: AutoDraftEntity): String = reviewMerchant(DraftReview(draft))
+
+    internal fun reviewMerchant(review: DraftReview): String {
+        val draft = review.draft
         val chosen = CaptureEntryPolicy.merchantChosen(draft)
-        if (!chosen && CaptureEntryPolicy.merchantDisputed(draft)) return "商户待核对"
+        if (!chosen && review.merchantNeedsCheck) return "商户待核对"
         if (draft.merchant.isNullOrBlank()) return peerTitle(draft) ?: "商户待核对"
         val name = draft.merchant?.trim()?.takeUnless {
             it.isEmpty() || it.any(Char::isISOControl) ||
@@ -188,25 +191,7 @@ internal object ReceiptLiveNotification {
         return name
     }
 
-    internal fun queueMessage(draft: AutoDraftEntity): String {
-        if (CaptureEntryPolicy.bankRefund(draft)) return "银行已处理，请核对实际到账时间和金额"
-        val duplicate = CaptureEntryPolicy.weakMatch(draft)
-        val checkName = !CaptureEntryPolicy.merchantChosen(draft) &&
-            (CaptureEntryPolicy.merchantDisputed(draft) || draft.sources.split(',').any {
-                it.trim() == CaptureEntryPolicy.WEAK_MERCHANT || it.trim() == CaptureEntryPolicy.HISTORY
-            })
-        val collection = draft.direction=="INCOME" && draft.originPackage==kapi.core.auto.AlipayPaymentResult.PACKAGE &&
-            draft.rawText.orEmpty().let { "收钱码收款" in it && "创建时间" in it && "收款方式" in it &&
-                "到账时间" !in it && "收款时间" !in it && "支付时间" !in it }
-        return when {
-            collection && duplicate -> "收钱码收入，请核对重复记录和到账时间"
-            collection -> "收钱码收入，仅有创建时间，请核对付款人和到账时间"
-            duplicate && checkName -> "发现相似账单，请核对商户和重复记录"
-            duplicate -> "发现相似账单，请核对是否重复"
-            checkName -> "请核对商户、金额和收支方向"
-            else -> "请逐笔核对金额和收支信息"
-        }
-    }
+    internal fun queueMessage(draft: AutoDraftEntity): String = ReceiptReviewHint.queue(draft).message
 
     internal fun queueIntent(context:Context,id:String,token:String):PendingIntent =
         PendingIntent.getActivity(context,0,Intent(context,kapi.ledger.ui.MainActivity::class.java)
@@ -225,7 +210,8 @@ internal object ReceiptLiveNotification {
             preview?.timeLabel == "识别时间" -> "识别时间 $time"
             else -> time
         }
-        val path = "分类：${category?.takeIf(String::isNotBlank) ?: "待核对"}"
+        val fallback = if (preview != null && preview.warning == null) "未分类" else "待核对"
+        val path = "分类：${category?.takeIf(String::isNotBlank) ?: fallback}"
         val wallet = account?.takeIf(String::isNotBlank) ?: "账户待核对"
         val summary = "$path · $wallet"
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 100f }
@@ -254,7 +240,9 @@ internal object ReceiptLiveNotification {
     fun pending(context: Context, draft: AutoDraftEntity, category: String?, account: String?, vendorExtras: android.os.Bundle? = null,
         preview: ReceiptInlineReview.Preview? = null, lifetimeMillis: Long = 90_000,
         presentation: String = java.util.UUID.randomUUID().toString(),
-        pageVisit: String = ReceiptLiveDismissals.visit(context),queueTarget:PendingIntent?=null): Boolean {
+        pageVisit: String = ReceiptLiveDismissals.visit(context),queueTarget:PendingIntent?=null,
+        queueHint: ReceiptReviewHint? = null, draftReview: DraftReview = DraftReview(draft)): Boolean {
+        require(draftReview.draft === draft)
         require(lifetimeMillis in 1..90_000)
         if (pageVisit != ReceiptLiveDismissals.visit(context) || ReceiptLiveDismissals.contains(context, draft.id)) return false
         val nm = channel(context)
@@ -267,11 +255,12 @@ internal object ReceiptLiveNotification {
         val family=kapi.core.sync.SyncNamespace.isFamilyId(draft.ledgerId)
         // Some OEMs show only the first two lines. Keep essential warnings, amount,
         // category, account and time ahead of the explanation for a suggested category.
-        val displayedMerchant = reviewMerchant(draft)
+        val displayedMerchant = reviewMerchant(draftReview)
         val reviewName = draft.merchant.isNullOrBlank() || displayedMerchant == "商户待核对"
-        val text = if (queueTarget != null) queueMessage(draft) else listOfNotNull(
+        val text = if (queueTarget != null) (queueHint?.message ?: draftReview.queueHint.message) else listOfNotNull(
             if (reviewName && displayedMerchant != "商户待核对" && preview?.warning == "商户名称需要核对")
-                "对方来自账单标题，请核对名称和账户" else preview?.warning,
+                if (account.isNullOrBlank()) "请核对交易对方和账户" else "请核对交易对方"
+            else preview?.warning,
             if (family) "将保存至家庭账本，家庭成员可见" else null,
             kapi.core.llm.CurrencyConversion.decode(draft.currencyConversionJson)?.let {it.currency+" "+it.originalAmount+" · "+(if(it.kind=="IDENTIFIED")"币种已确认" else if(it.kind=="SETTLED")"人民币实付" else "参考换算，待核对")+" · "+it.rateDate},
             receiptLines(draft.occurredAt, category, account, preview,

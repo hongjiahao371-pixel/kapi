@@ -8,7 +8,8 @@ object WalletReceiptRecognition {
     private val labels = setOf("当前交易状态","当前状态","交易状态","支付状态","付款状态","退款状态","状态")
     private val negative = setOf("支付失败","付款失败","交易失败","扣款失败","待付款","待支付","等待付款","等待支付",
         "未支付","尚未支付","未付款","支付中","支付处理中","付款处理中","交易处理中","处理中","确认付款","确认支付",
-        "交易关闭","交易已关闭","订单已关闭","订单取消","已关闭","已取消","取消支付","超时关闭","退款处理中","待收款","等待收款","未收款","支付已取消","已取消支付","支付已关闭","付款中","交易取消")
+        "交易关闭","交易已关闭","订单已关闭","订单取消","已关闭","已取消","取消支付","超时关闭","退款处理中","待收款","等待收款","未收款","支付已取消","已取消支付","支付已关闭","付款中","交易取消",
+        "支付未成功","付款未成功","交易未成功","订单待支付","订单待付款","等待买家付款","支付超时","付款超时","订单已取消")
     private val refunds = setOf("已退款","退款成功","全额退款","已全额退款")
     private val partial = setOf("部分退款","已部分退款","部分退款成功")
     private val names = setOf("商户全称","商家名称","商户名称","收款商户","商户","收款方全称","收款方")
@@ -189,7 +190,8 @@ object WalletReceiptRecognition {
                     if(legal!=null && (legal.endsWith("公司") || legal.endsWith("经营部") ||
                         "个体工商户" in legal || legal.startsWith("商户_")) &&
                         (MerchantConsensus.specific(title) || MerchantName.platform(title)!=null &&
-                            MerchantName.branchFromProduct(lines,title)!=null))return Merchant(title)
+                            (MerchantName.branchFromProduct(lines,title)!=null ||
+                                WechatMerchantLayout.platformOrder(ordered,title,legal))))return Merchant(title)
                 }
             }
         }

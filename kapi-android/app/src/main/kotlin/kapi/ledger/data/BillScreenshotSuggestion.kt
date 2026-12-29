@@ -36,14 +36,24 @@ suspend fun suggestBillScreenshot(
     val lines = ScreenFields.collapse(text.orEmpty().lines())
     val labels = if (draft.direction == Direction.INCOME) listOf("退款方式", "退回方式", "收款方式", "收款账户")
         else listOf("付款方式", "支付方式", "付款账户")
-    val method = labels.firstNotNullOfOrNull { ScreenFields.valueNear(lines, it, ScreenFields.orientation(lines)) }
+    val method = labels.firstNotNullOfOrNull { label ->
+        val value = ScreenFields.valueNear(lines, label, ScreenFields.orientation(lines))
+        if (label == "付款方式" || label == "支付方式") SubWallet.normalizeOcrPaymentMethod(value) else value
+    }
     val accounts = db.accountDao().allForPush().filter { !it.deleted && !it.hidden && it.currency == "CNY" && it.availableIn(ledgerId) }
     fun normalized(s: String) = s.replace(Regex("\\s+"), "").replace('（','(').replace('）',')')
-    val canonical = SubWallet.match(method)?.let { it.accountId to it.name } ?: when(method) {
-        "微信支付", "微信" -> "A4" to "微信"
-        "支付宝支付", "支付宝" -> "A3" to "支付宝"
-        "现金" -> "A1" to "现金"
-        else -> null
+    // Keep the distinct payment method for review. Normal receipts belong to
+    // the platform account even if separate investment/transfer wallets exist.
+    val canonical = when (SubWallet.platformAccount(method)) {
+        "A4" -> "A4" to "微信"
+        "A3" -> "A3" to "支付宝"
+        else -> when(method) {
+            "现金" -> "A1" to "现金"
+            // A wallet substring in a mixed payment or a card name cannot pick a single account.
+            else -> SubWallet.match(method)?.takeIf {
+                method == it.name || method == it.word || method == "花呗额度" || method == "花呗分期"
+            }?.let { it.accountId to it.name }
+        }
     }
     // Never infer a bank card just from the app/platform or generic "银行卡" label.
     // Exact unique user-account names are supported, otherwise leave selection to the user.

@@ -4,6 +4,8 @@ import androidx.room.withTransaction
 import kotlinx.serialization.encodeToString
 import kapi.core.io.SmartBillParser
 import kapi.core.auto.PaymentId
+import kapi.core.auto.SubWallet
+import kapi.core.sync.SyncNamespace
 import kapi.ledger.auto.AutoCategory
 import kapi.core.io.BankBillParser
 import kapi.core.io.LedgerCsv
@@ -241,10 +243,32 @@ class LedgerImportExport(
             }
             return accounts.firstOrNull { it.id==standard }?.id
         }
+        // Only native wallet statements describe funding routes. Backups, user-defined
+        // accounts and the two legs of a transfer retain their original account mapping.
+        val statementWallet=when(parsed?.table?.source) {
+            BankBillParser.SOURCE_WECHAT -> "A4"
+            BankBillParser.SOURCE_ALIPAY -> "A3"
+            else -> null
+        }
+        val prefix=if(SyncNamespace.isFamilyId(ledger)) ledger.substringBeforeLast(':')+":" else ""
+        val platformId=statementWallet?.let { wallet ->
+            val name=if(wallet=="A4") "微信" else "支付宝"
+            val available=accounts.filter { !it.hidden && it.currency=="CNY" }
+            available.firstOrNull { it.id==prefix+wallet }?.id ?: available.singleOrNull { it.name==name }?.id
+        }
+        val legacyIds=when(statementWallet) {
+            "A4" -> setOf(prefix+"A6",prefix+"A7")
+            "A3" -> setOf(prefix+"A5",prefix+"A9")
+            else -> emptySet()
+        }
         val candidates=rows.map { r ->
+            val walletPayment=statementWallet!=null && r.toAccount==null &&
+                (r.direction=="EXPENSE" || r.direction=="INCOME") && SubWallet.platformAccount(r.account)==statementWallet
+            val acct=if(walletPayment) platformId else account(r.account)
+            val to=account(r.toAccount)
             val platform=r.source in setOf(BankBillParser.SOURCE_WECHAT,BankBillParser.SOURCE_ALIPAY,kapi.core.io.BankPdfTable.SOURCE,SmartBillParser.SOURCE_BANK_TABLE)
             val placeholder=kapi.core.auto.ImportCategoryHints.placeholder(r.category)
-            val decision=if(r.toAccount==null && (platform || placeholder)) autoCategory(r.merchant,r.note,r.direction,account(r.account)) else null
+            val decision=if(r.toAccount==null && (platform || placeholder)) autoCategory(r.merchant,r.note,r.direction,acct) else null
             val automatic=decision?.categoryId
             val hint=if(platform) kapi.core.auto.ImportCategoryHints.path(r.category,r.direction=="INCOME") else null
             val hinted=hint?.let { path ->
@@ -256,7 +280,6 @@ class LedgerImportExport(
             }
             val learned=kapi.core.io.ImportReview.categoryKey(r)?.let(remembered::get)?.takeIf {id ->categories.any {it.id==id && it.kind==r.direction} && r.toAccount==null}
             val cat=learned ?: if(decision?.needsReview==true) null else if(platform) automatic ?: category(r) ?: hinted else category(r) ?: automatic
-            val acct=account(r.account); val to=account(r.toAccount)
             val resolved=r.copy(category=cn[cat],account=an[acct],toAccount=an[to])
             val id=r.externalKey
             val identity=LedgerDedupe.identity(id,r.note)
@@ -265,7 +288,9 @@ class LedgerImportExport(
             } }
             val weak=if(exact==null) matcher.suspected(resolved).filter { hit ->
                 val row=local[hit.index]
-                LedgerDedupe.compatibleAccount(acct,row.accountId) &&
+                // A pre-consolidation wallet row may suggest review, never a strong match.
+                (LedgerDedupe.compatibleAccount(acct,row.accountId) ||
+                    (walletPayment && row.toAccountId==null && row.accountId in legacyIds)) &&
                     LedgerDedupe.compatibleIdentity(identity,LedgerDedupe.identity(row.externalKey,row.note))
             } else emptyList()
             val existing=if(exact!=null) ExistingMatch(toTransferRow(exact,cn,an),exact.deleted,if(r.source==kapi.core.io.BankPdfTable.SOURCE) "银行明细标识相同" else "交易号相同",id=exact.id)

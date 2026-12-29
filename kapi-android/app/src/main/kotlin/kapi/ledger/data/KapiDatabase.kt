@@ -151,7 +151,8 @@ interface TxnDao {
     /** 同一账本同额同向。先按账本和已知付款账户缩小范围，再匹配证据。 */
     @Query(
         "SELECT * FROM txn WHERE ledgerId=:ledgerId AND deleted=0 AND amountMinor=:amount AND direction=:dir " +
-            "AND (:accountId IS NULL OR accountId=:accountId) AND occurredAt>=:from AND occurredAt<:to " +
+            "AND (:accountId IS NULL OR accountId=:accountId " +
+            "OR (:accountId='A4' AND accountId IN ('A6','A7')) OR (:accountId='A3' AND accountId IN ('A5','A9'))) AND occurredAt>=:from AND occurredAt<:to " +
             "ORDER BY occurredAt DESC,id"
     )
     suspend fun sameAmountNear(ledgerId: String, accountId: String?, amount: Long, dir: String, from: Long, to: Long): List<TxnEntity>
@@ -415,7 +416,8 @@ interface AutoDraftDao {
      */
     @Query(
         "SELECT * FROM auto_draft WHERE ledgerId=:ledgerId AND amountMinor=:amount AND direction=:dir " +
-            "AND (:accountId IS NULL OR accountId IS NULL OR accountId=:accountId) " +
+            "AND (:accountId IS NULL OR accountId IS NULL OR accountId=:accountId " +
+            "OR (:accountId='A4' AND accountId IN ('A6','A7')) OR (:accountId='A3' AND accountId IN ('A5','A9'))) " +
             "AND occurredAt BETWEEN :from AND :to ORDER BY createdAt DESC,id"
     )
     suspend fun nearMisses(ledgerId:String, accountId:String?, amount: Long, dir: String, from: Long, to: Long): List<AutoDraftEntity>

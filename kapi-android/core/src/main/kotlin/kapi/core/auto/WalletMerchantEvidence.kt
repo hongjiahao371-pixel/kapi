@@ -2,6 +2,7 @@ package kapi.core.auto
 
 import kapi.core.llm.Direction
 import kapi.core.llm.LocalTextParser
+import kapi.core.llm.Money
 
 /** Select only a documented wallet field or a store header in a settled receipt.
  * A nearby parsable string can be useful elsewhere but does not prove a merchant. */
@@ -21,6 +22,56 @@ internal object WalletMerchantEvidence {
             ScreenFields.isUsableValue(value) && !MerchantName.isInterfaceLabel(value) &&
             !MerchantName.isMetadataRow(value) && !PaymentGate.hasStrongVerb(value) &&
             !PaymentGate.hasAmount(value) && !peerTitle.matches(value)
+
+    // WeChat merchant refund detail, separate from peer refunds. Match the complete
+    // receipt layout so notes, extra amounts and other statuses cannot supply a title.
+    private val refundCredit = Regex("""\+\s*[¥￥]?\s*([0-9]{1,9}\.[0-9]{2})\s*元?""")
+    private val refundTitle = Regex("""([\p{L}0-9·&'’ .()（）]{2,50})-退款""")
+    private val refundField = Regex("""(退款状态|退款时间|退款方式|退款单号|交易单号|微信支付交易单号|原交易单号)[ :：]+(.+)""")
+    private val refundTime = Regex("""[0-9]{4}[-年/.]\s*[0-9]{1,2}[-月/.]\s*[0-9]{1,2}日?\s*[0-9]{1,2}[:：][0-9]{2}[:：][0-9]{2}""")
+    private val refundId = Regex("[0-9]{16,64}")
+    private val refundChrome = setOf("X", "×", "账单", "账单详情", "退款详情", "原订单", "查看原订单",
+        "原订单 查看原订单", "本服务由财付通提供")
+
+    private fun refundMerchant(lines: List<String>, parsed: LocalTextParser.LocalParseResult): String? {
+        if (parsed.amountConflict || lines.size !in 7..18) return null
+        val at = lines.indices.singleOrNull { refundCredit.matches(lines[it]) } ?: return null
+        if (at !in 1..5) return null
+        val amount = Money.parse(lines[at])?.minor ?: return null
+        if (amount <= 0 || parsed.amountsMinor.singleOrNull() != amount) return null
+        val title = lines[at-1]
+        val name = refundTitle.matchEntire(title)?.groupValues?.get(1) ?: return null
+        if (!usable(name) || name != name.trim() ||
+            listOf("转账", "红包", "个人", "收款", "退款", "二维码").any(name::contains)) return null
+        val platform = MerchantName.platform(name) != null
+        if (!platform && (!MerchantConsensus.specific(name) || "平台商户" in name)) return null
+
+        val fields = mutableMapOf<String,String>()
+        var named = false
+        for ((i,row) in lines.withIndex()) {
+            if (i == at || i == at-1 || row in refundChrome) continue
+            val label = wxNames.firstOrNull { row.startsWith(it) }
+            if (label != null) {
+                if (row.getOrNull(label.length) !in listOf(' ',':','：') ||
+                    row.drop(label.length+1).trim() !in setOf(title,name)) return null
+                named = true
+                continue
+            }
+            val (key,value) = refundField.matchEntire(row)?.destructured ?: return null
+            if (i < at || fields.put(key,value) != null) return null
+        }
+        if (!platform && !named) return null
+        if (fields["退款状态"] !in setOf("已退款","退款成功") ||
+            !MerchantName.isFundingValue(fields["退款方式"].orEmpty())) return null
+        val id = fields["退款单号"] ?: return null
+        val original = fields.filterKeys { it.endsWith("交易单号") }.values.singleOrNull() ?: return null
+        if (id == original || !refundId.matches(id) || !refundId.matches(original)) return null
+        val date = fields["退款时间"] ?: return null
+        if (!refundTime.matches(date) || TransactionTime.timestamp(date) == null) return null
+        // Verified time must already satisfy ReceiptEvidence's independent detail proof.
+        val time = TransactionTime.resolve(lines.joinToString("\n"),0,"INCOME")
+        return name.takeIf { time.source == "REFUND" && !time.requiresReview }
+    }
 
     fun choose(
         pkg: String?, lines: List<String>, pageOrder: ScreenFields.Orientation?, settled: Boolean, detail: Boolean,
@@ -46,6 +97,12 @@ internal object WalletMerchantEvidence {
 
         val nonMerchantPage = lines.any { it in setOf("转账详情", "红包详情", "收款详情", "个人转账") ||
             peerTitle.matches(it) }
+        if (!nonMerchantPage && pkg == WechatPaymentResult.PACKAGE && detail && peer == null &&
+            completed == null && lines.any { it.endsWith("-退款") } && lines.any { it.startsWith("退款状态") }) {
+            if (parsed?.direction == Direction.INCOME)
+                refundMerchant(lines, parsed)?.let { return verified(it, "微信退款商户") }
+            return Choice(null, ReceiptEvidence.Confidence.MISSING, "个人交易")
+        }
         if (nonMerchantPage || parsed?.direction == Direction.INCOME && "退款详情" !in lines) {
             return Choice(null, ReceiptEvidence.Confidence.MISSING, "个人交易")
         }

@@ -21,7 +21,9 @@ internal object LedgerDedupe {
         first == null || second == null || first == second
 
     fun compatibleAccount(first:String?, second:String?):Boolean =
-        first == null || second == null || first == second
+        first == null || second == null || first == second ||
+            kapi.core.auto.SubWallet.legacyPaymentWallet(first,second) ||
+            kapi.core.auto.SubWallet.legacyPaymentWallet(second,first)
 
     // Retain the legacy default-ledger ID for existing Android/NAS records. Other
     // ledgers can import the same payment independently despite the global row PK.

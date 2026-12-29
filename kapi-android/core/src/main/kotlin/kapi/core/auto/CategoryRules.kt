@@ -409,6 +409,8 @@ object CategoryRules {
             .singleOrNull()?.trimEnd('>','›','〉',' ')
         return when(value) {
             "餐饮美食" -> Path("餐饮")
+            "家居家装" -> Path("购物","家居")
+            "教育培训" -> Path("教育","培训")
             "日用百货" -> Path("日用")
             "数码电器" -> Path("购物","数码")
             else -> null
@@ -451,6 +453,7 @@ object CategoryRules {
     }
 
     fun classify(merchant: String?, rawText: String?, income: Boolean): Path? {
+        if (!income && WechatMerchantLayout.storedValue(rawText.orEmpty())) return null
         PeerPaymentReceipt.read(rawText.orEmpty())?.let {peer ->
             return if(peer.kind==PeerPaymentReceipt.Kind.RED_PACKET) {
                 if(income) Path("红包") else Path("人情","红包")
@@ -537,6 +540,7 @@ object CategoryRules {
             }
         }
         val page = classificationText(cleaned)
+        if (!income && product.isNullOrBlank() && isPremium(m)) return Path("医疗", "保险")
 
         // 1. 商户名。第一轮只跑 merchantOnly 的规则，第二轮跑其余——
         // rawOnly 的（平台名）两轮都不参与，只在原文轮兜底。
@@ -603,7 +607,14 @@ object CategoryRules {
 
     private fun isPromotion(product:String)=listOf("必火推广","广告投放","推广服务","广告推广","推广费","流量推广").any(product::contains)
 
+    // A premium charge describes the service. The insured subject is not the purchase.
+    private val paidPremium = Regex("保费(?:缴清|已缴|缴纳|支付|代扣|扣款|续缴|自动扣款)|(?:缴纳|支付|代扣|续缴|扣缴)保费|保险费(?:缴清|扣款|缴纳)")
+    private fun isPremium(value: String): Boolean =
+        "车险" !in value && "推荐" !in value && "赠送" !in value && "广告" !in value &&
+            paidPremium.containsMatchIn(value.filterNot(Char::isWhitespace))
+
     private fun expenseProduct(product: String): Path? {
+        if (isPremium(product)) return Path("医疗", "保险")
         if (listOf("泡泡玛特", "POPMART", "POP MART", "LABUBU", "收藏公仔", "手办")
                 .any { matchesKeyword(product, it) }) return Path("娱乐", "潮玩")
         val rule = PRODUCT_EXPENSE_RULES.firstOrNull { r ->
@@ -637,6 +648,7 @@ object CategoryRules {
         candidates(rawText,income,classify(merchant,rawText,income),merchant)
 
     fun candidates(rawText:String?,income:Boolean,primary:Path?,merchant:String?=null):List<Path> {
+        if (!income && WechatMerchantLayout.storedValue(rawText.orEmpty())) return emptyList()
         val text=rawText.orEmpty()
         PeerPaymentReceipt.read(text)?.let {peer->
             return if(peer.kind==PeerPaymentReceipt.Kind.RED_PACKET) listOfNotNull(primary) else emptyList()

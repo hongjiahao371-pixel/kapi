@@ -1,0 +1,5 @@
+# Reproducible inputs prepared by scripts/prepare-receipt-models.py.
+/app/src/main/assets/PP-OCRv6_rec_tiny.onnx
+/app/src/main/assets/PP-OCRv6_rec_small.onnx
+/app/src/main/assets/PP-OCRv6_rec_medium.onnx
+/app/src/main/assets/.receipt-*.part

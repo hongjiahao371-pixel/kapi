@@ -172,7 +172,7 @@ object ReceiptAmountBreakdown {
             e.parsed?.direction?.name!="EXPENSE" || e.time?.source!="PAYMENT" ||
             e.time.precision!="SECOND" || e.time.requiresReview || e.time.malformed ||
             orderLabels.none(e.text::contains))return null
-        val body=MerchantConsensus.withoutReview(e.text)
+        val body=MerchantConsensus.withoutReview(e.text).removeSuffix("\n"+ReceiptEvidence.STATUS_REVIEW_TAG)
         if(PaymentId.extract(body)!=null)return null
         val rows=body.lines()
         val names=rows.filter {it.startsWith("商户全称")}

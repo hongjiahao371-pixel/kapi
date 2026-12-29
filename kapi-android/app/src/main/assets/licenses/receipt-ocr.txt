@@ -1,9 +1,21 @@
-ch_PP-OCRv4_rec_infer.onnx (unmodified), PaddleOCR via RapidOCR
+PP-OCRv6_rec_small.onnx (unmodified), PaddleOCR via RapidOCR
 https://github.com/PaddlePaddle/PaddleOCR
-https://pypi.org/project/rapidocr-onnxruntime/1.4.4/
+https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx
 Apache 2.0. See paddle-license.txt and rapid-license.txt.
-SHA-256: 48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b
+SHA-256: 6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884
 
 Microsoft ONNX Runtime Android 1.22.0
 https://github.com/microsoft/onnxruntime/tree/v1.22.0
 See ort-license.txt and ort-notices.txt.
+
+PP-OCRv6_rec_tiny.onnx (unmodified), PaddleOCR via RapidOCR v3.10.0
+https://github.com/PaddlePaddle/PaddleOCR
+https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_tiny.onnx
+Apache 2.0. See paddle-license.txt and rapid-license.txt.
+SHA-256: e16e242de5937ad92609223f19bc2aff3727ee40b095f996907c24749bad251b
+
+PP-OCRv6_rec_medium.onnx (unmodified), PaddleOCR via RapidOCR v3.10.0
+https://github.com/PaddlePaddle/PaddleOCR
+https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_medium.onnx
+Apache 2.0. See paddle-license.txt and rapid-license.txt.
+SHA-256: eef444829dbbe18d7fea59a3f6eb75647518d2b3a9568d27c92e42940204894b

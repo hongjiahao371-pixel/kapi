@@ -28,4 +28,21 @@ class OcrNameConsensusTest {
         assertFalse(OcrNameConsensus.similarName("张三","张四"))
         assertFalse(OcrNameConsensus.similarName("晨光果园…","晨光果圆…"))
     }
+
+    @Test fun refundLabelNeedsTwoExactReadingsAndDoesNotShortenTheStore() {
+        for(brand in listOf("拼多多","京东","美团")) {
+            val good=brand+"平台商户-退款"
+            val bad=brand+"平台商户户-退款"
+            assertEquals(good,OcrNameConsensus.refundTitle(bad,good,good))
+            assertEquals(good,OcrNameConsensus.refundTitle(brand+"平台商戶 户 - 退款",good,good.replace("-","—")))
+            assertFalse(OcrNameConsensus.needsRefundVote(good))
+            assertFalse(OcrNameConsensus.needsRefundVote(brand+"水果店店-退款"))
+            assertNull(OcrNameConsensus.refundTitle(bad,good,good.replace("-","1-")))
+            assertNull(OcrNameConsensus.refundTitle(bad,bad,good))
+            assertNull(OcrNameConsensus.refundTitle(bad.replace("退款","付款"),good,good))
+            assertNull(OcrNameConsensus.refundTitle(brand.last()+good,good,good))
+            assertNull(OcrNameConsensus.refundTitle(brand+"平台商户2-退款",good,good))
+            assertNull(OcrNameConsensus.refundTitle("商店"+bad,good,good))
+        }
+    }
 }

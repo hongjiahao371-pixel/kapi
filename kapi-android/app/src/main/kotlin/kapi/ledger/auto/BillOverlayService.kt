@@ -306,11 +306,18 @@ class BillOverlayService : Service() {
         mode = Mode.CONFIRM
         currentDraftId = draftId
         scope.launch {
-            val draft = withContext(Dispatchers.IO) {
-                container.db.autoDraftDao().byId(draftId)
+            // Reload after dispatch. A correction, dismissal or duplicate could have
+            // arrived before the service started. Keep this review local to this job.
+            val review = withContext(Dispatchers.IO) {
+                container.db.autoDraftDao().byId(draftId)?.let(container.autoCapture::forPresentation)
+                    ?.let(::DraftReview)?.also {
+                        if (it.queueCard && !forceDetailed) it.queueHint
+                        if (capsule) it.merchantNeedsCheck
+                    }
             } ?: run {CaptureDiagnostics.draft(draftId,Stage.DEFERRED,Reason.STALE_RESULT);return@launch}
             if (request != cardRequestVersion || currentDraftId != draftId) return@launch
-            if(CaptureEntryPolicy.queueCard(draft)) {
+            val draft = review.draft
+            if(review.queueCard) {
                 if(visit!=ReceiptLiveDismissals.visit(this@BillOverlayService) || ReceiptLiveDismissals.contains(this@BillOverlayService,draftId))return@launch
                 val token=java.util.UUID.randomUUID().toString()
                 val open=ReceiptLiveNotification.queueIntent(this@BillOverlayService,draftId,token)
@@ -322,20 +329,24 @@ class BillOverlayService : Service() {
                     }
                     return@launch
                 }
+                val hint = review.queueHint
+                if (request != cardRequestVersion || currentDraftId != draftId ||
+                    visit != ReceiptLiveDismissals.visit(this@BillOverlayService) ||
+                    ReceiptLiveDismissals.contains(this@BillOverlayService, draftId)) return@launch
                 if(capsule) {
                     val extras=withContext(Dispatchers.IO) { ReceiptVendorNotifications.prepare(this@BillOverlayService,open) }
                     if(request!=cardRequestVersion || currentDraftId!=draftId)return@launch
                     val posted = ReceiptLiveNotification.pending(this@BillOverlayService,draft,null,null,extras,
-                        presentation=token,pageVisit=visit,queueTarget=open)
-                    pendingFallback(draft, visit, token, posted, status = "去核对") {
+                        presentation=token,pageVisit=visit,queueTarget=open,queueHint=hint,draftReview=review)
+                    pendingFallback(draft, visit, token, posted, status = hint.compact) {
                         runCatching { open.send() }
                     }
-                } else showCapsule(draft.amountMinor,false,draft.originPackage,draft.rawText,status="去核对") {
+                } else showCapsule(draft.amountMinor,false,draft.originPackage,draft.rawText,status=hint.compact) {
                     runCatching { open.send() }
                 }
                 return@launch
             }
-            if (CaptureEntryPolicy.requiresQueue(draft) || CaptureEntryPolicy.bankRefund(draft) ||
+            if (review.requiresQueue || CaptureEntryPolicy.bankRefund(draft) ||
                 kapi.core.auto.ReceiptSettlement.problem(draft.rawText.orEmpty())!=null) {
                 ReceiptLiveNotification.cancel(this@BillOverlayService)
                 CaptureDiagnostics.draft(draftId,Stage.DEFERRED,Reason.WRONG_PAGE)
@@ -356,10 +367,10 @@ class BillOverlayService : Service() {
                 if (request != cardRequestVersion || currentDraftId != draftId) return@launch
                 removeWindow()
                 val previewVersion = cardRequestVersion
-                val preview = withContext(Dispatchers.IO) { ReceiptInlineReview.preview(this@BillOverlayService, draft) }
+                val preview = withContext(Dispatchers.IO) { ReceiptInlineReview.preview(this@BillOverlayService, review) }
                 if (currentDraftId != draftId || previewVersion != cardRequestVersion || visit != ReceiptLiveDismissals.visit(this@BillOverlayService)) return@launch
                 val posted = ReceiptLiveNotification.pending(this@BillOverlayService, draft, preview.category, preview.account, vendorExtras, preview,
-                    presentation = presentation, pageVisit = visit)
+                    presentation = presentation, pageVisit = visit, draftReview = review)
                 pendingFallback(draft, visit, presentation, posted, category = preview.category) {
                     showConfirm(draftId, forceDetailed = true)
                 }
@@ -372,7 +383,7 @@ class BillOverlayService : Service() {
                         db = container.db,
                         ledgerId = draft.ledgerId,
                         merchant = draft.merchant,
-                        rawText = draft.rawText,
+                        rawText = CaptureEntryPolicy.categoryText(review),
                         direction = draft.direction, accountId=selectedAccountId,
                     )
                 }.getOrNull()
@@ -485,8 +496,24 @@ class BillOverlayService : Service() {
                 original == null -> null
                 forceDetailed -> pending?.takeIf { it.source == original && it.visit == visit }
                 else -> withContext(Dispatchers.Default) {
-                    ReceiptFieldReview.merchantDifference(original, kapi.core.auto.ReceiptEvidence.evaluate(pkg, text, at))
-                        ?.let { MerchantCheck(original, it, visit) }
+                    val page=kapi.core.auto.ReceiptEvidence.evaluate(pkg, text, at)
+                    val suggestion=ReceiptFieldReview.merchantDifference(original,page)
+                    if(suggestion==null) {
+                        val saved=kapi.ledger.data.LedgerDedupe.identity(original.externalKey,original.note)
+                        val reason=when {
+                            original.merchant==page.fact(kapi.core.auto.ReceiptEvidence.Field.MERCHANT).value -> "SAME"
+                            original.source !in setOf("A11Y","OCR","LOCAL_FALLBACK","LLM") -> "SOURCE"
+                            page.parsed?.best?.amountMinor!=original.amountMinor -> "AMOUNT"
+                            page.time?.selectedAt?.div(1000)!=original.occurredAt/1000 -> "TIME"
+                            saved!=page.identity?.provider -> "KEY_MISMATCH"
+                            saved==null -> "KEY_MISSING"
+                            page.requiresReview -> "REVIEW"
+                            page.merchantProof?.grade!=kapi.core.auto.MerchantConsensus.Grade.CORROBORATED -> "WEAK"
+                            else -> "UNSUPPORTED"
+                        }
+                        kapi.ledger.diagnostics.DiagnosticLog.d("BillOverlay","merchantCheck="+reason)
+                    }
+                    suggestion?.let { MerchantCheck(original, it, visit) }
                 }
             }
             if (compare && comparison == null) return@launch
@@ -893,9 +920,10 @@ class BillOverlayService : Service() {
         card.addView(head)
 
         val reviewHint = when {
+            review -> "请先核对是否已有同一笔付款"
+            fieldReview?.requiresTimeConfirmation == true -> "请核对交易日期和时间"
             accountName.isNullOrBlank() -> "请选择实际交易账户"
             categoryDecision?.needsReview == true -> "请核对分类后入账"
-            review -> "请先核对是否已有同一笔付款"
             else -> "关闭后保留在待确认"
         }
         if (!recorded && fieldReview?.message == null) card.addView(title(reviewHint, 12, "#59687A").apply {
@@ -903,7 +931,7 @@ class BillOverlayService : Service() {
             setPadding(0, dp(6), 0, 0)
         })
         fieldReview?.message?.let {message->
-            card.addView(title(message+"。请按实际信息修改后确认。",13,"#A55B24").apply {
+            card.addView(title(message,13,"#A55B24").apply {
                 setPadding(0,dp(12),0,dp(4))
             })
         }
@@ -1526,7 +1554,7 @@ class BillOverlayService : Service() {
             runCatching {
                 val postedId = withContext(Dispatchers.IO) {
                     container.db.withTransaction {
-                        val fresh = container.db.autoDraftDao().byId(draft.id)
+                        val fresh = container.db.autoDraftDao().byId(draft.id)?.let(container.autoCapture::forPresentation)
                         ?: throw IllegalStateException("该笔已在别处处理")
                         check(!CaptureEntryPolicy.requiresQueue(fresh)) { "请在待确认中逐笔核对" }
                         if (CaptureEntryPolicy.needsIndividualReview(draft) || CaptureEntryPolicy.needsIndividualReview(fresh)) {
@@ -1541,7 +1569,7 @@ class BillOverlayService : Service() {
                             db = container.db,
                             ledgerId = fresh.ledgerId,
                             merchant = merchantFinal,
-                            rawText = fresh.rawText,
+                            rawText = CaptureEntryPolicy.categoryText(fresh),
                             direction = fresh.direction, accountId=pickedAccountFinal ?: fresh.accountId,
                         )
                         check(pickedCategoryFinal!=null || !freshDecision.needsReview) {"分类依据发生变化，请重新核对"}
