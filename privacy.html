@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>隐私政策 | Privacy Policy — 归账记账同步服务 (kapi-sync)</title>
+  <meta name="description" content="归账记账同步服务（Guizhang Ledger Sync / kapi-sync）完整隐私政策与第三方 API 披露。" />
+  <style>
+    :root {
+      --bg: #efe7dc;
+      --paper: #fffcf7;
+      --ink: #1f2a27;
+      --muted: #5a6561;
+      --line: #dfd5c7;
+      --accent: #3e7c6b;
+      --gold: #c89557;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.75;
+    }
+    .wrap {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 32px 20px 64px;
+    }
+    .card {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 32px 36px;
+      box-shadow: 0 4px 20px rgba(31, 42, 39, 0.05);
+    }
+    h1 { margin: 0 0 8px; font-size: 24px; }
+    .meta { color: var(--muted); font-size: 13.5px; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+    h2 {
+      margin: 26px 0 10px;
+      font-size: 18px;
+      padding-left: 10px;
+      border-left: 4px solid var(--accent);
+    }
+    p, li { font-size: 14.5px; color: #26312e; }
+    ul { padding-left: 20px; margin: 8px 0; }
+    li { margin-bottom: 6px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0;
+      font-size: 14px;
+    }
+    th, td {
+      border: 1px solid var(--line);
+      padding: 9px 12px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #f6efe5; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      background: #f3ece2;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    .back {
+      display: inline-block;
+      margin-bottom: 16px;
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 14px;
+    }
+    .en {
+      margin-top: 32px;
+      padding-top: 24px;
+      border-top: 2px dashed var(--line);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back" href="index.html">← 返回使用说明 / Back to Help Document</a>
+    <div class="card">
+      <h1>隐私政策（Privacy Policy）</h1>
+      <p class="meta">
+        适用应用：归账记账同步服务（Guizhang Ledger Sync，应用 ID：<code>kapi-sync</code>，版本：<code>0.6.4</code> 及以上）<br />
+        开发者：jvsheng · 联系邮箱：<a href="mailto:1981940361@qq.com">1981940361@qq.com</a><br />
+        生效日期 / Effective Date：2026-12-30
+      </p>
+
+      <h2>一、我们收集与存储的数据</h2>
+      <ul>
+        <li><strong>自托管 NAS 本地数据：</strong>通过归账手机 App 同步或通过桌面端导入的全部账本、交易流水、账户、分类、预算、配对设备凭证、资产快照与面板访问令牌（<code>panel-token</code>，权限 <code>0600</code>），均<strong>仅存储在您自有的铁威马 NAS 挂载目录</strong> <code>/Volume&lt;N&gt;/DockerAppData/kapi-sync/data</code> 中。</li>
+        <li><strong>账单导入临时数据：</strong>在管理面板上传用于核对的 CSV / TSV / XLS / XLSX / PDF / ZIP 原始文件不作长期持久化保存，仅在预览会话期间暂存解析结果。</li>
+        <li><strong>可选行情缓存：</strong>仅当您主动启用 <code>KAPI_QUOTE_PROVIDER</code> 并关注特定 6 位证券/基金代码时，NAS 本地才会生成 <code>quotes.json</code> 缓存公开收盘价/净值（不包含任何持仓数量、成本、账户余额或交易记录）。</li>
+        <li><strong>开发者零数据采集：</strong>本应用不包含任何远程上报通道，开发者无法接触或获取您的任何账本数据、令牌、设备信息或日志。容器日志仅输出到您本机 Docker 标准输出（不记录令牌与账单正文）。</li>
+      </ul>
+
+      <h2>二、数据保留期限</h2>
+      <ul>
+        <li><strong>账本与配置数据：</strong>长期保存在您的 NAS 数据卷中，直到您主动删除记录、恢复覆盖或卸载应用并勾选删除数据为止。</li>
+        <li><strong>每日自动快照备份：</strong>默认保留最近 <strong>14 份</strong>每日快照，超出数量的旧快照将自动轮转清理。</li>
+        <li><strong>账单导入未确认预览：</strong>最长保留 <strong>20 分钟</strong>后自动过期清理；若您点击「取消预览」则立即释放。</li>
+        <li><strong>设备配对码：</strong>有效期为 <strong>10 分钟</strong>，过期自动失效。</li>
+      </ul>
+
+      <h2>三、用户权利</h2>
+      <p>作为自托管 NAS 的所有者，您对自己的全部数据拥有完全且排他的控制权：</p>
+      <ul>
+        <li><strong>知情与访问权：</strong>您可通过管理面板随时查看全部账本与快照，或直接访问 NAS 挂载目录查看本地文件。</li>
+        <li><strong>导出与备份权：</strong>您可在鉴权后随时下载完整数据快照 ZIP 备份，便于迁移或离线归档。</li>
+        <li><strong>更正与删除权：</strong>您可随时在管理面板或已配对的手机端修改、删除单笔账单或重置访问令牌。</li>
+        <li><strong>纯离线运行权：</strong>默认配置不依赖任何外部云服务，在完全断网的纯局域网环境中仍可完整运行全部同步与导入功能。</li>
+      </ul>
+
+      <h2>四、安全措施</h2>
+      <ul>
+        <li><strong>最小权限与非 root 运行：</strong>容器以非特权用户 <code>1000:1000</code> 运行，禁止 <code>privileged</code> 模式与 <code>host</code> 网络模式，启用 <code>no-new-privileges</code>，数据目录权限设为 <code>0750</code>，<code>panel-token</code> 设为 <code>0600</code>。</li>
+        <li><strong>严格鉴权与防跨站：</strong>所有同步 API 需配对 Token 鉴权（未鉴权返回 <code>401</code>）；管理面板写请求强制校验 <code>X-Panel-Token</code>（不接受 URL 参数替代）及浏览器 <code>Origin</code> 与请求 <code>Host</code> 同源。</li>
+        <li><strong>崩溃安全与数据完整性：</strong>持久化日志采用先写盘再更新内存策略，内置 Android APK 附带 <code>SHA256SUMS</code> 与签名校验清单。</li>
+        <li><strong>漏洞扫描门禁：</strong>Docker 镜像发布前经 Trivy 扫描，确保不存在未修复的高危或严重（<code>HIGH / CRITICAL</code>）已知漏洞。</li>
+        <li><strong>可选 HTTPS：</strong>支持通过 <code>KAPI_TLS_ADDR</code> / <code>KAPI_TLS_CERT</code> / <code>KAPI_TLS_KEY</code> 配置 HTTPS 加密传输。</li>
+      </ul>
+
+      <h2>五、第三方共享与广告声明</h2>
+      <ul>
+        <li>本应用<strong>不</strong>集成任何广告 SDK、用户行为追踪、崩溃遥测或第三方统计分析服务。</li>
+        <li>本应用<strong>不会</strong>向任何第三方出售、出租、交换或共享您的账本、个人身份信息或财务数据。</li>
+      </ul>
+
+      <h2>六、第三方 API 完整披露</h2>
+      <p><strong>默认部署（未设置 <code>KAPI_QUOTE_PROVIDER</code>）下，本容器不会发起任何第三方 API 调用。</strong>仅当用户主动配置环境变量开启行情查询时，服务端才会按需访问下列公开接口，且绝对不会传输任何账户余额、持仓份额或交易明细：</p>
+      <table>
+        <thead>
+          <tr><th>模式 / 环境变量</th><th>调用端点</th><th>发送的数据</th><th>目标服务与地区</th><th>用途</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>KAPI_QUOTE_PROVIDER=eastmoney-personal</code>（可选，默认关闭）</td>
+            <td><code>GET https://push2his.eastmoney.com/api/qt/stock/kline/get</code></td>
+            <td>6 位股票代码及基础 HTTP 请求头（User-Agent / Referer），无账本或身份信息</td>
+            <td>东方财富（中国大陆）</td>
+            <td>查询公开 A 股不复权收盘价</td>
+          </tr>
+          <tr>
+            <td><code>KAPI_QUOTE_PROVIDER=eastmoney-personal</code>（备用，默认关闭）</td>
+            <td><code>GET https://web.ifzq.gtimg.cn/appstock/app/fqkline/get</code></td>
+            <td>6 位股票代码及基础 HTTP 请求头，无账本或身份信息</td>
+            <td>腾讯证券（中国大陆）</td>
+            <td>主接口超时时的备用收盘价查询</td>
+          </tr>
+          <tr>
+            <td><code>KAPI_QUOTE_PROVIDER=eastmoney-personal</code>（基金，默认关闭）</td>
+            <td><code>GET https://fund.eastmoney.com/pingzhongdata/&lt;6位代码&gt;.js</code></td>
+            <td>6 位基金代码，仅作数据解析不执行 JS，无账本或身份信息</td>
+            <td>天天基金（中国大陆）</td>
+            <td>查询公开基金单位净值</td>
+          </tr>
+          <tr>
+            <td><code>KAPI_QUOTE_PROVIDER=tushare</code>（需用户自备 Token，默认关闭）</td>
+            <td><code>POST https://api.tushare.pro</code></td>
+            <td>用户自有 <code>KAPI_QUOTE_TOKEN</code>、6 位标的代码与近期日期范围，无账本或交易数据</td>
+            <td>Tushare（中国大陆）</td>
+            <td>按用户自有授权查询收盘价/净值</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>七、数据删除渠道与联系方式</h2>
+      <ul>
+        <li><strong>删除单个数据或重置令牌：</strong>在管理面板直接删除对应账单；或在 NAS 文件管理器删除 <code>/Volume&lt;N&gt;/DockerAppData/kapi-sync/data/panel-token</code> 后重启容器。</li>
+        <li><strong>彻底删除全部数据与容器：</strong>在铁威马 TOS 7「应用中心」卸载 <code>kapi-sync</code> 并勾选「删除数据」，即可彻底移除容器、镜像与 <code>/Volume&lt;N&gt;/DockerAppData/kapi-sync/data</code> 目录下全部账本及备份。</li>
+        <li><strong>隐私咨询与反馈渠道：</strong>如对本政策或应用合规有任何疑问，请联系 <a href="mailto:1981940361@qq.com">1981940361@qq.com</a>，或在公开仓库 <a href="https://github.com/hongjiahao371-pixel/kapi/issues" target="_blank" rel="noopener">GitHub Issues</a> 反馈，我们将在 7 个工作日内回复。</li>
+      </ul>
+
+      <h2>八、政策更新</h2>
+      <p>如本应用未来新增任何涉及数据存储或外部接口的功能，我们将同步更新本页面、修订生效日期，并在版本发布说明中明确提示。</p>
+
+      <div class="en" lang="en">
+        <h1>Privacy Policy (English Summary)</h1>
+        <p><strong>Application:</strong> Guizhang Ledger Sync (<code>kapi-sync</code>, v0.6.4+) · <strong>Developer:</strong> jvsheng · <strong>Contact:</strong> <a href="mailto:1981940361@qq.com">1981940361@qq.com</a></p>
+        <ul>
+          <li><strong>Data Collected &amp; Stored:</strong> All synced ledgers, transactions, device tokens, snapshots, and the panel access token (<code>0600</code> mode) are stored exclusively inside your own NAS bind mount (<code>/Volume&lt;N&gt;/DockerAppData/kapi-sync/data</code>). Uploaded bill files for desktop import are not permanently persisted. The developer collects zero telemetry and has zero access to your data.</li>
+          <li><strong>Retention Period:</strong> Ledger data persists until deleted manually or removed on uninstall. Automated daily snapshots retain the latest 14 copies. Unconfirmed bill import previews expire after 20 minutes (or immediately upon cancellation). Pairing codes expire after 10 minutes.</li>
+          <li><strong>User Rights:</strong> Full ownership to view, export full ZIP backups, edit, delete, and operate completely offline on your LAN.</li>
+          <li><strong>Security Measures:</strong> Runs as non-root UID/GID <code>1000:1000</code> with <code>no-new-privileges</code>, minimized file permissions, no privileged mode or host networking, mandatory token auth (<code>401</code> when unauthenticated), <code>X-Panel-Token</code> + same-origin checks on panel writes, optional HTTPS, and Trivy scanning in CI (0 HIGH/CRITICAL CVEs).</li>
+          <li><strong>Third-Party Sharing:</strong> Zero ad SDKs, zero analytics/tracking SDKs, zero selling or sharing of personal or financial data.</li>
+          <li><strong>Third-Party API Disclosure:</strong> By default (<code>KAPI_QUOTE_PROVIDER</code> unset), <strong>zero external requests are made</strong>. Only if the user explicitly enables market quote fetching will the server request public close/NAV quotes using 6-digit symbol codes only (never sending balances, holdings, or transactions) from Eastmoney (<code>https://push2his.eastmoney.com/api/qt/stock/kline/get</code>), Tencent Finance fallback (<code>https://web.ifzq.gtimg.cn/appstock/app/fqkline/get</code>), Tiantian Fund (<code>https://fund.eastmoney.com/pingzhongdata/&lt;code&gt;.js</code>), or Tushare with the user's own token (<code>https://api.tushare.pro</code>) — all hosted in Mainland China.</li>
+          <li><strong>Deletion Channel:</strong> Uninstall <code>kapi-sync</code> with "Delete data" checked in TOS 7 App Center to permanently remove the container, image, and <code>DockerAppData/kapi-sync/data</code>. Contact: <a href="mailto:1981940361@qq.com">1981940361@qq.com</a>.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

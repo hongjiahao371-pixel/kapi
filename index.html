@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>归账记账同步服务 — 使用说明与帮助文档 | Guizhang Ledger Sync Help</title>
+  <meta name="description" content="归账记账同步服务（Guizhang Ledger Sync / kapi-sync）官方使用文档、铁威马 TOS 7 Docker 部署说明、外部接口披露与隐私政策。" />
+  <style>
+    :root {
+      --bg: #efe7dc;
+      --paper: #fffcf7;
+      --ink: #1f2a27;
+      --muted: #5a6561;
+      --line: #dfd5c7;
+      --accent: #3e7c6b;
+      --gold: #c89557;
+      --code-bg: #f3ece2;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.72;
+    }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 32px 20px 64px;
+    }
+    header {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 28px 32px;
+      display: flex;
+      gap: 20px;
+      align-items: center;
+      flex-wrap: wrap;
+      box-shadow: 0 4px 20px rgba(31, 42, 39, 0.05);
+    }
+    .logo {
+      width: 68px;
+      height: 68px;
+      flex: 0 0 68px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 26px;
+      letter-spacing: 0.01em;
+    }
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .nav {
+      margin-top: 16px;
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .nav a {
+      text-decoration: none;
+      font-size: 13px;
+      color: var(--ink);
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 6px 14px;
+    }
+    .nav a:hover { border-color: var(--accent); color: var(--accent); }
+    .nav a.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    section {
+      margin-top: 20px;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 24px 28px;
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 19px;
+      padding-left: 12px;
+      border-left: 4px solid var(--accent);
+    }
+    h3 {
+      margin: 18px 0 8px;
+      font-size: 15px;
+    }
+    p, li { font-size: 14.5px; color: #26312e; }
+    ul, ol { padding-left: 20px; margin: 8px 0; }
+    li { margin-bottom: 6px; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      background: var(--code-bg);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0;
+      font-size: 14px;
+    }
+    th, td {
+      border: 1px solid var(--line);
+      padding: 9px 12px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #f6efe5; font-weight: 600; }
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      color: var(--accent);
+      border: 1px solid rgba(62, 124, 107, 0.4);
+      background: rgba(62, 124, 107, 0.08);
+      padding: 2px 8px;
+      border-radius: 6px;
+      margin-left: 8px;
+      vertical-align: middle;
+    }
+    .callout {
+      background: #f6efe5;
+      border-left: 3px solid var(--gold);
+      padding: 12px 16px;
+      border-radius: 6px;
+      margin: 12px 0;
+      font-size: 14px;
+    }
+    footer {
+      margin-top: 28px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" aria-label="归账记账同步服务图标">
+        <rect x="2" y="2" width="68" height="68" rx="16" fill="#EFE7DC"/>
+        <g transform="translate(-18,-18)">
+          <path fill="#3E7C6B" d="M40,34 L68,34 A3,3 0 0 1 71,37 L71,74 L65.5,70 L60,74 L54.5,70 L49,74 L43.5,70 L37,74 L37,37 A3,3 0 0 1 40,34 Z"/>
+          <path fill="none" stroke="#EFE7DC" stroke-width="2.5" stroke-linecap="round" d="M44,45H64 M44,54H60 M44,63H55"/>
+          <path fill="none" stroke="#C89557" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" d="M74,27V43 M69.5,38.5L74,43L78.5,38.5"/>
+        </g>
+      </svg>
+      <div>
+        <h1>归账记账同步服务 <span class="badge">v0.6.4</span></h1>
+        <p class="subtitle">Guizhang Ledger Sync — 自托管 NAS 私有记账同步、家庭共享账本与桌面账单导入服务端（铁威马 TOS 7 Docker 官方文档）</p>
+      </div>
+    </header>
+
+    <nav class="nav" aria-label="文档导航">
+      <a class="primary" href="#quickstart">快速上手</a>
+      <a href="#features">核心功能</a>
+      <a href="#tos">TOS 7 部署参数</a>
+      <a href="#api">外部接口披露</a>
+      <a href="#privacy">隐私政策摘要</a>
+      <a href="privacy.html">完整隐私政策</a>
+      <a href="https://github.com/hongjiahao371-pixel/kapi" target="_blank" rel="noopener">GitHub 源码</a>
+    </nav>
+
+    <section id="quickstart">
+      <h2>1. 快速上手 / Quick Start</h2>
+      <ol>
+        <li>在铁威马 TOS 7 应用中心安装并启动 <strong>归账记账同步服务</strong>（自动依赖并启动 Docker Engine）。</li>
+        <li>点击应用图标，将在浏览器新标签页打开管理面板 <code>http://&lt;NAS-IP&gt;:8787/panel/</code>。</li>
+        <li><strong>首次访问设置访问令牌：</strong>页面会自动引导您设置或一键生成专属管理面板访问令牌（以 <code>0600</code> 权限保存于数据目录 <code>panel-token</code> 文件，无需 SSH 登录）。</li>
+        <li><strong>连接手机端：</strong>如需安装配套手机客户端，可在面板内或直接访问 <code>http://&lt;NAS-IP&gt;:8787/android/apk</code> 下载内置的归账 Android <code>0.1.251</code> 签名正式版安装包；随后在面板获取 10 分钟有效的配对码，在手机 App「设置 → 同步 → 添加服务器」中填入 NAS 局域网地址（<code>http://&lt;NAS-IP&gt;:8787</code>）与配对码完成配对。</li>
+      </ol>
+      <div class="callout">
+        <strong>数据完全留在您的 NAS 上：</strong>本服务为自托管私有同步端，无云端账号、无第三方托管数据库、无遥测上报；默认配置下不发起任何外部网络请求。
+      </div>
+    </section>
+
+    <section id="features">
+      <h2>2. 核心功能 / Features</h2>
+      <ul>
+        <li><strong>局域网多设备增量同步：</strong>支持 10 分钟配对码换取访问 Token，基于 Lamport 时钟实现字段级冲突合并，支持 <code>GET /v1/changes</code> 与幂等 <code>POST /v1/push</code>。</li>
+        <li><strong>崩溃安全与自动快照备份：</strong>持久化日志先落盘后更新内存；启动及每小时检查生成每日快照（保留最近 14 份），支持鉴权后下载与完整 ZIP 恢复。</li>
+        <li><strong>家庭共享账本与空间隔离：</strong>个人账本与家庭空间严格隔离，预算、规则、标签、周期提醒与退款关联随账单完整同步。</li>
+        <li><strong>桌面浏览器账单导入：</strong>支持 CSV / TSV / XLS / XLSX / PDF / ZIP（单次 20 MB 内、最多一万笔），预览核对与强交易号去重后入库，未确认预览 20 分钟自动过期释放。</li>
+        <li><strong>内置 Android 正式版 APK 下载：</strong>镜像内附发布者签名的归账 Android <code>0.1.251</code> 正式版 APK、<code>release.json</code> 与 <code>SHA256SUMS</code>，可直接在局域网下载。</li>
+        <li><strong>收支与净资产统计：</strong>支持退款抵扣后的净支出口径、收入结构下钻及账户划转排除。</li>
+      </ul>
+    </section>
+
+    <section id="tos">
+      <h2>3. 铁威马 TOS 7 Docker 运行参数 / Deployment Details</h2>
+      <table>
+        <thead>
+          <tr><th>项目</th><th>说明</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>应用 ID</td><td><code>kapi-sync</code></td></tr>
+          <tr><td>运行模式</td><td>Docker 容器应用（<code>linux/amd64</code> + <code>linux/arm64</code> 双架构）</td></tr>
+          <tr><td>镜像来源</td><td>Docker Hub：<code>jvsheng/kapi-sync:0.6.4</code>（固定版本标签，非 <code>:latest</code>）</td></tr>
+          <tr><td>运行权限</td><td>非特权用户 <code>1000:1000</code>，无 privileged 模式，无 host 网络，启用 <code>no-new-privileges</code></td></tr>
+          <tr><td>端口映射</td><td>宿主机 <code>8787</code> → 容器内 <code>8787</code>（HTTP；管理面板入口 <code>/panel/</code>）</td></tr>
+          <tr><td>健康检查</td><td><code>GET http://127.0.0.1:8787/v1/health</code>（间隔 30s，失败 3 次判定异常）</td></tr>
+          <tr><td>数据挂载</td><td><code>./data:/data</code>（由 TOS 自动映射至 <code>/Volume&lt;N&gt;/DockerAppData/kapi-sync/data</code>）</td></tr>
+          <tr><td>自动重启策略</td><td><code>unless-stopped</code>（NAS 重启后自动恢复运行）</td></tr>
+          <tr><td>安全扫描</td><td>发布流水线集成 Trivy 漏洞扫描门禁，<code>HIGH / CRITICAL</code> CVE 为 0</td></tr>
+          <tr><td>卸载与清理</td><td>卸载并勾选「删除数据」后，容器、镜像及应用数据目录均被彻底清理。</td></tr>
+        </tbody>
+      </table>
+      <h3>常见问题 / FAQ</h3>
+      <ul>
+        <li><strong>为什么访问 <code>/v1/changes</code> 返回 <code>401</code>？</strong>属于正常安全保护，所有同步与管理接口均需配对 Token 或面板访问令牌。</li>
+        <li><strong>忘记面板令牌怎么办？</strong>可在 NAS 数据目录 <code>/Volume&lt;N&gt;/DockerAppData/kapi-sync/data/</code> 中删除 <code>panel-token</code> 文件并重启容器，重新打开面板即可再次设置。</li>
+        <li><strong>健康检查如何排查？</strong>可访问 <code>http://&lt;NAS-IP&gt;:8787/v1/health</code> 确认返回 <code>{"ok":true,"server_version":"0.6.4",...}</code>，或在 TOS 容器管理中查看容器日志。</li>
+      </ul>
+    </section>
+
+    <section id="api">
+      <h2>4. 外部网络接口与第三方 API 披露 / Third-Party API Disclosure</h2>
+      <p><strong>默认情况下零外部网络请求。</strong>本容器镜像不接入任何广告 SDK、统计分析 SDK 或云端同步服务器。仅当用户<strong>主动通过环境变量开启行情刷新功能</strong>（<code>KAPI_QUOTE_PROVIDER</code>）时，容器才会按需向以下公开接口查询收盘价/基金净值（<strong>仅发送 6 位证券/基金代码，绝不发送账本、持仓、余额或交易记录</strong>）：</p>
+      <table>
+        <thead>
+          <tr><th>触发条件</th><th>接口端点</th><th>传输数据</th><th>目标地区</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>默认（<code>KAPI_QUOTE_PROVIDER</code> 为空）</td>
+            <td>无外部请求</td>
+            <td>无</td>
+            <td>—</td>
+          </tr>
+          <tr>
+            <td><code>KAPI_QUOTE_PROVIDER=eastmoney-personal</code></td>
+            <td><code>GET https://push2his.eastmoney.com/api/qt/stock/kline/get</code><br /><code>GET https://web.ifzq.gtimg.cn/appstock/app/fqkline/get</code>（备用）<br /><code>GET https://fund.eastmoney.com/pingzhongdata/&lt;代码&gt;.js</code></td>
+            <td>6 位股票/基金代码及基础 HTTP 请求头；不发送账户/交易数据</td>
+            <td>中国大陆（东方财富 / 腾讯证券 / 天天基金）</td>
+          </tr>
+          <tr>
+            <td><code>KAPI_QUOTE_PROVIDER=tushare</code>（用户自备 Token）</td>
+            <td><code>POST https://api.tushare.pro</code></td>
+            <td>用户自有 <code>KAPI_QUOTE_TOKEN</code>、6 位标的代码与查询日期范围；不发送账户/交易数据</td>
+            <td>中国大陆（Tushare）</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="privacy">
+      <h2>5. 隐私政策摘要 / Privacy Policy Summary</h2>
+      <p>归账记账同步服务坚持「私有自托管、数据零上云」原则：全部账本、备份与凭证均仅存于您自有的 NAS 存储卷中，开发者无权也无法访问。完整隐私政策（涵盖数据保留期、用户权利、安全措施、第三方共享、第三方 API 完整披露与删除渠道）请参阅：</p>
+      <p>👉 <a href="privacy.html"><strong>查看完整隐私政策（中英双语） / Full Privacy Policy</strong></a></p>
+      <p><strong>开发者联系邮箱 / Contact：</strong><a href="mailto:1981940361@qq.com">1981940361@qq.com</a></p>
+    </section>
+
+    <footer>
+      <p>© 2026 jvsheng · 归账记账同步服务（Guizhang Ledger Sync） · PolyForm Noncommercial License 1.0.0</p>
+      <p>
+        <a href="privacy.html">隐私政策 Privacy Policy</a> ·
+        <a href="https://github.com/hongjiahao371-pixel/kapi" target="_blank" rel="noopener">GitHub 仓库</a> ·
+        <a href="https://hub.docker.com/r/jvsheng/kapi-sync" target="_blank" rel="noopener">Docker Hub</a>
+      </p>
+    </footer>
+  </div>
+</body>
+</html>
