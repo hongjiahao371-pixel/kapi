@@ -94,17 +94,32 @@ func main() {
 
 	// 面板挂在同一个端口上，路由和 /v1 共用一个 mux。令牌为空时生成一个，
 	// 打进启动横幅——默认是"不告诉你就打不开"，而不是"局域网里谁都能翻账本"。
-	resolvedToken, err := security.ResolvePanelToken(*dataDir, *panelToken)
+	// 启用 KAPI_FIRST_RUN_SETUP=1 且尚未存在 panel-token 时，改为首次打开网页引导用户自设令牌。
+	firstRunSetup := os.Getenv("KAPI_FIRST_RUN_SETUP") == "1"
+	resolvedToken, setupPending, err := security.ResolvePanelTokenWithSetup(*dataDir, *panelToken, firstRunSetup)
 	if err != nil {
 		log.Fatal("面板凭据无法加载: ", err)
 	}
-	ph, effectiveToken := panel.New(st, resolvedToken)
+	var familyHub *family.Hub
+	var ph *panel.Handler
+	effectiveToken := resolvedToken
+	if setupPending {
+		ph = panel.NewPendingSetup(st, *dataDir, func(tok string) {
+			if familyHub != nil {
+				familyHub.SetAdminToken(tok)
+			}
+		})
+		effectiveToken = ""
+	} else {
+		ph, effectiveToken = panel.New(st, resolvedToken)
+	}
 	apiSrv := api.New(st)
 	quoteSvc, quoteErr := quotes.New(filepath.Join(*dataDir, "quotes.json"), os.Getenv("KAPI_QUOTE_PROVIDER"), os.Getenv("KAPI_QUOTE_TOKEN"))
 	if quoteErr != nil {
 		log.Fatal(quoteErr)
 	}
-	familyHub, familyErr := family.Open(st, *dataDir, effectiveToken, func(space *store.Store) http.Handler {
+	var familyErr error
+	familyHub, familyErr = family.Open(st, *dataDir, effectiveToken, func(space *store.Store) http.Handler {
 		scoped := api.New(space)
 		scoped.EnableQuotes(quoteSvc)
 		return scoped

@@ -17,39 +17,74 @@ import (
 	"time"
 )
 
+// MinPanelTokenLength is the minimum accepted length for persisted panel tokens.
+const MinPanelTokenLength = 32
+
 // ResolvePanelToken keeps generated credentials across restarts, without logging them.
 func ResolvePanelToken(dir, configured string) (string, error) {
+	token, _, err := ResolvePanelTokenWithSetup(dir, configured, false)
+	return token, err
+}
+
+// ResolvePanelTokenWithSetup loads an existing or configured panel token.
+// When allowFirstRunSetup is true and no persisted panel-token exists yet, it
+// returns setupRequired=true instead of creating an unseen random credential.
+func ResolvePanelTokenWithSetup(dir, configured string, allowFirstRunSetup bool) (string, bool, error) {
 	if configured != "" {
-		return configured, nil
+		return configured, false, nil
 	}
 	path := filepath.Join(dir, "panel-token")
 	if b, e := os.ReadFile(path); e == nil {
 		t := strings.TrimSpace(string(b))
-		if len(t) < 32 {
-			return "", errors.New("invalid persisted panel token")
+		if len(t) < MinPanelTokenLength {
+			return "", false, errors.New("invalid persisted panel token")
 		}
-		return t, nil
+		return t, false, nil
 	} else if !errors.Is(e, os.ErrNotExist) {
-		return "", e
+		return "", false, e
+	}
+	if allowFirstRunSetup {
+		return "", true, nil
 	}
 	raw := make([]byte, 32)
 	if _, e := rand.Read(raw); e != nil {
-		return "", e
+		return "", false, e
 	}
 	token := hex.EncodeToString(raw)
+	if e := SaveInitialPanelToken(dir, token); e != nil {
+		return "", false, e
+	}
+	return token, false, nil
+}
+
+// SaveInitialPanelToken atomically persists the first panel credential with 0600 permissions.
+// It fails with os.ErrExist if panel-token already exists.
+func SaveInitialPanelToken(dir, token string) error {
+	t := strings.TrimSpace(token)
+	if len(t) < MinPanelTokenLength || len(t) > 256 {
+		return errors.New("面板令牌长度需为 32–256 个字符")
+	}
+	if strings.ContainsAny(t, "\r\n\t ") {
+		return errors.New("面板令牌不能包含空白或换行符")
+	}
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		return e
+	}
+	path := filepath.Join(dir, "panel-token")
 	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if e != nil {
-		return "", e
+		return e
 	}
-	_, e = f.WriteString(token + "\n")
+	_, e = f.WriteString(t + "\n")
 	if e == nil {
 		e = f.Sync()
 	}
 	ce := f.Close()
 	if e != nil {
-		return "", e
+		_ = os.Remove(path)
+		return e
 	}
-	return token, ce
+	return ce
 }
 func TLSConfig(certFile, keyFile string) (*tls.Config, error) {
 	if certFile == "" || keyFile == "" {

@@ -1,0 +1,67 @@
+# syntax=docker/dockerfile:1
+FROM --platform=$BUILDPLATFORM gradle:9.8.0-jdk17 AS import-build
+WORKDIR /work
+COPY import-worker/ ./
+RUN gradle --no-daemon -Pkotlin.compiler.execution.strategy=in-process jar
+
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-build
+WORKDIR /src
+RUN apk add --no-cache ca-certificates
+COPY go.mod ./
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+ARG VERSION=0.6.4
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
+    -trimpath \
+    -ldflags="-s -w -X kapi/sync/internal/store.Version=${VERSION}" \
+    -o /out/kapi-sync ./cmd/kapi-sync
+
+FROM eclipse-temurin:21-jre-alpine
+ARG VERSION=0.6.4
+ARG SOURCE_REVISION=unknown
+LABEL org.opencontainers.image.title="归账记账同步服务 (Guizhang Ledger Sync)" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.source="https://github.com/hongjiahao371-pixel/kapi" \
+      org.opencontainers.image.documentation="https://hongjiahao371-pixel.github.io/kapi/" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}" \
+      org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
+
+# 安全补丁升级 + 健康检查所需 curl + 根证书与时区数据
+RUN apk upgrade --no-cache \
+    && apk add --no-cache curl ca-certificates tzdata \
+    && rm -rf /var/cache/apk/*
+
+# 创建非特权用户 1000:1000（与铁威马 TOS 7 Docker 规范一致）
+RUN addgroup -g 1000 -S kapi 2>/dev/null || true \
+    && adduser -u 1000 -S -D -H -G kapi kapi 2>/dev/null || true
+
+COPY --from=go-build /out/kapi-sync /kapi-sync
+COPY --from=import-build /work/build/libs/guizhang-import.jar /opt/guizhang/guizhang-import.jar
+COPY import-worker/licenses/ /opt/guizhang/licenses/
+COPY android-release/ /opt/guizhang/android/
+
+# 最小化文件权限：程序只读可执行，资源目录归 1000:1000 且去组/其他写权限，数据目录 0750
+RUN mkdir -p /data \
+    && chmod 755 /kapi-sync \
+    && chown -R 1000:1000 /opt/guizhang /data \
+    && find /opt/guizhang -type d -exec chmod 755 {} + \
+    && find /opt/guizhang -type f -exec chmod 644 {} + \
+    && chmod 750 /data
+
+USER 1000:1000
+
+VOLUME ["/data"]
+EXPOSE 8787
+ENV KAPI_DATA=/data \
+    KAPI_ADDR=0.0.0.0:8787 \
+    KAPI_IMPORT_JAR=/opt/guizhang/guizhang-import.jar \
+    KAPI_ANDROID_RELEASE_DIR=/opt/guizhang/android \
+    KAPI_FIRST_RUN_SETUP=1 \
+    TZ=Asia/Shanghai
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+  CMD curl -sf http://127.0.0.1:8787/v1/health || exit 1
+
+ENTRYPOINT ["/kapi-sync"]

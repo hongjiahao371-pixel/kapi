@@ -1,0 +1,181 @@
+[zh-cn]
+name = "归账记账同步服务"
+auth = "jvsheng"
+descript = "归账（Guizhang）Android 记账客户端的自托管私有同步、家庭共享账本与桌面账单导入服务端。支持局域网多设备增量同步、10 分钟配对码连接、CSV/TSV/XLS/XLSX/PDF/ZIP 账单网页端核对导入、收支与净资产统计、自动快照备份，并内置正式版 Android 0.1.251 APK 本地下载。基于 Docker 容器以非特权用户 1000:1000 安全运行，首次打开网页即可设置访问令牌，数据仅保存在自有 NAS。"
+release_note = "1. 全面升级为铁威马 TOS 7 双架构 Docker 容器应用（x86_64 / aarch64，固定镜像 jvsheng/kapi-sync:0.6.4），根治旧 .deb 包安装依赖与预编译二进制问题。2. 以非特权用户 1000:1000 运行，启用 no-new-privileges、restart: unless-stopped 与 /v1/health 健康检查；发布前经 Trivy 扫描确保零高危/严重 CVE。3. 内置归账 Android 0.1.251 签名正式版 APK，上线公开帮助文档与完整隐私政策。"
+important = "首次打开 http://<NAS-IP>:8787/panel/ 即可设置管理面板访问令牌（0600 权限落盘）。默认零外部网络请求；完整隐私政策与可选行情接口披露见 https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[zh-hk]
+name = "歸賬記賬同步服務"
+auth = "jvsheng"
+descript = "歸賬（Guizhang）Android 記賬客戶端的自託管私有同步、家庭共享賬本與桌面賬單匯入服務端。支援區域網多裝置增量同步、10 分鐘配對碼連線、CSV/TSV/XLS/XLSX/PDF/ZIP 賬單網頁端核對匯入、收支統計、自動快照備份，並內建 Android 0.1.251 正式版 APK 本地下載。以非特權使用者 1000:1000 Docker 容器安全運行。"
+release_note = "1. 升級為 TerraMaster TOS 7 雙架構 Docker 容器應用（jvsheng/kapi-sync:0.6.4）。2. 非特權 1000:1000 運行，啟用 no-new-privileges 與 /v1/health 健康檢查，並通過 Trivy 安全掃描。3. 內建 Android 0.1.251 正式版 APK 及公開說明文件與隱私權政策。"
+important = "首次開啟面板即可設定存取權杖。隱私權政策：https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[en-us]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for the Guizhang Android bookkeeping app. Features LAN multi-device incremental sync, 10-minute pairing codes, browser-based bill import review (CSV/TSV/XLS/XLSX/PDF/ZIP), income/expense and net-worth analytics, automated daily snapshots, and built-in signed Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000) with zero cloud uploads and first-run web token setup."
+release_note = "1. Migrated to a TerraMaster TOS 7 dual-architecture Docker app (x86_64 / aarch64, pinned image jvsheng/kapi-sync:0.6.4), eliminating .deb install and bundled binary issues. 2. Runs as non-root UID/GID 1000:1000 with no-new-privileges, restart: unless-stopped, /v1/health healthcheck, and Trivy scan gate (0 HIGH/CRITICAL CVEs). 3. Bundles signed Android 0.1.251 APK and publishes public help docs and privacy policy."
+important = "Set your panel token on first visit to http://<NAS-IP>:8787/panel/. Zero outbound requests by default. Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[ko-kr]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Guizhang Android 가계부 앱을 위한 개인용 NAS 동기화, 가족 공유 장부 및 데스크톱 명세서 가져오기 서버입니다. LAN 증분 동기화, 10분 페어링 코드, CSV/XLSX/PDF 명세서 검토, 자동 스냅샷 백업 및 Android 0.1.251 APK 로컬 다운로드를 제공하며 비루트 Docker 컨테이너(1000:1000)로 안전하게 실행됩니다."
+release_note = "1. TerraMaster TOS 7 이중 아키텍처 Docker 앱(jvsheng/kapi-sync:0.6.4)으로 전환. 2. 1000:1000 비루트 실행 및 /v1/health 상태 점검, Trivy 보안 스캔 적용."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[ja-jp]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Guizhang Android 家計簿アプリ向けのプライベート NAS 同期・家族共有帳簿・PC 明細インポートサーバーです。LAN 増分同期、10 分間ペアリングコード、CSV/XLSX/PDF 明細インポート、スナップショットバックアップ、Android 0.1.251 APK ダウンロードに対応し、非 root Docker コンテナ（1000:1000）で動作します。"
+release_note = "1. TerraMaster TOS 7 デュアルアーキテクチャ Docker アプリ（jvsheng/kapi-sync:0.6.4）へ移行。2. 非 root 実行（1000:1000）、/v1/health ヘルスチェック、Trivy 脆弱性スキャンを適用。"
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[de-de]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Privater NAS-Synchronisierungs-, Familienbuch- und Desktop-Rechnungsimportserver für Guizhang Android. Mit LAN-Synchronisierung, 10-Minuten-Kopplungscodes, CSV/XLSX/PDF-Import, Snapshot-Backups und integriertem Android-0.1.251-APK-Download im Non-Root-Docker-Container (1000:1000)."
+release_note = "1. Umstellung auf TerraMaster TOS 7 Docker-App (jvsheng/kapi-sync:0.6.4). 2. Non-Root (1000:1000), /v1/health Healthcheck und Trivy-Scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[fr-fr]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Serveur NAS privé de synchronisation, budget familial partagé et import de relevés pour Guizhang Android. Synchronisation LAN, codes d'appairage, import CSV/XLSX/PDF, instantanés et téléchargement APK Android 0.1.251 dans un conteneur Docker non-root (1000:1000)."
+release_note = "1. Migration vers une application Docker TerraMaster TOS 7 (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health et scan Trivy."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[it-it]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Server NAS privato di sincronizzazione, registro familiare e importazione estratti conto per Guizhang Android. Include sincronizzazione LAN, codici di abbinamento, import CSV/XLSX/PDF, backup snapshot e APK Android 0.1.251 integrato in container Docker non-root (1000:1000)."
+release_note = "1. Migrazione ad app Docker TerraMaster TOS 7 (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health e scansione Trivy."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[es-es]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Servidor NAS privado de sincronización, libro familiar e importación de extractos para Guizhang Android. Sincronización LAN, códigos de emparejamiento, importación CSV/XLSX/PDF, copias instantáneas y APK Android 0.1.251 integrado en contenedor Docker non-root (1000:1000)."
+release_note = "1. Migración a aplicación Docker TerraMaster TOS 7 (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health y escaneo Trivy."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[hu-hu]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[pl-pl]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Prywatny serwer NAS do synchronizacji, rodzinnego budżetu i importu wyciągów dla Guizhang Android: LAN, kody parowania, CSV/XLSX/PDF, migawki i pobieranie APK Android 0.1.251 w kontenerze Docker bez uprawnień root (1000:1000)."
+release_note = "1. Przejście na aplikację Docker TerraMaster TOS 7 (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health i skan Trivy."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[tr-tr]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Guizhang Android için özel NAS eşitleme, aile ortak defteri ve fatura içe aktarma sunucusu: LAN eşitleme, eşleştirme kodları, CSV/XLSX/PDF, anlık yedekler ve Android 0.1.251 APK indirme. Root olmayan Docker konteynerinde (1000:1000) çalışır."
+release_note = "1. TerraMaster TOS 7 Docker uygulamasına geçildi (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health ve Trivy taraması."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[ru-ru]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Приватный NAS-сервер синхронизации, семейного бюджета и импорта выписок для Guizhang Android: LAN-синхронизация, коды сопряжения, CSV/XLSX/PDF, снимки и встроенная загрузка Android 0.1.251 APK в непривилегированном Docker-контейнере (1000:1000)."
+release_note = "1. Переход на Docker-приложение TerraMaster TOS 7 (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health и проверка Trivy."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[pt-pt]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Servidor NAS privado de sincronização, livro familiar e importação de extratos para Guizhang Android: LAN, códigos de emparelhamento, CSV/XLSX/PDF, instantâneos e APK Android 0.1.251 integrado em contentor Docker não-root (1000:1000)."
+release_note = "1. Migração para aplicação Docker TerraMaster TOS 7 (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health e análise Trivy."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[cs-cz]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[da-dk]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[nl-nl]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[nb-no]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[sv-se]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[el-gr]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[ro-ro]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[th-th]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[vi-vn]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[id-id]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[ar-sa]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"
+
+[he-il]
+name = "Guizhang Ledger Sync"
+auth = "jvsheng"
+descript = "Self-hosted private NAS sync, family shared ledger, and desktop bill-import server for Guizhang Android with LAN sync, pairing codes, CSV/XLSX/PDF import, daily snapshots, and built-in Android 0.1.251 APK download. Runs as a non-root Docker container (1000:1000)."
+release_note = "1. Migrated to TerraMaster TOS 7 Docker app (jvsheng/kapi-sync:0.6.4). 2. Non-root (1000:1000), /v1/health check, and Trivy scan."
+important = "Privacy Policy: https://hongjiahao371-pixel.github.io/kapi/privacy.html"

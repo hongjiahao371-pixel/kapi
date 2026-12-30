@@ -1,0 +1,272 @@
+name: Build TOS 7 Docker (x86_64 + aarch64)
+
+on:
+  push:
+    branches:
+      - tos
+    tags:
+      - "tos-v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "可选：填写则发布到该 Release Tag（留空则不发布）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  IMAGE_NAME: jvsheng/kapi-sync
+  IMAGE_TAG: "0.6.4"
+  ANDROID_TAG: android-v0.1.251
+  HELP_URL: https://hongjiahao371-pixel.github.io/kapi/
+  PRIVACY_URL: https://hongjiahao371-pixel.github.io/kapi/privacy.html
+
+jobs:
+  build-tos-docker:
+    name: Build, scan, push & validate TOS 7 Docker packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: kapi-sync/go.mod
+          cache: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.8.0"
+
+      - name: Install utilities
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl jq ca-certificates
+
+      - name: Build import reader & run Go race tests
+        run: |
+          set -euo pipefail
+          (cd kapi-sync/import-worker && gradle --no-daemon -Pkotlin.compiler.execution.strategy=in-process jar)
+          export KAPI_IMPORT_JAR="$GITHUB_WORKSPACE/kapi-sync/import-worker/build/libs/guizhang-import.jar"
+          (cd kapi-sync && go test -race ./... && go vet ./...)
+
+      - name: Download & verify signed Android 0.1.251 release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "${ANDROID_TAG}" \
+            -R "${GITHUB_REPOSITORY}" \
+            -D kapi-sync/android-release \
+            -p 'guizhang-android-0.1.251.apk' \
+            -p release.json \
+            -p SHA256SUMS
+          (cd kapi-sync/android-release && sha256sum -c SHA256SUMS)
+          echo '13011199b9d82735b720877615d45b48f3753f818616aa0c803d56e2128b77b2  kapi-sync/android-release/guizhang-android-0.1.251.apk' | sha256sum -c -
+          echo '87538cab7e8f30082df02d44b239ffc8d96d4a7367e2c938d38359f28cea720c  kapi-sync/android-release/release.json' | sha256sum -c -
+          rm -f kapi-sync/android-release/README.txt
+
+      - name: Verify public help & privacy pages return HTTP 200
+        run: |
+          set -euo pipefail
+          for url in "${HELP_URL}" "${PRIVACY_URL}"; do
+            ok=0
+            for i in $(seq 1 12); do
+              code="$(curl -sSL -o /dev/null -w '%{http_code}' "${url}" || echo 000)"
+              echo "Attempt ${i}: ${url} -> HTTP ${code}"
+              if [ "${code}" = "200" ]; then ok=1; break; fi
+              sleep 5
+            done
+            if [ "${ok}" != "1" ]; then
+              echo "ERROR: ${url} is not reachable with HTTP 200"
+              exit 1
+            fi
+          done
+
+      - name: Set up QEMU (multi-arch)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local amd64 image for Trivy vulnerability scan
+        uses: docker/build-push-action@v6
+        with:
+          context: kapi-sync
+          file: kapi-sync/Dockerfile.tos
+          platforms: linux/amd64
+          load: true
+          tags: kapi-sync:scan
+          build-args: |
+            VERSION=${{ env.IMAGE_TAG }}
+            SOURCE_REVISION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Install & run Trivy vulnerability gate (HIGH/CRITICAL)
+        run: |
+          set -euo pipefail
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
+          trivy --version
+          echo "=== Trivy full summary (HIGH/CRITICAL) ==="
+          trivy image --severity HIGH,CRITICAL --no-progress --format table kapi-sync:scan || true
+          echo "=== Trivy strict gate (exit 1 on any HIGH/CRITICAL) ==="
+          trivy image --severity HIGH,CRITICAL --no-progress --exit-code 1 kapi-sync:scan
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push multi-arch image (${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }})
+        uses: docker/build-push-action@v6
+        with:
+          context: kapi-sync
+          file: kapi-sync/Dockerfile.tos
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
+          build-args: |
+            VERSION=${{ env.IMAGE_TAG }}
+            SOURCE_REVISION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Package TOS 7 dual-arch Docker archives
+        run: |
+          python3 packaging/tos-docker/build_tos_docker.py \
+            --src-dir packaging/tos-docker \
+            --out-dir dist/tos-docker \
+            --platforms x86_64 aarch64
+          ls -la dist/tos-docker
+          cat dist/tos-docker/SHA256SUMS
+
+      - name: Validate with official TOSAppSelfTestingTool
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/tos-tool
+          curl -fsSL -o /tmp/tos-tool/TOSAppSelfTestingTool \
+            https://github.com/terramaster-tos/tos-app-pkg-tools/releases/download/v1.0.3-beta/TOSAppSelfTestingTool_amd64
+          chmod +x /tmp/tos-tool/TOSAppSelfTestingTool
+          for pkg in dist/tos-docker/kapi-sync_x86_64.tar.gz dist/tos-docker/kapi-sync_aarch64.tar.gz; do
+            echo "=== Self-testing: ${pkg} ==="
+            /tmp/tos-tool/TOSAppSelfTestingTool -c "${pkg}"
+          done
+
+      - name: Real container E2E test (compose + uid + health + auth + apk + restart)
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/kapi-e2e
+          mkdir -p /tmp/kapi-e2e/data
+          tar -xzf dist/tos-docker/kapi-sync_x86_64.tar.gz -C /tmp/kapi-e2e
+          sudo chown -R 1000:1000 /tmp/kapi-e2e/data
+
+          echo "--- docker compose config -q ---"
+          docker compose -f /tmp/kapi-e2e/docker-compose.yml config -q
+
+          cleanup() {
+            echo "--- container logs ---"
+            docker logs kapi-sync 2>&1 || true
+            docker compose -f /tmp/kapi-e2e/docker-compose.yml down || true
+          }
+          trap cleanup EXIT
+
+          echo "--- docker compose pull & up ---"
+          docker compose -f /tmp/kapi-e2e/docker-compose.yml pull
+          docker compose -f /tmp/kapi-e2e/docker-compose.yml up -d
+
+          wait_healthy() {
+            for i in $(seq 1 30); do
+              status="$(docker inspect -f '{{.State.Health.Status}}' kapi-sync 2>/dev/null || echo starting)"
+              echo "health attempt ${i}: ${status}"
+              if [ "${status}" = "healthy" ]; then return 0; fi
+              sleep 2
+            done
+            echo "ERROR: container did not become healthy in time"
+            exit 1
+          }
+
+          wait_healthy
+
+          UID_OUT="$(docker exec kapi-sync id -u)"
+          GID_OUT="$(docker exec kapi-sync id -g)"
+          echo "Container runtime uid:gid = ${UID_OUT}:${GID_OUT}"
+          [ "${UID_OUT}" = "1000" ] && [ "${GID_OUT}" = "1000" ]
+          echo "--- check Java runtime ---"
+          docker exec kapi-sync java -version 2>&1 | head -n 3
+
+          echo "--- check /v1/health ---"
+          HEALTH="$(curl -fsS http://127.0.0.1:8787/v1/health)"
+          echo "${HEALTH}"
+          echo "${HEALTH}" | jq -e '.ok == true and .server_version == "0.6.4"' > /dev/null
+
+          echo "--- check /panel/ ---"
+          PANEL_CODE="$(curl -s -o /tmp/kapi-e2e/panel.html -w '%{http_code}' http://127.0.0.1:8787/panel/)"
+          echo "/panel/ -> HTTP ${PANEL_CODE}"
+          [ "${PANEL_CODE}" = "200" ]
+
+          echo "--- check unauthenticated /v1/changes must be 401 ---"
+          CHANGES_CODE="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/v1/changes)"
+          echo "/v1/changes -> HTTP ${CHANGES_CODE}"
+          [ "${CHANGES_CODE}" = "401" ]
+
+          echo "--- check /android/apk ---"
+          APK_CODE="$(curl -s -o /tmp/kapi-e2e/guizhang.apk -w '%{http_code}' http://127.0.0.1:8787/android/apk)"
+          echo "/android/apk -> HTTP ${APK_CODE}"
+          [ "${APK_CODE}" = "200" ]
+          head -c 2 /tmp/kapi-e2e/guizhang.apk | grep -q 'PK'
+          echo "APK size=$(stat -c '%s' /tmp/kapi-e2e/guizhang.apk)"
+
+          echo "--- test docker restart recovery ---"
+          docker restart kapi-sync
+          wait_healthy
+          curl -fsS http://127.0.0.1:8787/v1/health | jq -e '.ok == true and .server_version == "0.6.4"' > /dev/null
+          curl -fsS -o /dev/null -w 'after restart /panel/ -> HTTP %{http_code}\n' http://127.0.0.1:8787/panel/
+
+          echo "=== E2E passed! ==="
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kapi-sync-tos-docker
+          if-no-files-found: error
+          path: |
+            dist/tos-docker/kapi-sync_x86_64.tar.gz
+            dist/tos-docker/kapi-sync_aarch64.tar.gz
+            dist/tos-docker/SHA256SUMS
+
+      - name: Publish GitHub Release
+        if: >-
+          startsWith(github.ref, 'refs/tags/tos-v')
+          || github.event.inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_TAG:-}" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "Publishing release ${TAG}"
+          gh release create "${TAG}" \
+            --latest=false \
+            --title "Guizhang Ledger Sync for TerraMaster TOS 7 Docker ${TAG}" \
+            --notes "归账记账同步服务 TOS 7 非 root 双架构 Docker 应用包（x86_64 / aarch64，镜像 jvsheng/kapi-sync:0.6.4，内置 Android 0.1.251 APK，通过 Trivy HIGH/CRITICAL 漏洞门禁）。使用说明：https://hongjiahao371-pixel.github.io/kapi/ 隐私政策：https://hongjiahao371-pixel.github.io/kapi/privacy.html" \
+            dist/tos-docker/kapi-sync_x86_64.tar.gz \
+            dist/tos-docker/kapi-sync_aarch64.tar.gz \
+            dist/tos-docker/SHA256SUMS

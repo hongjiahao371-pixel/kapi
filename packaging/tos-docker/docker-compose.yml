@@ -1,0 +1,28 @@
+version: "3.8"
+
+services:
+  kapi-sync:
+    image: jvsheng/kapi-sync:0.6.4
+    container_name: kapi-sync
+    restart: unless-stopped
+    user: "1000:1000"
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./data:/data
+    environment:
+      - TZ=Asia/Shanghai
+      - KAPI_FIRST_RUN_SETUP=1
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8787/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+x-app-meta:
+  web:
+    port: 8787
+    protocol: http
