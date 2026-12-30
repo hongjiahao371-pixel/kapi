@@ -3,11 +3,16 @@ package kapi.ledger.data
 import androidx.room.withTransaction
 import kotlinx.serialization.encodeToString
 import kapi.core.io.SmartBillParser
+import kapi.core.auto.CategoryIntelligence
+import kapi.core.auto.ImportCategoryHints
+import kapi.core.io.ImportReview
 import kapi.core.auto.PaymentId
 import kapi.core.auto.SubWallet
 import kapi.core.sync.SyncNamespace
 import kapi.ledger.auto.AutoCategory
 import kapi.core.io.BankBillParser
+import kapi.core.io.BankScreenMatch
+import kapi.ledger.auto.BankCrossSource
 import kapi.core.io.LedgerCsv
 import kapi.core.io.LedgerJson
 import kapi.core.io.TransferRow
@@ -133,7 +138,7 @@ class LedgerImportExport(
         account = t.accountId?.let { accts[it] },
         toAccount = t.toAccountId?.let { accts[it] },
         source = t.source,
-        externalKey = t.externalKey ?: PaymentId.importIdentity(t.note.orEmpty()),
+        externalKey = t.externalKey ?: if (BankScreenMatch.isSource(t.source)) null else PaymentId.importIdentity(t.note.orEmpty()),
         timeEvidence = kapi.core.auto.TransactionTime.decode(t.timeEvidenceJson),
         excludeFromBudget = t.excludeFromBudget,
         currencyConversionJson=t.currencyConversionJson,
@@ -205,6 +210,17 @@ class LedgerImportExport(
         require(p.rows.all { it.amountMinor in 1..99_999_999_999L }) { "金额超出范围或为零" }
         return prepare(p.rows,null)
     }
+    // The mapping key is source + direction + label, never a merchant. A choice for
+    // one unclassified purchase must not become the default for every other shop.
+    // Ignore legacy blanket mappings without erasing any saved user preferences.
+    private fun mappingKey(row: TransferRow): String? {
+        if (row.toAccount != null || row.category == null) return null
+        if (SmartBillParser.allowsCategoryPreservation(row.source)) {
+            if (ImportCategoryHints.placeholder(row.category)) return null
+        } else if (!ImportCategoryHints.reusableLabel(row.category)) return null
+        return ImportReview.categoryKey(row)
+    }
+
     private suspend fun prepare(rows:List<TransferRow>, parsed:SmartBillParser.Preview?):Preview = db.withTransaction {
         val ledger=selectedLedger()
         val accounts=db.accountDao().allForPush().filter { !it.deleted && it.availableIn(ledger) }
@@ -220,12 +236,12 @@ class LedgerImportExport(
             old.sortedBy { !it.deleted }.forEach { t ->
                 t.externalKey?.let { put("$it:${t.direction}",t) }
                 // Capture notes may contain both a commerce order and its wallet transaction ID.
-                val alias=PaymentId.importIdentity(t.note.orEmpty())
+                val alias=if(BankScreenMatch.isSource(t.source) || t.externalKey?.startsWith(BankScreenMatch.PREFIX) == true) null else PaymentId.importIdentity(t.note.orEmpty())
                 if(alias!=null && (t.externalKey==null || t.externalKey==alias ||
                     LedgerDedupe.walletKey(t.externalKey)==null)) put("$alias:${t.direction}",t)
             }
         }
-        val autoCategory=kapi.ledger.auto.AutoCategory.importDecisionResolver(db,ledger)
+        val snapshot=AutoCategory.snapshot(db,ledger)
         fun category(r:TransferRow):String? {
             val path=r.category?.split('/') ?: return null
             val options=categories.filter { c -> c.kind==r.direction && c.name==path.last() &&
@@ -266,28 +282,47 @@ class LedgerImportExport(
                 (r.direction=="EXPENSE" || r.direction=="INCOME") && SubWallet.platformAccount(r.account)==statementWallet
             val acct=if(walletPayment) platformId else account(r.account)
             val to=account(r.toAccount)
-            val platform=r.source in setOf(BankBillParser.SOURCE_WECHAT,BankBillParser.SOURCE_ALIPAY,kapi.core.io.BankPdfTable.SOURCE,SmartBillParser.SOURCE_BANK_TABLE)
-            val placeholder=kapi.core.auto.ImportCategoryHints.placeholder(r.category)
-            val decision=if(r.toAccount==null && (platform || placeholder)) autoCategory(r.merchant,r.note,r.direction,acct) else null
-            val automatic=decision?.categoryId
-            val hint=if(platform) kapi.core.auto.ImportCategoryHints.path(r.category,r.direction=="INCOME") else null
+            val platform = !SmartBillParser.allowsCategoryPreservation(r.source)
+            val placeholder = ImportCategoryHints.placeholder(r.category)
+            val automatic = if (r.toAccount == null && (platform || placeholder))
+                snapshot.decide(r.merchant, when (r.source) {
+                    SmartBillParser.SOURCE_BANK_TABLE, kapi.core.io.BankPdfTable.SOURCE ->
+                        kapi.core.auto.BankReceipt.categoryEvidence(r.note?.substringBefore('\n'),r.direction)
+                    else -> kapi.core.auto.CategoryRules.importText(r.note)
+                }, r.direction, acct) else null
+            val mapped = mappingKey(r)?.let(remembered::get)?.takeIf { id ->
+                categories.any { it.id == id && it.kind == r.direction }
+            }
+            // A concrete mapping is an explicit user choice, but must not mask a
+            // more specific active rule or bypass a conflict on the commit recheck.
+            val decision = when {
+                automatic?.needsReview == true -> automatic.copy(categoryId = null)
+                automatic?.source == "USER_RULE" || mapped == null -> automatic
+                else -> CategoryIntelligence.Decision(mapped, "IMPORT_MAPPING", "你保存的导入分类映射",
+                    listOf(CategoryIntelligence.Candidate(mapped, "你的映射")))
+            }
+            val hint=if(platform) ImportCategoryHints.path(r.category,r.direction=="INCOME") else null
             val hinted=hint?.let { path ->
                 val majors=categories.filter {it.kind==r.direction && it.parentId==null}
-                val major=majors.singleOrNull {it.name==path.major} ?: majors.singleOrNull {it.name in kapi.core.auto.ImportCategoryHints.aliases(path.major)}
+                val major=majors.singleOrNull {it.name==path.major} ?: majors.singleOrNull {it.name in ImportCategoryHints.aliases(path.major)}
                 val minors=categories.filter {it.kind==r.direction && it.parentId==major?.id && it.parentId!=null}
-                val minor=minors.singleOrNull {it.name==path.minor} ?: minors.singleOrNull {it.name in kapi.core.auto.ImportCategoryHints.aliases(path.minor.orEmpty())}
+                val minor=minors.singleOrNull {it.name==path.minor} ?: minors.singleOrNull {it.name in ImportCategoryHints.aliases(path.minor.orEmpty())}
                 minor?.id ?: major?.id
             }
-            val learned=kapi.core.io.ImportReview.categoryKey(r)?.let(remembered::get)?.takeIf {id ->categories.any {it.id==id && it.kind==r.direction} && r.toAccount==null}
-            val cat=learned ?: if(decision?.needsReview==true) null else if(platform) automatic ?: category(r) ?: hinted else category(r) ?: automatic
+            val cat = if (decision?.needsReview == true) null else decision?.categoryId ?: category(r) ?: hinted
             val resolved=r.copy(category=cn[cat],account=an[acct],toAccount=an[to])
             val id=r.externalKey
             val identity=LedgerDedupe.identity(id,r.note)
             val exact=id?.let { strong["$it:${r.direction}"] ?: knownPayment(LedgerDedupe.cacheKey(ledger,it))?.let(oldById::get)?.takeIf { t ->
                 t.direction==r.direction && LedgerDedupe.compatibleIdentity(identity,LedgerDedupe.identity(t.externalKey,t.note))
             } }
-            val weak=if(exact==null) matcher.suspected(resolved).filter { hit ->
+            val weak=if(exact==null) matcher.suspected(resolved, bankEvidence = r).filter { hit ->
                 val row=local[hit.index]
+                // A bank reference and a wallet order are independent identifiers.
+                // A corroborated bank match only offers review; it never auto-merges.
+                if (BankScreenMatch.screen(oldLocalRows[hit.index]) || BankScreenMatch.screen(resolved)) {
+                    return@filter hit.reason == ImportDuplicateMatcher.Reason.BANK_PAYMENT_TIME && editor.canEdit(row)
+                }
                 // A pre-consolidation wallet row may suggest review, never a strong match.
                 (LedgerDedupe.compatibleAccount(acct,row.accountId) ||
                     (walletPayment && row.toAccountId==null && row.accountId in legacyIds)) &&
@@ -295,7 +330,7 @@ class LedgerImportExport(
             } else emptyList()
             val existing=if(exact!=null) ExistingMatch(toTransferRow(exact,cn,an),exact.deleted,if(r.source==kapi.core.io.BankPdfTable.SOURCE) "银行明细标识相同" else "交易号相同",id=exact.id)
                 else weak.firstOrNull()?.let { hit -> ExistingMatch(oldLocalRows[hit.index],local[hit.index].deleted,hit.reason.label,weak.size) }
-            Candidate(r,acct,cat,to,if(exact?.deleted==true && exact.ledgerId==ledger) Match.DELETED else if(exact!=null) Match.DUPLICATE else if(weak.isNotEmpty()) Match.SUSPECTED else Match.NEW,existing,cn[cat],if(learned!=null) kapi.core.auto.CategoryIntelligence.Decision(learned,"IMPORT_MAPPING","你保存的导入分类映射",listOf(kapi.core.auto.CategoryIntelligence.Candidate(learned,"你的映射"))) else decision)
+            Candidate(r,acct,cat,to,if(exact?.deleted==true && exact.ledgerId==ledger) Match.DELETED else if(exact!=null) Match.DUPLICATE else if(weak.isNotEmpty()) Match.SUSPECTED else Match.NEW,existing,cn[cat],decision)
         }
         Preview(parsed,candidates,accounts,ledger)
     }
@@ -367,13 +402,25 @@ class LedgerImportExport(
                 require(c.toAccountId==null || c.toAccountId!=account) { "划转的转出和转入账户不能相同" }
                 val categoryId=approvedAi ?: c.categoryId ?: if(preserveSourceCategories && c.classification?.needsReview!=true) r.category?.let { path -> importedCategories[path to r.direction] ?: importedCategory(path,r.direction,preview.ledgerId,deviceId).also {importedCategories[path to r.direction]=it} } else null
                 val created=editor.createTransaction(r.amountMinor,r.direction,account,r.occurredAt,preview.ledgerId,deviceId,
-                    note=r.note,merchant=r.merchant,categoryId=categoryId,toAccountId=c.toAccountId,source=if(r.source=="MANUAL") "IMPORT" else r.source,
+                    note=r.note,merchant=r.merchant,categoryId=categoryId,toAccountId=c.toAccountId,source=if(r.source=="MANUAL") "IMPORT" else if(r.source==BankScreenMatch.MANUAL) BankScreenMatch.SOURCE else r.source,
                     externalKey=r.externalKey,id=r.externalKey?.let { LedgerDedupe.importRecordId(preview.ledgerId,it,r.direction) } ?: java.util.UUID.randomUUID().toString(),confidence=if(categoryId!=null) 0.8 else 0.0,
                     timeEvidenceJson=r.timeEvidence?.let(kapi.core.auto.TransactionTime::encode),excludeFromBudget=r.excludeFromBudget,currencyConversionJson=r.currencyConversionJson)
                 writtenIndices.add(i)
-                if(rememberCategoryMappings) preview.manualCategories[i]?.let {id ->kapi.core.io.ImportReview.categoryKey(r)?.let {key ->learned.getOrPut(key){mutableSetOf()}.add(id)}}
+                if(rememberCategoryMappings) preview.manualCategories[i]?.let {id ->mappingKey(r)?.let {key ->learned.getOrPut(key){mutableSetOf()}.add(id)}}
                 record(created,"ADDED")
                 added++
+            }
+            // Recheck only pending captures whose amount and direction were imported.
+            val amounts = writtenIndices.mapTo(hashSetOf()) { i ->
+                val row = fresh.candidates[i].row
+                row.amountMinor to row.direction
+            }
+            if (amounts.isNotEmpty()) db.autoDraftDao().forLedger(preview.ledgerId).filter {
+                (it.amountMinor to it.direction) in amounts
+            }.forEach { snapshot ->
+                val current = db.autoDraftDao().byId(snapshot.id) ?: return@forEach
+                val checked = BankCrossSource.review(db, current) { row, _ -> editor.canEdit(row) }
+                if (checked != current) db.autoDraftDao().upsert(checked)
             }
             val batchId=java.util.UUID.randomUUID().toString()
             val p=preview.parsed

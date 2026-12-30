@@ -81,6 +81,43 @@ object CategoryRules {
         Rule("餐饮", null, listOf("外卖餐饮", "餐饮消费")),
     )
 
+    // 实际购买的服务优先于地点、平台和用途描述。只引用现有分类，不改变铺库顺序。
+    private val PRECISE_EXPENSE: List<Rule> = listOf(
+        Rule("交通", "停车", listOf("停车费", "停车缴费", "停车场缴费", "停车服务费", "停车月卡", "泊车费", "泊车缴费", "临时停车", "车位管理费")),
+        Rule("交通", "过路费", listOf("高速公路通行费", "高速通行费", "ETC通行费", "过桥费", "过路费")),
+        Rule("交通", "公共交通", listOf("机场大巴", "机场快线车票", "机场巴士", "地铁乘车", "公交乘车", "地铁车票", "长途汽车票", "客运汽车票", "客运车票")),
+        Rule("交通", "打车", listOf("顺风车行程", "网约车订单", "出租车费", "快车行程", "专车行程", "打车费")),
+        Rule("交通", "火车", listOf("高铁票", "动车票", "火车票", "铁路客票", "铁路车票")),
+        Rule("交通", "飞机", listOf("飞机票", "航空客票", "机票预订", "航班改签")),
+        Rule("旅行", "景点门票", listOf("景区门票", "景点门票", "景区入园", "博物馆门票", "动物园门票", "公园门票", "度假区门票", "景区门票预订")),
+        Rule("旅行", "酒店住宿", listOf("酒店预订", "酒店预定", "住宿费", "酒店房费", "民宿预订", "民宿房费", "宾馆住宿")),
+        Rule("交通", "车辆保养", listOf("机动车保险", "机动车商业险", "汽车保险", "车辆保险", "车险保费", "交强险")),
+        Rule("医疗", "保险", listOf("医疗险保费", "医保保费", "健康险保费", "意外险保费", "保费缴清", "保费代扣", "保费续缴", "保费缴纳", "续缴保费")),
+        Rule("交通", null, listOf("汽车充电费", "汽车充电订单", "汽车充电服务", "充电桩充电", "充电站充电", "充电桩服务费", "新能源车充电", "电动车充电费", "电动自行车充电费")),
+        Rule("通讯", "话费", listOf("流量加油包", "流量叠加包", "流量充值", "流量月包", "手机话费", "手机充值", "话费充值")),
+        Rule("居住", "宽带", listOf("宽带续费", "宽带费", "宽带年费", "宽带缴费")),
+        Rule("日用", "清洁", listOf("空调清洗", "油烟机清洗", "洗衣机清洗", "洗衣机槽清洁", "洗衣服务", "衣服干洗", "衣物干洗", "洗鞋服务", "清洁剂", "除垢剂")),
+        Rule("购物", "家电", listOf("电火锅", "电煮锅", "电炖锅", "燃气灶", "燃气热水器", "电热水器", "电磁炉", "空气炸锅")),
+        Rule("餐饮", "正餐", listOf("卤味饭", "卤肉饭", "卤味套餐饭", "卤味拌面")),
+        Rule("育儿", "奶粉尿布", listOf("辅食米粉", "婴儿米粉", "婴幼儿米粉", "婴儿营养米粉", "宝宝米粉", "宝宝营养米粉", "婴幼儿营养米粉")),
+        Rule("宠物", "宠物医疗", listOf("宠物疫苗", "宠物驱虫", "犬用驱虫", "猫用驱虫", "宠物门诊", "动物医院", "宠物医院")),
+        Rule("宠物", "口粮", listOf("猫粮", "狗粮", "猫咪零食", "狗狗零食", "猫零食", "犬零食", "宠物零食", "宠物食品", "猫罐头", "狗罐头", "猫条零食", "宠物冻干")),
+        Rule("宠物", "宠物用品", listOf("猫咪玩具", "狗狗玩具", "逗猫棒", "宠物玩具", "猫砂盆", "宠物尿垫", "宠物沐浴露")),
+        Rule("医疗", "药品", listOf("阿莫西林", "布洛芬", "对乙酰氨基酚", "感冒颗粒", "退热贴", "止咳糖浆")),
+        Rule("日用", "个护", listOf("儿童牙膏", "儿童牙刷", "婴儿湿巾", "洗剪吹", "理发服务")),
+        Rule("购物", "数码", listOf("手机充电器", "车载充电器", "充电头", "游戏耳机", "游戏键盘", "游戏鼠标", "游戏手柄", "笔记本电脑", "游戏本电脑")),
+        Rule("娱乐", "游戏", listOf("游戏点券", "游戏充值")),
+    )
+
+    // 代发只是到账方式，不能用它区分工资、奖金、劳务费和报销。
+    private val PRECISE_INCOME: List<Rule> = listOf(
+        Rule("退款", null, listOf("退款", "退货款", "退票款", "退费到账")),
+        Rule("报销", null, listOf("报销", "理赔款", "保险赔付")),
+        Rule("兼职", null, listOf("稿费", "劳务报酬", "劳务费", "兼职收入")),
+        Rule("奖金", null, listOf("年终奖", "项目奖金", "绩效奖金", "销售提成")),
+        Rule("理财", null, listOf("银行结息", "账户结息", "活期结息", "季度结息", "存款利息", "基金分红", "现金分红")),
+    )
+
     private val EXPENSE_RULES: List<Rule> = listOf(
         // 软件和影音的具体名称优先于设备品牌；泛泛的「会员/订阅」不说明用途。
         Rule("其他", "软件服务", listOf(
@@ -131,11 +168,11 @@ object CategoryRules {
         )),
         // ---------- 餐饮 · 咖啡茶饮 ----------
         Rule("餐饮", "咖啡茶饮", listOf(
-            "咖啡", "星巴克", "瑞幸", "库迪", "manner", "MANNER",
-            "奶茶", "喜茶", "奈雪", "蜜雪", "茶百道", "古茗", "沪上阿姨",
+            "咖啡", "星巴克", "瑞幸", "库迪", "MANNER",
+            "手打柠檬茶", "冰美式", "奶茶", "喜茶", "奈雪", "蜜雪", "茶百道", "古茗", "沪上阿姨",
             "茶铺", "茶楼",
             "书亦", "益禾堂", "茶颜", "霸王茶姬", "茶饮", "咖啡店",
-            "luckin", "Luckin", "coffee",
+            "Luckin", "coffee",
         )),
         // ---------- 餐饮 · 酒水 ----------
         Rule("餐饮", "酒水", listOf(
@@ -157,7 +194,7 @@ object CategoryRules {
             "麦当劳", "肯德基", "汉堡王", "必胜客", "德克士", "塔斯汀", "大米先生",
             // 菜名/业态直呼（2026-10-04 OPPO 真机：渝八两重庆鸡公煲，美团
             // 外卖的微信账单，商户字段只有「美团」平台名，全靠商品行救回来）
-            "煸鸡", "鸡公煲", "黄焖鸡", "酸菜鱼", "烤鱼", "牛蛙", "卤味", "熟食", "新疆菜", "大盘鸡", "烤羊排", "拌面",
+            "煸鸡", "鸡公煲", "黄焖鸡", "酸菜鱼", "烤鱼", "牛蛙", "熟食", "新疆菜", "大盘鸡", "烤羊排", "拌面",
         )),
         // **刻意没有「餐饮」的兜底规则。**
         //
@@ -198,18 +235,18 @@ object CategoryRules {
             "地铁", "公交", "乘车码", "一卡通", "公交卡", "轨道交通", "有轨电车",
         )),
         Rule("交通", "火车", listOf("12306", "火车票", "铁路")),
-        Rule("交通", "飞机", listOf("机票", "航空", "机场", "携程", "去哪儿", "飞猪", "南航", "国航", "东航")),
+        Rule("交通", "飞机", listOf("机票", "航空公司", "航空运输", "南方航空", "中国国航", "国际航空", "东方航空", "海南航空", "厦门航空", "春秋航空", "航班客票")),
         Rule("交通", "停车", listOf("停车", "车位", "车库", "泊车")),
         Rule("交通", "车辆保养", listOf("洗车", "4S店", "轮胎", "机油", "车险", "年检")),
-        Rule("交通", "过路费", listOf("高速", "ETC", "过路费", "通行费")),
-        Rule("交通", "共享单车", listOf("共享单车", "共享电单车", "美团电单车", "美团单车", "哈啰单车", "电单车骑行", "助力车", "哈啰骑行")),
+        Rule("交通", "过路费", listOf("高速公路", "高速费", "ETC", "过路费", "通行费")),
+        Rule("交通", "共享单车", listOf("共享单车", "共享电单车", "美团电单车", "美团单车", "哈啰单车", "电单车骑行", "助力车", "哈啰骑行", "青桔单车", "青桔骑行", "共享自行车")),
 
         // ---------- 旅行（2026-10-02 竞品对齐，新增顶级） ----------
         // 钱迹把旅行独立成一级是对的：一次出行是"机票+酒店+门票"的支出大项，
         // 埋在娱乐下统计失真。**机票/火车刻意留在交通**——飞行未必是度假（出差、
         // 探亲都是），而且交通的 8 细类是既有强项，不为对齐把已判准的拽走。
         // 旅行收住宿与游玩：这两个词只会在出行时出现。
-        Rule("旅行", "酒店住宿", listOf("酒店", "民宿", "客栈", "青旅", "度假", "公寓式酒店")),
+        Rule("旅行", "酒店住宿", listOf("酒店", "民宿", "客栈", "青旅", "度假村住宿", "度假酒店", "公寓式酒店")),
         Rule("旅行", "景点门票", listOf("旅游", "景点", "景区", "度假区", "门票代订")),
 
         // ---------- 育儿（2026-10-02 竞品对齐，新增顶级） ----------
@@ -236,7 +273,7 @@ object CategoryRules {
         Rule("购物", "数码", listOf(
             "小米之家", "华为商城", "苹果官方",
             "数码", "电脑城", "电子产品", "消费电子",
-            "耳机", "蓝牙耳机", "音箱", "充电宝", "数据线", "充电线", "移动电源",
+            "耳机", "蓝牙耳机", "音箱", "充电宝", "数据线", "充电线", "移动电源", "充电器", "充电插头", "充电适配器",
             "Type-C转换", "Type-C转", "USB转接头", "转换USB", "扩展坞",
             "平板", "笔记本电脑", "台式机", "显卡", "硬盘", "U盘", "路由器",
             "打印机", "3D打印", "相机", "摄像头", "TP-LINK", "TL-IPC", "开发板", "ESP32", "微单", "单反", "键盘", "鼠标", "显示器", "智能手表", "手环",
@@ -246,7 +283,7 @@ object CategoryRules {
             "李宁", "安踏", "太平鸟", "森马", "海澜之家", "波司登", "ONLY",
             "以纯", "美特斯邦威", "服饰", "服装", "衣服", "鞋店", "箱包",
             // 衣物本体。淘宝/京东的旗舰店名字毫无信息量，全靠这些词。
-            "短袖", "T恤", "t恤", "衬衫", "裤子", "外套", "羽绒服", "连衣裙",
+            "短袖", "T恤", "衬衫", "裤子", "外套", "羽绒服", "连衣裙",
             "卫衣", "毛衣", "西装", "牛仔裤", "运动鞋", "球鞋", "帽子", "围巾", "内衣", "内裤", "內裤", "内褲", "內褲", "文胸", "睡衣", "袜子",
             // （童装已迁到「育儿」顶级，见上。）
         )),
@@ -268,7 +305,7 @@ object CategoryRules {
         // 烟酒（2026-10-03 咔皮对齐：咔皮购物下有「烟」）。只收买酒的词；
         // 喝酒的店（酒吧/精酿）由更靠前的 餐饮/酒水 接。
         Rule("购物", "烟酒", listOf("香烟", "烟草", "烟酒", "白酒", "红酒", "洋酒", "黄酒")),
-        Rule("购物", "图书", listOf("图书", "书店", "当当", "新华书店", " kindle", " Kindle")),
+        Rule("购物", "图书", listOf("图书", "书店", "当当", "新华书店", "Kindle")),
         Rule("购物", "家居", listOf("家具", "沙发", "床垫", "收纳", "宜家", "林氏木业", "全友", "顾家", "家居")),
         // 品牌词（2026-10-02 用户指认：小佩是宠物品牌 PETKIT）。页面自带的
         // 「宠物」分类角标不是每屏都有，品牌名才是商户自己的稳定信号。
@@ -282,16 +319,16 @@ object CategoryRules {
         Rule("宠物", "宠物服务", listOf("宠物服务", "宠物美容", "宠物寄养", "宠物训练", "洗猫", "洗狗", "猫洗澡", "狗洗澡", "猫咪洗护", "宠物洗护")),
         // **刻意不收「猫」「狗」单字**：猫眼电影、热狗这些词会被子串命中——
         // 和「交通银行」同一个坑。具体词收不够时宁可漏判，让用户自己挑。
-        Rule("宠物", null, listOf("宠物", "宠物店", "猫咖", "狗咖", "小佩", "petkit", "PETKIT", "波奇", "麦富迪")),
+        Rule("宠物", null, listOf("宠物", "宠物店", "猫咖", "狗咖", "小佩", "PETKIT", "波奇", "麦富迪")),
 
         // ---------- 居住 ----------
-        Rule("居住", "房租", listOf("房租", "租金", "房东", "中介费", "押金")),
+        Rule("居住", "房租", listOf("房租", "房屋租金", "租房押金", "房屋押金", "房东", "租房中介费")),
         // （燃气费那条已前移到交通之前，见上——防燃气公司的能源字号被加油抢走。）
         Rule("居住", "物业", listOf("物业", "物业费", "取暖费", "暖气费")),
         Rule("居住", "宽带", listOf("宽带", "网费", "固话")),
 
         // ---------- 通讯 ----------
-        Rule("通讯", "话费", listOf("话费", "手机充值", "手机缴费", "流量包", "充值中心")),
+        Rule("通讯", "话费", listOf("话费", "手机充值", "手机缴费", "流量包")),
         Rule("通讯", "快递", listOf("快递", "运费", "寄件", "裹裹", "顺丰", "圆通", "中通", "申通", "菜鸟", "京东物流", "邮政")),
 
         Rule("通讯", "话费", listOf("中国移动", "中国联通", "中国电信"), merchantOnly = true),
@@ -301,17 +338,16 @@ object CategoryRules {
         // 摄像头页），整串只出现在分类位，不会误伤别的话。
         Rule("日用", null, listOf("日用百货")),
         Rule("日用", "超市", listOf(
-            "超市", "沃尔玛", "家乐福", "永辉", "盒马", "大润发", "山姆", "华润万家", "苏果",
+            "超市", "沃尔玛", "家乐福", "永辉", "盒马", "大润发", "山姆", "华润万家", "苏果", "叮咚买菜", "美团买菜", "多多买菜", "朴朴生鲜",
         )),
-        Rule("日用", "便利店", listOf("便利店", "711", "7-11", "全家", "罗森", "美宜佳", "十足")),
+        Rule("日用", "便利店", listOf("便利店", "711", "7-11", "全家便利", "FamilyMart", "罗森", "美宜佳", "十足")),
         Rule("日用", "个护", listOf("牙膏", "洗发水", "沐浴露", "纸巾", "理发", "美容美发", "美甲", "剪发")),
         Rule("日用", "清洁", listOf("洗洁精", "洗衣液", "拖把", "抹布", "消毒液", "家政保洁", "干洗服务", "洗衣服务")),
 
         // ---------- 娱乐 ----------
         Rule("娱乐", "电影", listOf("电影", "影院", "影城", "猫眼", "淘票票", "万达影城", "CGV", "UME")),
-        Rule("娱乐", "游戏", listOf("游戏", "Steam", "steam", "腾讯游戏", "网易游戏", "点券")),
-        // 「游戏充值」不在词表：它是支付宝分类推荐位的 chip 文案（2026-10-02
-        // 审计，MiniMax 会员订阅页被它劫持成游戏）。真游戏充值页认「游戏」就够。
+        Rule("娱乐", "游戏", listOf("游戏", "Steam", "腾讯游戏", "网易游戏", "点券")),
+        // 支付宝推荐区也可能出现“游戏充值”，匹配前须移除推荐区。
         Rule("娱乐", "演出", listOf("演出", "演唱会", "话剧", "音乐会", "大麦", "门票", "livehouse")),
         // （旅行规则已上移为**顶级分类**，见交通块之后——2026-10-02 竞品对齐。）
         Rule("娱乐", "运动健身", listOf("健身", "篮球", "羽毛球", "瑜伽", "游泳", "Keep", "乐刻", "超级猩猩")),
@@ -329,9 +365,9 @@ object CategoryRules {
         Rule("医疗", null, listOf("医院", "门诊", "挂号", "急诊", "住院", "体检", "诊所", "输液")),
 
         // ---------- 教育 ----------
-        Rule("教育", "培训", listOf("培训", "课程", "网课", "补课", "学而思", "新东方", "猿辅导", "作业帮", " tuition")),
+        Rule("教育", "培训", listOf("培训", "培训费", "课程", "网课", "补课", "学而思", "新东方", "猿辅导", "作业帮", "tuition")),
         // （幼儿园已迁到「育儿/幼教学费」——那笔钱是养孩子不是上学，2026-10-02 竞品对齐。）
-        Rule("教育", "学费", listOf("学费", "学校", "大学", "研究生", "培训费")),
+        Rule("教育", "学费", listOf("学费", "学校", "大学", "研究生")),
         Rule("教育", "书籍文具", listOf("文具", "笔记本", "笔袋", "书包", "打印", "复印", "教材", "教辅", "课本")),
         Rule("教育", "考试", listOf("报名费", "考试费", "四六级", "教资", "CPA", "证书")),
 
@@ -351,7 +387,7 @@ object CategoryRules {
 
         // ---------- 其他 ----------
         Rule("其他", "罚款", listOf("罚款", "违章", "滞纳金")),
-        Rule("其他", "手续费", listOf("手续费", "服务费", "年费", "利息", "违约金")),
+        Rule("其他", "手续费", listOf("手续费", "银行服务费", "银行卡服务费", "提现服务费", "转账服务费", "网银服务费", "银行年费", "银行卡年费", "信用卡年费", "账户管理费", "分期利息", "借款利息", "违约金")),
     )
 
     // ==================================================================
@@ -359,10 +395,10 @@ object CategoryRules {
     // ==================================================================
 
     private val INCOME_RULES: List<Rule> = listOf(
-        Rule("工资", null, listOf("工资", "薪资", "薪水", "月薪", "代发")),
+        Rule("工资", null, listOf("工资", "薪资", "薪水", "月薪", "发薪")),
         Rule("奖金", null, listOf("奖金", "年终奖", "绩效", "提成", "补贴")),
         Rule("兼职", null, listOf("兼职", "劳务", "外快", "稿费")),
-        Rule("理财", null, listOf("理财", "利息", "收益", "基金", "余额宝", "零钱通", "分红", "赎回", "理财通")),
+        Rule("理财", null, listOf("理财", "利息", "收益", "基金", "分红", "赎回", "结息")),
         Rule("退款", null, listOf("退款", "退货", "退票")),
         Rule("报销", null, listOf("报销", "赔付", "理赔")),
         Rule("红包", null, listOf("红包")),
@@ -376,6 +412,9 @@ object CategoryRules {
      * 它们不是商户名，拿去匹配规则只会制造假账。2026-10-01 真机上一笔
      * `merchant="加载中"` 就是这么被记成"餐饮"的。
      */
+    // For classification only. Learning still uses the original user-visible key first.
+    fun merchantForCategory(merchant:String?):String? = PurchaseEvidence.payee(merchant).ifBlank { null }
+
     private val PLACEHOLDER_MERCHANTS = listOf(
         "（没读到商户）", "没读到商户", "加载中", "正在加载", "加载失败", "未知商户",
     )
@@ -391,7 +430,9 @@ object CategoryRules {
     /** Native transfer results have explicit transfer status or a recipient awaiting
      * collection. Their payee is a person, even if the nickname resembles a brand.
      * Ordinary 支付成功/付款成功 merchant receipts keep normal category matching. */
+    private val pendingRecipient = Regex("""(?m)^待.{1,60}确认收款$""")
     private fun isNativePeerTransfer(text: String): Boolean =
+        ("确认收款" in text && pendingRecipient.containsMatchIn(text)) ||
         WechatPaymentResult.read(text)!=null || AlipayPaymentResult.canonicalText(text)?.lineSequence()?.any {
             it.startsWith("转账成功￥")
         } == true
@@ -404,7 +445,7 @@ object CategoryRules {
         WechatQrCounterparty.hasPeerHeading(text) ||
             ("个人" in text && qrCollection.containsMatchIn(text) && personalPayee.containsMatchIn(text))
 
-    private fun walletCategory(lines:List<String>):Path? {
+    private fun walletCategory(lines:List<String>, commercial:Boolean=false):Path? {
         val value=ScreenFields.valuesNear(lines,"账单分类",ScreenFields.orientation(lines))
             .singleOrNull()?.trimEnd('>','›','〉',' ')
         return when(value) {
@@ -413,6 +454,9 @@ object CategoryRules {
             "教育培训" -> Path("教育","培训")
             "日用百货" -> Path("日用")
             "数码电器" -> Path("购物","数码")
+            "交通出行" -> if (commercial) Path("交通") else null
+            "医疗健康" -> if (commercial) Path("医疗") else null
+            "服饰装扮" -> if (commercial) Path("购物","服饰") else null
             else -> null
         }
     }
@@ -446,7 +490,7 @@ object CategoryRules {
         if(merchant.isNullOrBlank() || personalCode(text) || "对方账户" in text ||
             "转给" in text || PeerPaymentReceipt.read(text)!=null || isNativePeerTransfer(text))return null
         val product=NoteComposer.productText(text) ?: return null
-        if (isPromotion(product) || BASKET_SEPARATOR.containsMatchIn(product))return null
+        if (isPromotion(product) || basketItems(product).size!=1)return null
         val item=expenseProduct(product) ?: return null
         val wallet=walletCategory(ScreenFields.collapse(text.lines()))
         return item.takeIf { expenseProduct(merchant)==item && (wallet==null || wallet.major==item.major) }
@@ -459,10 +503,11 @@ object CategoryRules {
                 if(income) Path("红包") else Path("人情","红包")
             } else null
         }
-        val rules = if (income) INCOME_RULES else EXPENSE_RULES
-        val raw = merchant?.trim().orEmpty()
-        val m = if (PLACEHOLDER_MERCHANTS.any { raw.contains(it) }) "" else raw
-        val text = rawText?.trim().orEmpty()
+        val rules = if (income) INCOME_MATCHES else CLASSIFICATION_RULES
+        val payee = PurchaseEvidence.payee(merchant)
+        val raw = if(income) PurchaseEvidence.incomeTitle(payee) else payee
+        val m = if (PLACEHOLDER_MERCHANTS.any { raw.contains(it) } || !income && ambiguousCharge(raw)) "" else raw
+        val text = purchaseSection(rawText.orEmpty())
 
         // 0. 转账页整类豁免：`对方账户` 在 ⇒ 这是人与人的往来（转出/收款），
         // 页面上的「转账红包」分类值/推荐 chip 是界面噪音，品类规则一律不参与。
@@ -475,34 +520,26 @@ object CategoryRules {
         // 人与人的往来不猜品类，与「对方账户」同一理由。
         // 支付宝红包有专属「红包说明」，区别于普通转账的「转账红包」分类入口。
         val lines = ScreenFields.collapse(text.lines())
+        if (WechatQrCounterparty.hasPeerHeading(text)) return null
         if (income && (WalletReceiptRecognition.separateRefund(lines) || text.contains("退款成功") || text.contains("退款到账") || "退款方式" in lines))
             return Path("退款")
+        if (("红包" in text || "红包" in raw) && lines.any { packetNonPayment.matches(it) }) return null
         val packet = ScreenFields.valueNear(lines, "红包说明", ScreenFields.orientation(lines))
-        if (packet?.contains("红包") == true) {
+        if (packet != null && packetLabel.matches(packet)) {
             return if (income) Path("红包") else Path("人情", "红包")
         }
         if (income && text.contains("收钱码收款") && text.contains("收款方式"))return null
-        if (isNativePeerTransfer(text) || text.contains("对方账户") || text.contains("转给") ||
-            WechatQrCounterparty.hasPeerHeading(text)) return null
+        if (isNativePeerTransfer(text) || text.contains("对方账户") || text.contains("转给")) return null
 
         if (!income && personalCode(text)) return walletCategory(lines)
-
-        // 0.5 分类推荐位（「为您推荐」+ 分类 chips）是界面噪音，整体剥掉。
-        // chips 是支付宝在猜你可能要的分类入口，不是这笔账的分类：
-        // 2026-10-02 审计，MiniMax 会员订阅页因 chip「游戏充值」被劫持成游戏。
-        // 真机 3 页证实 chips 夹在 为您推荐 … 计入收支/开关 之间，lazy 截断即可。
-        //
-        // 「商家小程序」行（微信账单页跳商户小程序的导航入口）同理剥掉——
-        // 那一行是**平台的全名**，不是这笔的消费内容。2026-10-04 OPPO 真机：
-        // 微信付的美团外卖（渝八两重庆鸡公煲 31.90），这行是
-        // 「美团丨外卖团购特价美食**酒店**电影」，里面的「酒店」把一笔外卖
-        // 拽进了 旅行/酒店住宿。
-        val cleaned = text
-            .replace(Regex("(?s)为您推荐.*?(?=计入收支|开关|备注)"), "")
-            .replace(Regex("(?m)^\\s*商家小程序.*$"), "")
+        // Completed red packets are personal transactions, so the merchant is usually
+        // absent. Require the entire result template, never a nickname or an offer.
+        if (rawText != null && "红包" in rawText && WalletPaymentCompletion.packages.any {
+                WalletPaymentCompletion.read(it,rawText)?.kind==WalletPaymentCompletion.Kind.REDPACKET
+            }) return if (income) null else Path("人情","红包")
 
         // 商品字段比平台字号和页面分类更具体；优先匹配未截断的真实交易内容。
-        val product = NoteComposer.productText(cleaned)
+        val product = productOrPlain(text)
         if (!product.isNullOrBlank()) {
             if (!income) {
                 // Promotion services are not the goods advertised or the activity of
@@ -513,9 +550,10 @@ object CategoryRules {
                     return Path("其他","软件服务")
                 // Multiple explicitly listed purchases must agree. Different subtypes in
                 // one major use that major; unrelated majors (or unknown items) need review.
-                val items = product.split(BASKET_SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() }
+                if (ambiguousCharge(product)) return null
+                val items = basketItems(product)
                 if (items.size > 1) {
-                    val paths = items.map(::expenseProduct)
+                    val paths = items.map(::basketPath)
                     if (paths.any { it == null }) return null
                     val known = paths.filterNotNull().distinct()
                     return when {
@@ -528,20 +566,27 @@ object CategoryRules {
                 // Do not let a hospital, shop or restaurant at that address win.
                 if (parkingProvider.containsMatchIn(m) && parkingLocation.matches(product))
                     return Path("交通", "停车")
+                if (CourierEvidence.charge(m, product, text)) return CourierEvidence.path
                 expenseProduct(product)?.let { return it }
                 // Tea flavours occur in unrelated goods. Require a food business
                 // and a drink or outlet name, never a bare keyword in the page.
                 if(drinkBusiness.containsMatchIn(m) && drinkOrder.containsMatchIn(product))
                     return Path("餐饮","咖啡茶饮")
             } else {
-                rules.firstOrNull { r -> !r.merchantOnly && !r.rawOnly &&
-                    r.keywords.any { matchesKeyword(product, it) }
-                }?.let { return Path(it.major, it.minor) }
+                if (PurchaseEvidence.incomeTitle(product).isEmpty()) return null
+                firstMatch(product, INCOME_MATCHES)?.let { return it }
             }
         }
-        val page = classificationText(cleaned)
+        // Never run arbitrary category labels through the product rules.
+        val page = evidenceText(text,includeLabel=false)
+        if (!income && product == null && CourierEvidence.charge(m, page, text)) return CourierEvidence.path
+        if (!income && CourierEvidence.carrierOnly(m, product, text, page)) return CourierEvidence.path
         if (!income && product.isNullOrBlank() && isPremium(m)) return Path("医疗", "保险")
 
+        if (!income && m.isNotEmpty()) {
+            if (m=="全家") return Path("日用","便利店")
+            firstMatch(m,PRECISE_EXPENSE)?.let { return it }
+        }
         // 1. 商户名。第一轮只跑 merchantOnly 的规则，第二轮跑其余——
         // rawOnly 的（平台名）两轮都不参与，只在原文轮兜底。
         if (m.isNotEmpty()) {
@@ -561,28 +606,23 @@ object CategoryRules {
             }
         }
 
-        // 2. 账单原文兜底。商户名不认识时，商品标题是这个唯一的信息源。
-        // merchantOnly 的规则在原文轮**必须跳过**——那条约束的全文就是
-        // "只从商户名认"（外卖是菜名、红包是转账页噪音，出现在原文里一律不算）。
+        // Structured payment information is never searched for purchases.
         if (page.isEmpty() && m.isEmpty()) return null
-        for (r in rules) {
-            if (r.merchantOnly || r.rawOnly) continue
-            if (r.keywords.any { matchesKeyword(page, it) }) return Path(r.major, r.minor)
+        if (page.isNotEmpty() && page!=product) {
+            if (income) firstMatch(PurchaseEvidence.incomeTitle(page),INCOME_MATCHES)?.let { return it }
+            else if (!ambiguousCharge(page)) firstMatch(page,PRODUCT_EXPENSE_RULES)?.let { return it }
         }
         // A broad product hint must not suppress a more specific merchant/business.
         if (!income && product != null) PRODUCT_FALLBACK_RULES.firstOrNull { r ->
             r.keywords.any { matchesKeyword(product, it) }
         }?.let { return Path(it.major, it.minor) }
         if (!income && MerchantConsensus.OCR_REVIEW !in text) {
-            registeredShop(m,ScreenFields.collapse(cleaned.lines()),product)?.let { return it }
+            registeredShop(m,ScreenFields.collapse(text.lines()),product)?.let { return it }
         }
         // 明确的账单分类可兜到大类；商品/商户证据仍优先。商业服务、转账红包、
         // 文化休闲语义太宽，不据此猜细类；加载中的页面不使用分类兜底。
         if (!income && m.isNotEmpty()) {
-            when (ScreenFields.valueNear(lines, "账单分类", ScreenFields.orientation(lines))) {
-                "餐饮美食" -> return Path("餐饮")
-                "数码电器" -> return Path("购物")
-            }
+            walletCategory(lines,commercial=true)?.let { return it }
         }
         for (r in rules.filter { it.rawOnly && !it.merchantOnly }) {
             if (r.keywords.any { matchesKeyword("$m\n$page", it) }) return Path(r.major, r.minor)
@@ -602,18 +642,69 @@ object CategoryRules {
 
     private val drinkBusiness = Regex("餐饮|饮品|茶饮|饮料|甜品|茶店")
     private val drinkOrder = Regex("""(?:^|[:：·])(?:手打|鲜榨|招牌)?(?:柠檬茶|果茶|杨枝甘露|奶盖茶|果汁|拿铁)(?:[（(]|$)""")
-    private val PRODUCT_EXPENSE_RULES = (PRODUCT_RULES + EXPENSE_RULES).filter { !it.merchantOnly && !it.rawOnly }
-    private val BASKET_SEPARATOR = Regex("[、；;]|\\s+\\+\\s+")
+    // Keep the shared taxonomy intact, but never classify by broad courier tokens alone.
+    private val CLASSIFICATION_RULES = EXPENSE_RULES.filterNot { it.major == "通讯" && it.minor == "快递" }
+    private val PRODUCT_EXPENSE_RULES = (PRECISE_EXPENSE + PRODUCT_RULES + CLASSIFICATION_RULES).filter { !it.merchantOnly && !it.rawOnly }
+    private val INCOME_MATCHES = PRECISE_INCOME + INCOME_RULES
+    private val recommendations = Regex("(?s)为您推荐.*?(?=计入收支|开关|备注|账单分类|交易详情|支付时间|付款方式|$)")
+    private val miniProgram = Regex("""(?m)^\s*商家小程序.*$""")
+    private fun purchaseSection(raw:String):String {
+        var text=raw.trim()
+        if ("商家小程序" in text) text=text.replace(miniProgram,"")
+        if ("为您推荐" !in text) return text
+        // The accessibility tree may present the entire receipt bottom-up.
+        // Remove the recommendation block in visual order, keeping field orientation.
+        val rows=text.lines()
+        val reverse=rows.any { it.trim()=="为您推荐" } &&
+            ScreenFields.orientation(rows.map(String::trim))==ScreenFields.Orientation.VALUE_BEFORE_LABEL
+        if (!reverse) return text.replace(recommendations,"").trim()
+        return rows.asReversed().joinToString("\n").replace(recommendations,"")
+            .lines().asReversed().joinToString("\n").trim()
+    }
+
+    private val unqualifiedCharge = Regex("""充电(?:服务费|费|订单)""")
+    private fun ambiguousCharge(value:String) = "充" in value &&
+        unqualifiedCharge.matches(value.filterNot(Char::isWhitespace))
+
+    private fun productOrPlain(text:String):String? = PurchaseEvidence.product(text) ?:
+        text.takeIf { it.isNotBlank() && '\n' !in it && !hasField(it) && ScreenFields.isUsableValue(it) }?.let(PurchaseEvidence::purpose)
+
+    private fun hasField(line:String) = ScreenFields.FIELD_LABELS.any { label ->
+        line == label || (line.startsWith(label) && line[label.length] in " :：")
+    }
+    private fun firstMatch(text:String,rules:List<Rule>):Path? =
+        rules.firstOrNull { r -> r.keywords.any { matchesKeyword(text,it) } }?.let { Path(it.major,it.minor) }
+
+    private val BASKET_SEPARATOR = Regex("[、；;]|\\s+[+＋]\\s+")
+
+    // A compact + can be a model, quantity or language name. Only split when
+    // every component identifies a purchase. Keep C++, 2+1 and 维生素C+ intact.
+    private fun basketPath(part:String):Path? =
+        if (CourierEvidence.charge("",part,part)) CourierEvidence.path else expenseProduct(part)
+
+    private fun basketItems(value:String):List<String> {
+        val items=value.split(BASKET_SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() }
+        if ('+' !in value && '＋' !in value) return items
+        return items.flatMap { item ->
+            val parts=item.split('+','＋').map { it.trim() }
+            if (parts.size in 2..12 && parts.all { it.isNotBlank() && basketPath(it)!=null }) parts else listOf(item)
+        }
+    }
 
     private fun isPromotion(product:String)=listOf("必火推广","广告投放","推广服务","广告推广","推广费","流量推广").any(product::contains)
 
     // A premium charge describes the service. The insured subject is not the purchase.
     private val paidPremium = Regex("保费(?:缴清|已缴|缴纳|支付|代扣|扣款|续缴|自动扣款)|(?:缴纳|支付|代扣|续缴|扣缴)保费|保险费(?:缴清|扣款|缴纳)")
+    private val vehiclePremium = Regex("车险|汽车保险|机动车|车辆保险|交强险")
     private fun isPremium(value: String): Boolean =
-        "车险" !in value && "推荐" !in value && "赠送" !in value && "广告" !in value &&
+        "保" in value && !vehiclePremium.containsMatchIn(value) && "推荐" !in value && "赠送" !in value && "广告" !in value &&
             paidPremium.containsMatchIn(value.filterNot(Char::isWhitespace))
 
     private fun expenseProduct(product: String): Path? {
+        if (ambiguousCharge(product)) return null
+        // A dine-in marker followed by a venue is evidence of a meal, not of
+        // a specific dish or of shopping at the mall in the address.
+        if (product.startsWith("【堂食】") || product.startsWith("[堂食]")) return Path("餐饮")
         if (isPremium(product)) return Path("医疗", "保险")
         if (listOf("泡泡玛特", "POPMART", "POP MART", "LABUBU", "收藏公仔", "手办")
                 .any { matchesKeyword(product, it) }) return Path("娱乐", "潮玩")
@@ -627,8 +718,16 @@ object CategoryRules {
         return Path(rule.major, rule.minor)
     }
 
+    // A shop name, coupon or promotion containing 红包 is not a peer payment.
+    // Receipts with a specific recipient are handled by the verified templates above.
+    private val packetLabel = Regex("""(?:微信|支付宝)?(?:已收到|收到|领取|发出|发送|发给|发|收)?(?:普通|拼手气|口令|群|生日|新年|节日|春节|拜年|结婚)?红包""")
+    private val packetNonPayment = Regex("""(?:(?:当前|交易|支付)状态[：: ]*)?(?:(?:支付|付款|交易|发送|领取)失败|交易关闭|已取消|已退回|已退还|待支付|待付款|待领取|账单列表|交易列表|领取红包)""")
+
     private fun matchesKeyword(text: String, keyword: String): Boolean {
         if (!text.contains(keyword, ignoreCase = true)) return false
+        if (keyword == "红包") return packetLabel.matches(text)
+        if (keyword=="电费" && "充" in text)
+            return "电费" in text.filterNot(Char::isWhitespace).replace("充电费","")
         // ASCII 品牌必须完整匹配：Keep ≠ Keeper，长编号中的 711 也不是便利店。
         // 中文门店后缀仍允许，如「711便利店」「7-11万达店」。
         if (keyword.all { it.code < 128 } && keyword.any { it.isLetterOrDigit() }) {
@@ -643,20 +742,35 @@ object CategoryRules {
         "(?i)(?<![a-z0-9])api\\s*(费用|充值|调用|计费|额度|credits)|接口调用费|模型调用费|token\\s*充值",
     ).containsMatchIn(classificationText(rawText))
 
+    /** An ambiguous basket or a transfer must not silently inherit a shop's usual category. */
+    fun excludeMerchantHistory(rawText:String?, income:Boolean):Boolean {
+        if(rawText.isNullOrBlank()) return false
+        val text=purchaseSection(rawText)
+        if ("对方账户" in text || "转给" in text || isNativePeerTransfer(text) ||
+            PeerPaymentReceipt.read(text)!=null) return true
+        if (income) return false
+        val product=productOrPlain(text) ?: return false
+        return isPromotion(product) || ambiguousCharge(product) ||
+            WechatMerchantLayout.storedValue(text) || basketItems(product).size>1
+    }
+
     /** Relevant alternatives only; personal counterparties never generate guesses from nicknames. */
     fun candidates(merchant:String?,rawText:String?,income:Boolean):List<Path> =
         candidates(rawText,income,classify(merchant,rawText,income),merchant)
 
     fun candidates(rawText:String?,income:Boolean,primary:Path?,merchant:String?=null):List<Path> {
-        if (!income && WechatMerchantLayout.storedValue(rawText.orEmpty())) return emptyList()
-        val text=rawText.orEmpty()
+        val text=purchaseSection(rawText.orEmpty())
         PeerPaymentReceipt.read(text)?.let {peer->
             return if(peer.kind==PeerPaymentReceipt.Kind.RED_PACKET) listOfNotNull(primary) else emptyList()
         }
         if(isNativePeerTransfer(text) || text.contains("对方账户") || text.contains("转给") ||
             WechatQrCounterparty.hasPeerHeading(text)) return emptyList()
         if(personalCode(text))return listOfNotNull(primary)
-        val product=NoteComposer.productText(text)
+        val product=productOrPlain(text)
+        if (!income && WechatMerchantLayout.storedValue(text)) {
+            return if (CourierEvidence.courierCard(merchant, product, text)) listOf(CourierEvidence.path) else emptyList()
+        }
+        if (!income && primary == CourierEvidence.path) return listOf(CourierEvidence.path)
         if(!income && product!=null && isPromotion(product))return emptyList()
         if(!income && primary==null && merchant!=null && merchant.endsWith("店") &&
             "仓库" in text && product!=null && stockNumber.matches(product) &&
@@ -664,7 +778,10 @@ object CategoryRules {
             return listOf(Path("购物"))
         if(!income && primary==Path("交通","停车") && product!=null && parkingLocation.matches(product))
             return listOf(primary)
-        val parts=if(!income && product!=null) product.split(BASKET_SEPARATOR).mapNotNull {expenseProduct(it.trim())} else emptyList()
+        val parts=if(!income && product!=null) {
+            val items=basketItems(product)
+            if(items.size>1) items.mapNotNull(::basketPath) else listOfNotNull(expenseProduct(product))
+        } else emptyList()
         return (listOfNotNull(primary)+parts).distinct().take(3)
     }
 
@@ -675,27 +792,26 @@ object CategoryRules {
             ScreenFields.FIELD_LABELS.any { label -> line == label ||
                 listOf("：", ":", " ").any { line.startsWith(label + it) } }
         }
-        return if (structured) note else "商品说明：$note"
+        if (structured) return note
+        // Importers append bookkeeping context (fees, tags, split details) on
+        // separate lines. Never search those for a purchase.
+        return PurchaseEvidence.purpose(note.substringBefore('\n'))?.let { "商品说明：$it" }
     }
 
     /** 用户内容规则和内置兜底共用：有字段结构时，不拿整页导航和付款账户猜分类。 */
     fun classificationText(rawText: String?): String {
-        val text = rawText.orEmpty()
-            .replace(Regex("(?s)为您推荐.*?(?=计入收支|开关|备注|账单分类|交易详情|商品说明|商品|支付时间|付款方式|$)"), "")
-            .replace(Regex("(?m)^\\s*商家小程序.*$"), "")
+        val text=purchaseSection(rawText.orEmpty())
+        return productOrPlain(text) ?: evidenceText(text,includeLabel=true)
+    }
+
+    private fun evidenceText(text:String,includeLabel:Boolean):String {
         val lines = ScreenFields.collapse(text.lines())
-        val structured = lines.any { line ->
-            ScreenFields.FIELD_LABELS.any { label ->
-                // Geometry OCR joins label and value with a space. Treat these rows
-                // like colon-delimited fields, so card perks and navigation stay out.
-                line == label || (line.startsWith(label) && line[label.length] in " :：")
-            }
-        }
-        if (!structured) return text
+        val structured = lines.any(::hasField) || lines.any { it.startsWith("交易渠道 ") || it.startsWith("支付渠道 ") || it.startsWith("商品名称 ") }
+        if (!structured) return text.lines().mapNotNull(PurchaseEvidence::purpose).joinToString("\n")
         val orientation = ScreenFields.orientation(lines)
         return listOfNotNull(
-            NoteComposer.productText(text),
-            ScreenFields.valueNear(lines, "账单分类", orientation),
+            PurchaseEvidence.product(text),
+            if (includeLabel) ScreenFields.valueNear(lines, "账单分类", orientation) else null,
             // 理财赎回等专用账单将交易类型放在标题，不放商品字段。
             lines.firstOrNull { it.startsWith("理财通赎回") || it.startsWith("零钱通收益") },
             // 单独的平台名可以兜底购物；平台小程序的完整广告名称不参与。

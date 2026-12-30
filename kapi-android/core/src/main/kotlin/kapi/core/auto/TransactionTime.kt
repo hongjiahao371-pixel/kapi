@@ -48,7 +48,8 @@ object TransactionTime {
         val lines=ScreenFields.collapse(text.lines())
         val paid=listOf("支付时间","付款时间","扣款时间","交易时间","转账时间","领取时间","发送时间")
         val received=listOf("退款成功时间","退款时间","到账时间","收款时间")
-        val created=listOf("交易创建时间","创建时间","下单时间")
+        val created=if(UnionPayReceipt.APP_TITLE in lines) listOf("订单时间","交易创建时间","创建时间","下单时间")
+            else listOf("交易创建时间","创建时间","下单时间")
         val labels=paid+received+created
         // Resolve ambiguous neighbours by the whole page's layout, rather than one date line.
         var before=0;var after=0;var firstOrientation:ScreenFields.Orientation?=null

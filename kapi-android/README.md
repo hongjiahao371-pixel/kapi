@@ -1,6 +1,6 @@
-# 归账 Android 0.1.249
+# 归账 Android 0.1.251
 
-本分支提供归账 Android 0.1.249 的工程快照，版本码 2077408。可在 Android Studio 中打开 `kapi-android/`，同时保留仓库内的 `shared/recognition/` 供本地测试使用。根目录 README 中的正式 APK 链接对应已公开的 Release。
+本分支提供归账 Android 0.1.251 的工程快照，版本码 2077608。可在 Android Studio 中打开 `kapi-android/`，同时保留仓库内的 `shared/recognition/` 供本地测试使用。根目录 README 中的正式 APK 链接对应已公开的 Release。
 
 在「设置 → 关于归账 → 检查更新」可手动检查或启用每日自动检查。详见[应用内更新](APP-UPDATES.md)。
 
@@ -10,6 +10,7 @@
 
 | 内容 | 源码 |
 | --- | --- |
+| 消费分类与账单核对 | [分类规则](core/src/main/kotlin/kapi/core/auto/CategoryRules.kt) · [商品与摘要](core/src/main/kotlin/kapi/core/auto/PurchaseEvidence.kt) · [跨渠道查重](app/src/main/kotlin/kapi/ledger/auto/BankCrossSource.kt) |
 | 首页、记账与编辑 | [账本](app/src/main/kotlin/kapi/ledger/ui/LedgerScreen.kt) · [记一笔](app/src/main/kotlin/kapi/ledger/ui/AddTransactionScreen.kt) · [编辑](app/src/main/kotlin/kapi/ledger/ui/TransactionEditDialog.kt) |
 | 主题与共用组件 | [主题](app/src/main/kotlin/kapi/ledger/ui/Theme.kt) · [底栏效果](app/src/main/kotlin/kapi/ledger/ui/LiquidGlass.kt) · [页面组件](app/src/main/kotlin/kapi/ledger/ui/PageChrome.kt) |
 | 自动记账与核对 | [读屏入口](app/src/main/kotlin/kapi/ledger/auto/KapiAccessibilityService.kt) · [识别处理](app/src/main/kotlin/kapi/ledger/auto/AutoCapturePipeline.kt) · [待确认](app/src/main/kotlin/kapi/ledger/ui/DraftsScreen.kt) |
@@ -29,7 +30,7 @@ gradle -PkapiDebugSuffix=.verify :app:assembleDebug
 gradle -PkapiDebugSuffix=.verify :core:test :app:testDebugUnitTest :nas-import:test
 ```
 
-若已有[正式版 APK](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.249)，可将上面的 Python 命令替换为 `python3 scripts/prepare-receipt-models.py --apk /path/to/guizhang-android-0.1.249.apk`，从本地安装包离线提取模型。添加 `--check` 仅检查指定 APK 中的模型，省略 `--apk` 并使用 `--check` 则仅检查本地资源。
+若已有[正式版 APK](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.251)，可将上面的 Python 命令替换为 `python3 scripts/prepare-receipt-models.py --apk /path/to/guizhang-android-0.1.251.apk`，从本地安装包离线提取模型。添加 `--check` 仅检查指定 APK 中的模型，省略 `--apk` 并使用 `--check` 则仅检查本地资源。
 
 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。调试包使用独立的 `kapi.ledger.verify` 包名和本机调试签名，默认禁用自动读屏组件。使用测试数据查看界面，不要卸载原版或覆盖已有账本。测试报告位于各模块的 `build/reports/tests/`。
 

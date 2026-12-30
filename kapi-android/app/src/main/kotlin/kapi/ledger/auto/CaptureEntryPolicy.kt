@@ -75,6 +75,8 @@ internal object CaptureEntryPolicy {
     fun categoryText(review:DraftReview, discardMerchantEvidence:Boolean=false):String? {
         val draft = review.draft
         val text = draft.rawText ?: return null
+        if (draft.originPackage in kapi.core.auto.BankReceipt.packages)
+            return if(discardMerchantEvidence)null else kapi.core.auto.BankReceipt.categoryEvidence(draft.note,draft.direction)
         if (discardMerchantEvidence) return if (WechatMerchantLayout.storedValue(text))
             "商品 "+kapi.core.auto.NoteComposer.productText(text) else null
         return if (merchantDisputed(draft) && review.manualProof!=null)
@@ -145,6 +147,8 @@ internal object CaptureEntryPolicy {
     }
 
     fun needsIndividualReview(draft: AutoDraftEntity): Boolean =
-        !standard(draft.direction) || merchantChosen(draft) || merchantDisputed(draft) || weakMatch(draft) || draft.rawText.orEmpty().startsWith(ReceiptEvidence.AMOUNT_REVIEW_TAG) ||
+        draft.originPackage in kapi.core.auto.BankReceipt.packages ||
+            (draft.direction=="EXPENSE" && WechatMerchantLayout.storedValue(draft.rawText.orEmpty())) ||
+            !standard(draft.direction) || merchantChosen(draft) || merchantDisputed(draft) || weakMatch(draft) || draft.rawText.orEmpty().startsWith(ReceiptEvidence.AMOUNT_REVIEW_TAG) ||
             draft.sources.split(',').any { it.trim() == CHOSEN_BY_USER || it.trim()==HISTORY || it.trim()==WEAK_MERCHANT }
 }

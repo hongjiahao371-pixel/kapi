@@ -24,14 +24,23 @@ data class PersonalLearnedCategory(val merchant: String, val direction: String, 
 /** Only user-confirmed category samples can teach; disabling leaves the transactions intact. */
 class PersonalCategoryLearning(private val db: KapiDatabase) {
     private val json = Json { ignoreUnknownKeys = true }
-    suspend fun samples(ledger:String):List<kapi.core.auto.CategoryIntelligence.Sample> {
+    internal data class History(
+        val samples: List<kapi.core.auto.CategoryIntelligence.Sample>,
+        val blockedAliases: Set<Pair<String,String>>,
+    )
+    suspend fun samples(ledger:String):List<kapi.core.auto.CategoryIntelligence.Sample> = history(ledger).samples
+    internal suspend fun history(ledger:String): History {
         val controls=db.merchantLearningControlDao().forLedger(ledger).associateBy {it.direction to it.merchant}
         val excluded=controls.mapValues {(_,c)->runCatching {json.decodeFromString<List<String>>(c.ignoredTxnIdsJson).toSet()}.getOrElse {emptySet()}}
-        return db.txnDao().manualLearningTransactions(ledger).mapNotNull {t->
+        // If a displayed name has been disabled or reset, a stripped payment-channel
+        // alias must not resurrect its old suggestion. New direct samples can still teach.
+        val blocked=controls.filter { (key,c) -> !c.enabled || excluded[key].orEmpty().isNotEmpty() }.keys
+        val samples=db.txnDao().manualLearningTransactions(ledger).mapNotNull {t->
             val key=MerchantLearning.key(t.merchant) ?: return@mapNotNull null
             if(controls[t.direction to key]?.enabled==false || t.id in excluded[t.direction to key].orEmpty()) return@mapNotNull null
             kapi.core.auto.CategoryIntelligence.Sample(t.id,t.merchant.orEmpty(),t.categoryId.orEmpty(),t.direction,t.occurredAt,t.amountMinor,t.externalKey)
         }
+        return History(samples,blocked)
     }
     suspend fun histograms(ledger:String,direction:String?=null):Map<String,Map<String,List<Pair<String,Int>>>> {
         val samples=samples(ledger)

@@ -41,8 +41,8 @@ object WalletPaymentCompletion {
             val canonical=AlipayPaymentResult.canonicalText(prepared) ?: return null
             val merchant=kapi.core.llm.LocalTextParser.parse(canonical)?.merchant
             val kind=when {
-                merchant in setOf("支付宝红包","发普通红包","普通红包","拼手气红包")->Kind.REDPACKET
                 canonical.lines().any {it.startsWith("转账成功")}->Kind.TRANSFER
+                merchant in setOf("支付宝红包","发普通红包","普通红包","拼手气红包")->Kind.REDPACKET
                 else->Kind.MERCHANT_OR_SCAN
             }
             return Receipt(kind,canonical)

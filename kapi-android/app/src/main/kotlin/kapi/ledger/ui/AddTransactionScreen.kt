@@ -103,6 +103,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kapi.core.auto.CategoryIntelligence
 import kapi.core.llm.Direction
 import kapi.ledger.data.CategoryEntity
 import kapi.ledger.data.LedgerRepository
@@ -141,6 +142,14 @@ private sealed interface RecognizeState {
     ) : RecognizeState
     data class Fail(val detail: String) : RecognizeState
 }
+
+/** A model fallback belongs to the original screenshot, not to an edited transaction. */
+internal fun screenshotCategoryDecision(
+    current: CategoryIntelligence.Decision, original: CategoryIntelligence.Decision?,
+    unchanged: Boolean,
+): CategoryIntelligence.Decision =
+    if (unchanged && original?.source == "CLOUD" && current.categoryId == null && !current.needsReview)
+        original else current
 
 /**
  * 记一笔。
@@ -192,20 +201,31 @@ fun AddTransactionScreen(
     var currencyCaptureText by rememberSaveable {mutableStateOf<String?>(null)}
     var foreignCode by remember {mutableStateOf<String?>(null)}
     var foreignAmount by remember {mutableStateOf("")}
-    var categoryDecision by remember { mutableStateOf<kapi.core.auto.CategoryIntelligence.Decision?>(null) }
+    var categoryDecision by remember { mutableStateOf<CategoryIntelligence.Decision?>(null) }
     var categoryManuallyPicked by rememberSaveable { mutableStateOf(false) }
     var tags by rememberSaveable { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var duplicateSave by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
     androidx.activity.compose.BackHandler(enabled = saving) {}
-    LaunchedEffect(accountId,isExpense,merchant,note,ledgerId,recognize) {
+    // Do not let a save race an outstanding reclassification for an edited screenshot.
+    val categoryRequest = remember(accountId, isExpense, merchant, note, ledgerId, recognize, categoryManuallyPicked) {
+        if (recognize is RecognizeState.Done && !categoryManuallyPicked) Any() else null
+    }
+    var completedRequest by remember { mutableStateOf<Any?>(null) }
+    val categoryPending = categoryRequest != null && categoryRequest !== completedRequest
+    LaunchedEffect(categoryRequest) {
+        if (categoryRequest == null) return@LaunchedEffect
         val done=recognize as? RecognizeState.Done ?: return@LaunchedEffect
-        if(categoryManuallyPicked) return@LaunchedEffect
-        val raw=done.suggestion.evidenceText.takeIf {merchant==done.draft.merchant && note==done.draft.note} ?: kapi.core.auto.CategoryRules.importText(note)
+        val sameText = merchant == done.draft.merchant.orEmpty() && note == done.draft.note.orEmpty()
+        val raw = done.suggestion.evidenceText.takeIf { sameText } ?: kapi.core.auto.CategoryRules.importText(note)
         val next=vm.categoryDecision(ledgerId,merchant,raw,if(isExpense) "EXPENSE" else "INCOME",accountId)
-        categoryDecision=next
-        if(next.categoryId!=null || next.needsReview) categoryId=next.categoryId
+        if (categoryManuallyPicked) return@LaunchedEffect
+        val unchanged = sameText && done.draft.direction == (if (isExpense) Direction.EXPENSE else Direction.INCOME)
+        val resolved = screenshotCategoryDecision(next, done.suggestion.classification, unchanged)
+        categoryDecision = resolved
+        categoryId = resolved.categoryId
+        completedRequest = categoryRequest
     }
     LaunchedEffect(manualAccounts, accounts) {
         if (accounts.isNotEmpty() && manualAccounts.none { it.id == accountId }) accountId = ""
@@ -306,7 +326,7 @@ fun AddTransactionScreen(
     val activeAccount = manualAccounts.firstOrNull { it.id == accountId }
     // Accounts may be ready before the independent current-ledger record flow.
     val canSave = (amountMinor ?: 0L) > 0 && activeAccount != null && resolvedLedger != null &&
-        !directionNeedsReview && !saving && recognize !is RecognizeState.Busy
+        !directionNeedsReview && !categoryPending && !saving && recognize !is RecognizeState.Busy
 
     // Keep the one measured keyboard slot; shared chrome does not consume IME insets.
     KapiPageSurface(modifier.fillMaxSize()) {
@@ -363,7 +383,14 @@ fun AddTransactionScreen(
                 KapiSegments(
                     labels=listOf("支出","收入"),
                     selectedIndex=if(directionNeedsReview)-1 else if(isExpense)0 else 1,
-                    onSelect={index->isExpense=index==0;directionNeedsReview=false},
+                    onSelect={index->
+                        if(isExpense != (index==0)) {
+                            categoryId = null
+                            categoryManuallyPicked = false
+                        }
+                        isExpense=index==0
+                        directionNeedsReview=false
+                    },
                     modifier=Modifier.widthIn(max=234.dp).fillMaxWidth(),
                 )
                 Text("金额（元）",style=MaterialTheme.typography.bodySmall,color=tones.secondary,
@@ -404,7 +431,7 @@ fun AddTransactionScreen(
             }
             Spacer(Modifier.height(12.dp))
 
-            categoryDecision?.let {decision->
+            categoryDecision?.takeUnless { categoryPending }?.let {decision->
                 Text(if(categoryManuallyPicked) "分类依据：你的本次选择" else "分类依据：${decision.reason}",style=MaterialTheme.typography.bodySmall,color=InkSoft)
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     decision.candidates.mapNotNull {option->visibleCategories.firstOrNull{it.id==option.categoryId}}.forEach {candidate->
@@ -502,7 +529,7 @@ fun AddTransactionScreen(
         var showDupConfirm by remember { mutableStateOf(false) }
         var dupTxn by remember { mutableStateOf<kapi.ledger.data.TxnEntity?>(null) }
         val saveHint=saveError ?: when {
-            saving || recognize is RecognizeState.Busy -> null
+            saving || categoryPending || recognize is RecognizeState.Busy -> null
             directionNeedsReview -> "选择支出或收入后可保存"
             amount.isEmpty() -> "输入金额后可保存"
             amountMinor==null || amountMinor<=0L ->

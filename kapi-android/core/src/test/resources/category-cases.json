@@ -1281,5 +1281,1090 @@
     "raw": "账单详情\n商品：重疾险每月续费\n当前状态：支付成功\n支付时间：2026-10-06 11:41:45",
     "income": false,
     "expected": "医疗/保险"
+  },
+  {
+    "name": "builtin-parking-station",
+    "merchant": "地铁站物业",
+    "raw": "账单详情\n商品：地铁站停车费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/停车"
+  },
+  {
+    "name": "builtin-parking-terminal",
+    "merchant": "机场公司",
+    "raw": "账单详情\n商品：机场停车费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/停车"
+  },
+  {
+    "name": "builtin-parking-hospital",
+    "merchant": "昆明医院",
+    "raw": "账单详情\n商品：医院停车缴费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/停车"
+  },
+  {
+    "name": "builtin-parking-hotel",
+    "merchant": "旅居酒店",
+    "raw": "账单详情\n商品：酒店临时停车费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/停车"
+  },
+  {
+    "name": "builtin-parking-merchant",
+    "merchant": "机场停车场",
+    "raw": "账单详情\n商品：收银收款\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/停车"
+  },
+  {
+    "name": "builtin-parking-clinic",
+    "merchant": "智慧停车",
+    "raw": "账单详情\n商品：门诊挂号费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "医疗"
+  },
+  {
+    "name": "builtin-travel-rail",
+    "merchant": "携程",
+    "raw": "账单详情\n商品：携程高铁票\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/火车"
+  },
+  {
+    "name": "builtin-travel-rail2",
+    "merchant": "飞猪",
+    "raw": "账单详情\n商品：动车票订单\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/火车"
+  },
+  {
+    "name": "builtin-travel-trip",
+    "merchant": "去哪儿",
+    "raw": "账单详情\n商品：去哪儿景区门票\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "旅行/景点门票"
+  },
+  {
+    "name": "builtin-travel-stay",
+    "merchant": "飞猪",
+    "raw": "账单详情\n商品：飞猪酒店预订\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "旅行/酒店住宿"
+  },
+  {
+    "name": "builtin-travel-platform",
+    "merchant": "携程",
+    "raw": "账单详情\n商品：订单支付\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-travel-mall",
+    "merchant": "飞猪旅行",
+    "raw": "账单详情\n商品：订单支付\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-travel-air",
+    "merchant": "航旅服务",
+    "raw": "账单详情\n商品：飞机票订单\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/飞机"
+  },
+  {
+    "name": "builtin-travel-fare",
+    "merchant": "机场服务",
+    "raw": "账单详情\n商品：机场大巴车票\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/公共交通"
+  },
+  {
+    "name": "builtin-travel-transit",
+    "merchant": "某某出行",
+    "raw": "账单详情\n商品：城际客运汽车票\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/公共交通"
+  },
+  {
+    "name": "builtin-travel-hotel",
+    "merchant": "机场酒店",
+    "raw": "账单详情\n商品：门店收款\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "旅行/酒店住宿"
+  },
+  {
+    "name": "builtin-rideshare",
+    "merchant": "哈啰出行",
+    "raw": "账单详情\n商品：顺风车行程费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/打车"
+  },
+  {
+    "name": "builtin-bike",
+    "merchant": "青桔骑行",
+    "raw": "账单详情\n商品：青桔单车骑行费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/共享单车"
+  },
+  {
+    "name": "builtin-toll-pass",
+    "merchant": "道路服务",
+    "raw": "账单详情\n商品：高速公路通行费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/过路费"
+  },
+  {
+    "name": "builtin-toll-etc",
+    "merchant": "道路服务",
+    "raw": "账单详情\n商品：ETC扣费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/过路费"
+  },
+  {
+    "name": "builtin-toll-usb",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：高速U盘\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "builtin-toll-cable",
+    "merchant": "拼多多",
+    "raw": "账单详情\n商品：高速数据线\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "builtin-gas-stove",
+    "merchant": "天猫",
+    "raw": "账单详情\n商品：家用燃气灶\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "购物/家电"
+  },
+  {
+    "name": "builtin-gas-boiler",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：燃气热水器\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "购物/家电"
+  },
+  {
+    "name": "builtin-gas-bill",
+    "merchant": "昆仑燃气",
+    "raw": "账单详情\n商品：居民燃气缴费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "居住/水电燃气"
+  },
+  {
+    "name": "builtin-home-power",
+    "merchant": "国家电网",
+    "raw": "账单详情\n商品：小区电费缴纳\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "居住/水电燃气"
+  },
+  {
+    "name": "builtin-home-bundle",
+    "merchant": "移动通信",
+    "raw": "账单详情\n商品：家庭宽带年费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "居住/宽带"
+  },
+  {
+    "name": "builtin-home-rent",
+    "merchant": "房屋管理中心",
+    "raw": "账单详情\n商品：房屋租金\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "居住/房租"
+  },
+  {
+    "name": "builtin-deposit",
+    "merchant": "租赁公司",
+    "raw": "账单详情\n商品：共享雨伞押金\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-car-rental",
+    "merchant": "出行公司",
+    "raw": "账单详情\n商品：租车押金\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-ev-fee",
+    "merchant": "充电服务",
+    "raw": "账单详情\n商品：新能源汽车充电费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通"
+  },
+  {
+    "name": "builtin-ev-tariff",
+    "merchant": "能源服务",
+    "raw": "账单详情\n商品：充电桩充电服务费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通"
+  },
+  {
+    "name": "builtin-ev-socket",
+    "merchant": "国网充电",
+    "raw": "账单详情\n商品：电动汽车充电订单\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通"
+  },
+  {
+    "name": "builtin-ev-ambiguous",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品：充电费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-battery",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：手机充电器\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "builtin-battery-pack",
+    "merchant": "共享服务",
+    "raw": "账单详情\n商品：共享充电宝租借\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "builtin-telecom",
+    "merchant": "中国移动",
+    "raw": "账单详情\n商品：国内流量加油包\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "通讯/话费"
+  },
+  {
+    "name": "builtin-telecom-data",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：5G流量叠加包\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "通讯/话费"
+  },
+  {
+    "name": "builtin-telecom-null",
+    "merchant": "充值中心",
+    "raw": "账单详情\n商品：订单支付\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-telecom-game",
+    "merchant": "充值中心",
+    "raw": "账单详情\n商品：游戏充值中心\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "娱乐/游戏"
+  },
+  {
+    "name": "builtin-telecom-fuel",
+    "merchant": "中国石化",
+    "raw": "账单详情\n商品：92号汽油加油\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/加油"
+  },
+  {
+    "name": "builtin-baby-rice",
+    "merchant": "母婴店",
+    "raw": "账单详情\n商品：婴儿营养米粉\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "育儿/奶粉尿布"
+  },
+  {
+    "name": "builtin-baby-solid",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：宝宝辅食米粉\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "育儿/奶粉尿布"
+  },
+  {
+    "name": "builtin-baby-meal",
+    "merchant": "小吃店",
+    "raw": "账单详情\n商品：牛肉米粉\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "餐饮/正餐"
+  },
+  {
+    "name": "builtin-baby-drug",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：儿童布洛芬混悬液\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "医疗/药品"
+  },
+  {
+    "name": "builtin-baby-tooth",
+    "merchant": "拼多多",
+    "raw": "账单详情\n商品：儿童牙膏\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "日用/个护"
+  },
+  {
+    "name": "builtin-child-book",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：儿童绘本\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "育儿/玩具绘本"
+  },
+  {
+    "name": "builtin-pet-treats",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：宠物零食\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "宠物/口粮"
+  },
+  {
+    "name": "builtin-pet-kibble",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：猫粮冻干零食\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "宠物/口粮"
+  },
+  {
+    "name": "builtin-pet-toys",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：猫咪玩具\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "宠物/宠物用品"
+  },
+  {
+    "name": "builtin-pet-vet",
+    "merchant": "宠物医院",
+    "raw": "账单详情\n商品：宠物疫苗接种\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "宠物/宠物医疗"
+  },
+  {
+    "name": "builtin-pet-plan",
+    "merchant": "某某保险",
+    "raw": "账单详情\n商品：宠物医疗险保费缴纳\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "医疗/保险"
+  },
+  {
+    "name": "builtin-car-plan",
+    "merchant": "某某保险",
+    "raw": "账单详情\n商品：汽车保险保费缴纳\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "交通/车辆保养"
+  },
+  {
+    "name": "builtin-adult-snacks",
+    "merchant": "便利店",
+    "raw": "账单详情\n商品：零食大礼包\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "餐饮/零食"
+  },
+  {
+    "name": "builtin-adult-cinema",
+    "merchant": "猫眼",
+    "raw": "账单详情\n商品：电影票\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "娱乐/电影"
+  },
+  {
+    "name": "builtin-hotpot-appliance",
+    "merchant": "拼多多",
+    "raw": "账单详情\n商品：多功能电火锅\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "购物/家电"
+  },
+  {
+    "name": "builtin-hotpot-food",
+    "merchant": "海底捞",
+    "raw": "账单详情\n商品：火锅套餐\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "餐饮/火锅"
+  },
+  {
+    "name": "builtin-coffee-clean",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：咖啡机清洁剂\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "日用/清洁"
+  },
+  {
+    "name": "builtin-market",
+    "merchant": "叮咚买菜",
+    "raw": "账单详情\n商品：商户消费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "日用/超市"
+  },
+  {
+    "name": "builtin-market-specific",
+    "merchant": "美团买菜",
+    "raw": "账单详情\n商品：宠物狗粮\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "宠物/口粮"
+  },
+  {
+    "name": "builtin-family",
+    "merchant": "便利店",
+    "raw": "账单详情\n商品：全家便利店购物\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "日用/便利店"
+  },
+  {
+    "name": "builtin-family-life",
+    "merchant": "某某有限公司",
+    "raw": "账单详情\n商品：全家福摄影套餐\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-family-photo",
+    "merchant": "某某有限公司",
+    "raw": "账单详情\n商品：全家出行\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-screen-clean",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：空调清洗服务\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "日用/清洁"
+  },
+  {
+    "name": "builtin-headphones",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：降噪耳机\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "builtin-haircut",
+    "merchant": "某美发店",
+    "raw": "账单详情\n商品：洗剪吹套餐\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "日用/个护"
+  },
+  {
+    "name": "builtin-cafe-drink",
+    "merchant": "某咖啡店",
+    "raw": "账单详情\n商品：冰美式\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "餐饮/咖啡茶饮"
+  },
+  {
+    "name": "builtin-tea-service",
+    "merchant": "饿了么",
+    "raw": "账单详情\n商品：手打柠檬茶\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "餐饮/咖啡茶饮"
+  },
+  {
+    "name": "builtin-meals",
+    "merchant": "美团",
+    "raw": "账单详情\n商品：过桥米线套餐\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "餐饮/正餐"
+  },
+  {
+    "name": "builtin-hardware-games",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：游戏耳机\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "builtin-app-membership",
+    "merchant": "某平台",
+    "raw": "账单详情\n商品：云服务器年费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "其他/软件服务"
+  },
+  {
+    "name": "builtin-bank-charge",
+    "merchant": "某银行",
+    "raw": "账单详情\n商品：银行卡年费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "其他/手续费"
+  },
+  {
+    "name": "builtin-service",
+    "merchant": "某科技有限公司",
+    "raw": "账单详情\n商品：服务费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-recharge",
+    "merchant": "某某有限公司",
+    "raw": "账单详情\n商品：账户余额充值\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-postage",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：中通寄件费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "通讯/快递"
+  },
+  {
+    "name": "builtin-postage-insurance",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：蓝牙耳机赠运费险\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "builtin-phone-fee",
+    "merchant": "中国联通",
+    "raw": "账单详情\n商品：话费充值\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "通讯/话费"
+  },
+  {
+    "name": "builtin-mixed1",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：蓝牙耳机+猫粮\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-mixed2",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品：猫粮＋蓝牙耳机\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-mixed3",
+    "merchant": "美团",
+    "raw": "账单详情\n商品：奶茶＋牛肉面\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "餐饮"
+  },
+  {
+    "name": "builtin-mixed4",
+    "merchant": "美团",
+    "raw": "账单详情\n商品：咖啡+奶茶\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "餐饮/咖啡茶饮"
+  },
+  {
+    "name": "builtin-mixed5",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：充电器2+1套装\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "builtin-mixed6",
+    "merchant": "某学校",
+    "raw": "账单详情\n商品：C++课程\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "教育/培训"
+  },
+  {
+    "name": "builtin-mixed7",
+    "merchant": "某药房",
+    "raw": "账单详情\n商品：维生素C+\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "医疗/保健"
+  },
+  {
+    "name": "builtin-mixed8",
+    "merchant": "飞猪",
+    "raw": "账单详情\n商品：机票+酒店\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-mixed9",
+    "merchant": "生活平台",
+    "raw": "账单详情\n商品：机场停车费＋咖啡\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-mixed10",
+    "merchant": "京东",
+    "raw": "账单详情\n商品：手机壳+数据线\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "builtin-inc-pay",
+    "merchant": "企业",
+    "raw": "账单详情\n商品：薪资代发\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": "工资"
+  },
+  {
+    "name": "builtin-inc-bonus",
+    "merchant": "公司",
+    "raw": "账单详情\n商品：代发年终奖\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": "奖金"
+  },
+  {
+    "name": "builtin-inc-refund",
+    "merchant": "公司",
+    "raw": "账单详情\n商品：代发差旅报销\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": "报销"
+  },
+  {
+    "name": "builtin-inc-med",
+    "merchant": "医保中心",
+    "raw": "账单详情\n商品：医保报销到账\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": "报销"
+  },
+  {
+    "name": "builtin-inc-gig",
+    "merchant": "公司",
+    "raw": "账单详情\n商品：代发稿费\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": "兼职"
+  },
+  {
+    "name": "builtin-inc-gig2",
+    "merchant": "发行公司",
+    "raw": "账单详情\n商品：代发劳务报酬\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": "兼职"
+  },
+  {
+    "name": "builtin-inc-interest",
+    "merchant": "银行",
+    "raw": "账单详情\n商品：活期结息\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": "理财"
+  },
+  {
+    "name": "builtin-inc-subsidy",
+    "merchant": "单位",
+    "raw": "账单详情\n商品：代发补贴\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": "奖金"
+  },
+  {
+    "name": "builtin-inc-unknown",
+    "merchant": "银行",
+    "raw": "账单详情\n商品：批量代发\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": null
+  },
+  {
+    "name": "builtin-inc-fund",
+    "merchant": "某基金公司",
+    "raw": "账单详情\n商品：基金分红\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": "理财"
+  },
+  {
+    "name": "builtin-inc-fundreturn",
+    "merchant": "某基金公司",
+    "raw": "账单详情\n商品：基金申购退款\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": "退款"
+  },
+  {
+    "name": "builtin-inc-channel",
+    "merchant": "零钱通",
+    "raw": "账单详情\n商品：收款\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": null
+  },
+  {
+    "name": "builtin-inc-unknown2",
+    "merchant": "余额宝",
+    "raw": "账单详情\n商品：资金转入\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": null
+  },
+  {
+    "name": "builtin-inc-wx",
+    "merchant": "微信支付",
+    "raw": "账单详情\n商品：零钱通收益\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": "理财"
+  },
+  {
+    "name": "builtin-inc-return",
+    "merchant": "平台",
+    "raw": "账单详情\n商品：退货退款\n支付方式：交通银行信用卡\n支付时间：2026-12-03 13:08:24",
+    "income": true,
+    "expected": "退款"
+  },
+  {
+    "name": "builtin-a11y-split",
+    "merchant": "某商家",
+    "raw": "支付时间\n2026-12-03 13:08:24\n商品说明\n机场停车费\n支付方式\n零钱通",
+    "income": false,
+    "expected": "交通/停车"
+  },
+  {
+    "name": "builtin-a11y-reversed",
+    "merchant": "某商家",
+    "raw": "2026-12-03 13:08:24\n支付时间\n机场停车费\n商品说明\n零钱通\n支付方式",
+    "income": false,
+    "expected": "交通/停车"
+  },
+  {
+    "name": "builtin-wallet-scan",
+    "merchant": "顺丰速递",
+    "raw": "扫二维码付款-给顺丰速递\n商品：寄件费",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-wallet-peer",
+    "merchant": "某滴滴司机",
+    "raw": "转账-转给某滴滴司机\n对方账户：某某\n商品：机场停车费",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-wallet-rec",
+    "merchant": "普通商户",
+    "raw": "商品：收银收款\n支付方式：零钱通\n为您推荐\n商品：咖啡",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-wallet-rail",
+    "merchant": "华东科技",
+    "raw": "商品：普通收款\n商家小程序 机场停车费\n支付方式：酒店联名储蓄卡",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-wallet-label",
+    "merchant": "普通商户",
+    "raw": "商品：门店消费\n账单分类：服饰装扮",
+    "income": false,
+    "expected": "购物/服饰"
+  },
+  {
+    "name": "builtin-wallet-label-2",
+    "merchant": "普通商户",
+    "raw": "商品：普通消费\n账单分类：交通出行",
+    "income": false,
+    "expected": "交通"
+  },
+  {
+    "name": "builtin-wallet-label-3",
+    "merchant": "普通商户",
+    "raw": "商品：普通消费\n账单分类：充值缴费",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-wallet-label-4",
+    "merchant": "普通商户",
+    "raw": "商品：猫粮\n账单分类：日用百货",
+    "income": false,
+    "expected": "宠物/口粮"
+  },
+  {
+    "name": "builtin-receipt-choice",
+    "merchant": "普通商户",
+    "raw": "商品：酒店停车费\n账单分类：交通出行",
+    "income": false,
+    "expected": "交通/停车"
+  },
+  {
+    "name": "builtin-wallet-generic",
+    "merchant": "普通商户",
+    "raw": "商品：门店收款\n账单分类：转账红包",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-wallet-insurer",
+    "merchant": "某商家",
+    "raw": "商品：耳机\n为您推荐\n保险\n计入收支",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "builtin-misc-context",
+    "merchant": "某公司",
+    "raw": "商品：普通消费\n支付方式：机场贵宾联名卡\n收单机构：交通银行",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "builtin-inc-generic",
+    "merchant": "某公司",
+    "raw": "商品：收款\n收款方式：余额宝",
+    "income": true,
+    "expected": null
+  },
+  {
+    "name": "coverage-bar",
+    "merchant": "鹿野酒吧",
+    "raw": "账单详情\n商品说明：到店消费\n付款方式：微信支付",
+    "income": false,
+    "expected": "餐饮/酒水"
+  },
+  {
+    "name": "coverage-meal",
+    "merchant": "美团外卖",
+    "raw": "账单详情\n商品说明：平台订单\n付款方式：微信支付",
+    "income": false,
+    "expected": "餐饮/外卖"
+  },
+  {
+    "name": "coverage-kids",
+    "merchant": "星空儿童乐园",
+    "raw": "账单详情\n商品说明：店内消费\n付款方式：微信支付",
+    "income": false,
+    "expected": "育儿/亲子游玩"
+  },
+  {
+    "name": "coverage-baby",
+    "merchant": "爱心母婴",
+    "raw": "账单详情\n商品说明：商品收款\n付款方式：微信支付",
+    "income": false,
+    "expected": "购物/母婴"
+  },
+  {
+    "name": "coverage-smoke",
+    "merchant": "时代烟酒",
+    "raw": "账单详情\n商品说明：商户消费\n付款方式：微信支付",
+    "income": false,
+    "expected": "购物/烟酒"
+  },
+  {
+    "name": "coverage-books",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品说明：图书\n付款方式：微信支付",
+    "income": false,
+    "expected": "购物/图书"
+  },
+  {
+    "name": "coverage-daily",
+    "merchant": "生活商店",
+    "raw": "账单详情\n商品说明：日用百货\n付款方式：微信支付",
+    "income": false,
+    "expected": "日用"
+  },
+  {
+    "name": "coverage-board",
+    "merchant": "某桌游馆",
+    "raw": "账单详情\n商品说明：周末场次\n付款方式：微信支付",
+    "income": false,
+    "expected": "娱乐/桌游"
+  },
+  {
+    "name": "coverage-toys",
+    "merchant": "淘宝",
+    "raw": "账单详情\n商品说明：泡泡玛特收藏公仔\n付款方式：微信支付",
+    "income": false,
+    "expected": "娱乐/潮玩"
+  },
+  {
+    "name": "coverage-tuition",
+    "merchant": "云海学校",
+    "raw": "账单详情\n商品说明：学费\n付款方式：微信支付",
+    "income": false,
+    "expected": "教育/学费"
+  },
+  {
+    "name": "coverage-secondhand",
+    "merchant": "闲鱼",
+    "raw": "账单详情\n商品说明：订单消费\n付款方式：微信支付",
+    "income": false,
+    "expected": "购物/二手"
+  },
+  {
+    "name": "coverage-ev-time",
+    "merchant": "某服务商",
+    "raw": "账单详情\n商品说明：夜间充电费\n付款方式：微信支付",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "coverage-transfer-fee",
+    "merchant": "某银行",
+    "raw": "账单详情\n商品说明：转账服务费\n付款方式：微信支付",
+    "income": false,
+    "expected": "其他/手续费"
+  },
+  {
+    "name": "coverage-withdraw-fee",
+    "merchant": "某银行",
+    "raw": "账单详情\n商品说明：提现服务费\n付款方式：微信支付",
+    "income": false,
+    "expected": "其他/手续费"
+  },
+  {
+    "name": "coverage-vehicle-premium",
+    "merchant": "某保险公司",
+    "raw": "账单详情\n商品说明：机动车保险保费缴清\n付款方式：微信支付",
+    "income": false,
+    "expected": "交通/车辆保养"
+  },
+  {
+    "name": "coverage-freight",
+    "merchant": "顺丰速递",
+    "raw": "账单详情\n商品说明：顺丰寄件费+咖啡\n付款方式：微信支付",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "coverage-freight-gift",
+    "merchant": "商家",
+    "raw": "账单详情\n商品说明：赠品顺丰寄件费\n付款方式：微信支付",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "coverage-quantity",
+    "merchant": "京东",
+    "raw": "账单详情\n商品说明：充电器2+1套装\n付款方式：微信支付",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "coverage-travel-package",
+    "merchant": "平台",
+    "raw": "账单详情\n商品说明：机场大巴车票＋地铁车票\n付款方式：微信支付",
+    "income": false,
+    "expected": "交通/公共交通"
+  },
+  {
+    "name": "coverage-home-mixed",
+    "merchant": "普通商家",
+    "raw": "账单详情\n商品说明：宽带费+电费\n付款方式：微信支付",
+    "income": false,
+    "expected": "居住"
+  },
+  {
+    "name": "coverage-label-game",
+    "merchant": "网游公司",
+    "raw": "账单详情\n商品说明：游戏点券充值\n付款方式：微信支付",
+    "income": false,
+    "expected": "娱乐/游戏"
+  },
+  {
+    "name": "coverage-loose-charge",
+    "merchant": "某商家",
+    "raw": "账单详情\n充电费",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "coverage-loose-delivery",
+    "merchant": "顺丰速递",
+    "raw": "交易详情\n顺丰包邮",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "coverage-qr-refund",
+    "merchant": "退款到账",
+    "raw": "扫二维码付款-给退款到账",
+    "income": true,
+    "expected": null
+  },
+  {
+    "name": "coverage-conflicting-labels",
+    "merchant": "某商家",
+    "raw": "账单分类：餐饮美食\n商品：门店消费\n账单分类：服饰装扮",
+    "income": false,
+    "expected": null
+  },
+  {
+    "name": "coverage-label-after",
+    "merchant": "测试商户",
+    "raw": "支付时间\n2026-12-10 12:25:01\n商品说明\n门店收款\n账单分类\n餐饮美食\n标签\n请选择\n为您推荐\n商品：游戏点券\n计入收支",
+    "income": false,
+    "expected": "餐饮"
+  },
+  {
+    "name": "coverage-label-before",
+    "merchant": "测试商户",
+    "raw": "计入收支\n商品：游戏点券\n为您推荐\n请选择\n标签\n餐饮美食\n账单分类\n门店收款\n商品说明\n2026-12-10 12:25:01\n支付时间",
+    "income": false,
+    "expected": "餐饮"
+  },
+  {
+    "name": "overlap-training",
+    "merchant": "某公司",
+    "raw": "商品：培训费",
+    "income": false,
+    "expected": "教育/培训"
+  },
+  {
+    "name": "overlap-tuition",
+    "merchant": "某学校",
+    "raw": "商品：学期学费",
+    "income": false,
+    "expected": "教育/学费"
+  },
+  {
+    "name": "overlap-wash",
+    "merchant": "某公司",
+    "raw": "商品：自助洗衣服务",
+    "income": false,
+    "expected": "日用/清洁"
+  },
+  {
+    "name": "overlap-clothes",
+    "merchant": "京东",
+    "raw": "商品：休闲衣服",
+    "income": false,
+    "expected": "购物/服饰"
+  },
+  {
+    "name": "overlap-lap",
+    "merchant": "京东",
+    "raw": "商品：笔记本电脑",
+    "income": false,
+    "expected": "购物/数码"
+  },
+  {
+    "name": "overlap-notes",
+    "merchant": "文具店",
+    "raw": "商品：线圈笔记本",
+    "income": false,
+    "expected": "教育/书籍文具"
+  },
+  {
+    "name": "overlap-resort",
+    "merchant": "旅行商家",
+    "raw": "商品：度假区门票",
+    "income": false,
+    "expected": "旅行/景点门票"
+  },
+  {
+    "name": "overlap-resort-room",
+    "merchant": "飞猪",
+    "raw": "商品：度假区酒店房费",
+    "income": false,
+    "expected": "旅行/酒店住宿"
+  },
+  {
+    "name": "overlap-resort-park",
+    "merchant": "某商家",
+    "raw": "商品：度假区",
+    "income": false,
+    "expected": "旅行/景点门票"
+  },
+  {
+    "name": "overlap-snack",
+    "merchant": "美团",
+    "raw": "商品：卤味零食",
+    "income": false,
+    "expected": "餐饮/零食"
+  },
+  {
+    "name": "overlap-staple",
+    "merchant": "美团",
+    "raw": "商品：卤味饭",
+    "income": false,
+    "expected": "餐饮/正餐"
   }
 ]

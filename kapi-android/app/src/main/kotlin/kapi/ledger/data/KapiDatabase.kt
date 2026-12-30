@@ -81,17 +81,17 @@ interface TxnDao {
         "SELECT t.merchant, t.categoryId, COUNT(*) AS n FROM txn t " +
             "JOIN category c ON c.id = t.categoryId " +
             "WHERE t.deleted = 0 AND t.merchant IS NOT NULL AND t.merchant != '' " +
-            "AND t.ledgerId = :ledgerId AND t.direction = :direction AND t.source = 'MANUAL' " +
+            "AND t.ledgerId = :ledgerId AND t.direction = :direction AND t.source IN ('MANUAL','BANK_SCREEN_MANUAL') " +
             "AND t.toAccountId IS NULL AND c.deleted = 0 " +
             "AND c.ledgerId = t.ledgerId AND c.kind = t.direction " +
             "GROUP BY t.merchant, t.categoryId"
     )
     suspend fun merchantCategoryHistogram(ledgerId: String, direction: String): List<MerchantCategoryRow>
 
-    @Query("SELECT t.id, t.merchant, t.categoryId, t.direction FROM txn t JOIN category c ON c.id = t.categoryId WHERE t.deleted = 0 AND t.ledgerId = :ledgerId AND t.source = 'MANUAL' AND t.merchant IS NOT NULL AND t.toAccountId IS NULL AND c.deleted = 0 AND c.ledgerId = t.ledgerId AND c.kind = t.direction")
+    @Query("SELECT t.id, t.merchant, t.categoryId, t.direction FROM txn t JOIN category c ON c.id = t.categoryId WHERE t.deleted = 0 AND t.ledgerId = :ledgerId AND t.source IN ('MANUAL','BANK_SCREEN_MANUAL') AND t.merchant IS NOT NULL AND t.toAccountId IS NULL AND c.deleted = 0 AND c.ledgerId = t.ledgerId AND c.kind = t.direction")
     suspend fun manualCategorySamples(ledgerId: String): List<MerchantLearningSampleRow>
 
-    @Query("SELECT t.id,t.merchant,t.categoryId,t.direction,t.occurredAt,t.amountMinor,t.externalKey FROM txn t JOIN category c ON c.id=t.categoryId WHERE t.deleted=0 AND t.ledgerId=:ledgerId AND t.source='MANUAL' AND t.merchant IS NOT NULL AND t.toAccountId IS NULL AND t.refundOfId IS NULL AND c.deleted=0 AND c.ledgerId=t.ledgerId AND c.kind=t.direction")
+    @Query("SELECT t.id,t.merchant,t.categoryId,t.direction,t.occurredAt,t.amountMinor,t.externalKey FROM txn t JOIN category c ON c.id=t.categoryId WHERE t.deleted=0 AND t.ledgerId=:ledgerId AND t.source IN ('MANUAL','BANK_SCREEN_MANUAL') AND t.merchant IS NOT NULL AND t.toAccountId IS NULL AND t.refundOfId IS NULL AND c.deleted=0 AND c.ledgerId=t.ledgerId AND c.kind=t.direction")
     suspend fun manualLearningTransactions(ledgerId:String):List<RecentCategorySampleRow>
 
     @Query("SELECT id, merchant, IFNULL(categoryId, '') AS categoryId, direction FROM txn WHERE ledgerId = :ledgerId AND direction = :direction AND merchant IS NOT NULL")
@@ -400,6 +400,9 @@ interface AutoDraftDao {
 
     @Query("SELECT * FROM auto_draft ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<AutoDraftEntity>>
+
+    @Query("SELECT * FROM auto_draft WHERE ledgerId=:ledgerId")
+    suspend fun forLedger(ledgerId: String): List<AutoDraftEntity>
 
     @Query("SELECT COUNT(*) FROM auto_draft")
     fun observeCount(): Flow<Int>

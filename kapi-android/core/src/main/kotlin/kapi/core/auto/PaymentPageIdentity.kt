@@ -13,6 +13,7 @@ object PaymentPageIdentity {
         val orientation = ScreenFields.orientation(lines)
         val dated = listOf("支付时间", "付款时间", "交易时间", "收款时间", "到账时间", "退款时间", "转账时间", "创建时间")
             .any { label -> ScreenFields.valueNear(lines,label,orientation) { date.containsMatchIn(it) } != null }
+        if (UnionPayReceipt.APP_TITLE in lines) UnionPayReceipt.read(text)?.orderFingerprint()?.let { return it }
         if (dated) {
             LocalTextParser.parse(text,now)?.let { p ->
                 val merchant = AutoBook.receiptCounterpartyKey(MerchantLearning.key(p.merchant) ?: p.merchant.orEmpty())
@@ -24,7 +25,7 @@ object PaymentPageIdentity {
     }
 
     fun isDetail(text: String): Boolean = ScreenFields.collapse(text.lines()).any {
-        it in setOf("账单详情","交易详情","转账详情","退款详情","红包详情","收款详情",UnionPayReceipt.TITLE)
+        it in setOf("账单详情","交易详情","转账详情","退款详情","红包详情","收款详情",UnionPayReceipt.TITLE,UnionPayReceipt.APP_TITLE)
     }
 
     /** Partial wallet trees and covering cards are not evidence of leaving a receipt. */

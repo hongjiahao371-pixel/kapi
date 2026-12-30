@@ -383,7 +383,7 @@ class BillOverlayService : Service() {
                         db = container.db,
                         ledgerId = draft.ledgerId,
                         merchant = draft.merchant,
-                        rawText = CaptureEntryPolicy.categoryText(review),
+                        rawText = container.autoBookStore.categoryText(draft,CaptureEntryPolicy.categoryText(review)),
                         direction = draft.direction, accountId=selectedAccountId,
                     )
                 }.getOrNull()
@@ -1569,7 +1569,7 @@ class BillOverlayService : Service() {
                             db = container.db,
                             ledgerId = fresh.ledgerId,
                             merchant = merchantFinal,
-                            rawText = CaptureEntryPolicy.categoryText(fresh),
+                            rawText = container.autoBookStore.categoryText(fresh,CaptureEntryPolicy.categoryText(fresh)),
                             direction = fresh.direction, accountId=pickedAccountFinal ?: fresh.accountId,
                         )
                         check(pickedCategoryFinal!=null || !freshDecision.needsReview) {"分类依据发生变化，请重新核对"}
@@ -1709,7 +1709,7 @@ class BillOverlayService : Service() {
             }
             if (family || !container.autoBookStore.autoBookEligibleDrafts) { keepForReview(); return@launch }
             val needsReview = withContext(Dispatchers.IO) {
-                container.db.autoDraftDao().byId(draftId)?.let { CaptureEntryPolicy.needsIndividualReview(it) || ReceiptFieldReview.needsReview(it) || it.amountMinor<=0 || it.currencyConversionJson!=null || kapi.core.auto.ForeignReceipt.review(it.rawText.orEmpty())!=null || AutoCategory.decision(container.db,it.ledgerId,it.merchant,it.rawText,it.direction,it.accountId).needsReview || PaymentLink.needsReview(it.rawText) || it.restoreTxnId != null || kapi.core.auto.TransactionTime.historyNeedsReview(it.rawText.orEmpty(),it.direction,it.createdAt) || (kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(it.originPackage) && it.accountId==null) } == true
+                container.db.autoDraftDao().byId(draftId)?.let { CaptureEntryPolicy.needsIndividualReview(it) || ReceiptFieldReview.needsReview(it) || it.amountMinor<=0 || it.currencyConversionJson!=null || kapi.core.auto.ForeignReceipt.review(it.rawText.orEmpty())!=null || AutoCategory.decision(container.db,it.ledgerId,it.merchant,CaptureEntryPolicy.categoryText(it),it.direction,it.accountId).needsReview || PaymentLink.needsReview(it.rawText) || it.restoreTxnId != null || kapi.core.auto.TransactionTime.historyNeedsReview(it.rawText.orEmpty(),it.direction,it.createdAt) || (kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(it.originPackage) && it.accountId==null) } == true
             }
             if (needsReview) { keepForReview(); return@launch }
             val postedResult = withContext(Dispatchers.IO) {
@@ -1721,7 +1721,7 @@ class BillOverlayService : Service() {
                         if (CaptureEntryPolicy.needsIndividualReview(fresh) ||
                             kapi.core.sync.SyncNamespace.isFamilyId(fresh.ledgerId)) return@withTransaction null
                         if (ReceiptFieldReview.needsReview(fresh) || fresh.restoreTxnId != null || PaymentLink.needsReview(fresh.rawText) || kapi.core.auto.TransactionTime.historyNeedsReview(fresh.rawText.orEmpty(),fresh.direction,fresh.createdAt) || (kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(fresh.originPackage) && fresh.accountId==null)) return@withTransaction null
-                        val classification=AutoCategory.decision(container.db,fresh.ledgerId,fresh.merchant,fresh.rawText,fresh.direction,fresh.accountId)
+                        val classification=AutoCategory.decision(container.db,fresh.ledgerId,fresh.merchant,CaptureEntryPolicy.categoryText(fresh),fresh.direction,fresh.accountId)
                         if(classification.needsReview) return@withTransaction null
                         val categoryId=classification.categoryId
                         val txn = container.editor.createTransaction(

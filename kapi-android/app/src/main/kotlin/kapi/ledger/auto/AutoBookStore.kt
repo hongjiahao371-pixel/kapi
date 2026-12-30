@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import kapi.ledger.diagnostics.DiagnosticLog as Log
 import kapi.core.auto.AutoBook
+import kapi.core.auto.UnionPayReceipt
+import kapi.ledger.data.AutoDraftEntity
 
 /**
  * 自动记账的开关、去重窗口与指纹时间戳。
@@ -23,6 +25,31 @@ import kapi.core.auto.AutoBook
  */
 class AutoBookStore(context: Context) {
     val receiptSession = kapi.core.auto.ReceiptSession()
+
+    // A network statement can have an exact payment time but no product. The
+    // order view supplies the missing purpose, never a replacement receipt.
+    // Keep only one suggestion in this process and invalidate it on any edit.
+    private data class Supplement(val id:String, val version:Int, val at:Long, val product:String)
+    @Volatile private var supplement:Supplement?=null
+
+    internal fun rememberPurpose(draft:AutoDraftEntity, incoming:UnionPayReceipt.Receipt) {
+        if (draft.originPackage!=UnionPayReceipt.PACKAGE || draft.direction!="EXPENSE" ||
+            draft.merchant!=incoming.merchant || draft.amountMinor!=incoming.paidMinor ||
+            draft.occurredAt!=incoming.paidAt || CaptureEntryPolicy.merchantChosen(draft) ||
+            CaptureEntryPolicy.merchantDisputed(draft) || draft.evidenceCount!=1) return
+        val stored=UnionPayReceipt.read(draft.rawText.orEmpty()) ?: return
+        if (stored.product!=null || !stored.sameDebit(incoming)) return
+        val product=incoming.product ?: return
+        supplement=Supplement(draft.id,draft.hashCode(),android.os.SystemClock.elapsedRealtime(),product)
+    }
+
+    internal fun categoryText(draft:AutoDraftEntity, original:String?):String? {
+        if (original==null || original!=draft.rawText || draft.originPackage!=UnionPayReceipt.PACKAGE) return original
+        val latest=supplement ?: return original
+        if (latest.id!=draft.id || latest.version!=draft.hashCode() ||
+            android.os.SystemClock.elapsedRealtime()-latest.at !in 0L..300000L) return original
+        return "商品说明 "+latest.product
+    }
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("kapi_auto", Context.MODE_PRIVATE)
@@ -150,9 +177,17 @@ class AutoBookStore(context: Context) {
         get() = AutoBook.effectiveWindowMs(prefs.getLong(KEY_WINDOW, AutoBook.DEFAULT_WINDOW_MS))
         set(v) = prefs.edit().putLong(KEY_WINDOW, AutoBook.effectiveWindowMs(v)).apply()
 
+    // A pause must not replace the user's per-application selection on resume.
+    var bankDetailsEnabled: Boolean
+        get() = prefs.getBoolean("bank_details_enabled", true)
+        set(v) = prefs.edit().putBoolean("bank_details_enabled", v).apply()
+
     /** 目标 App 白名单。为空表示"不自动识别任何 App"——**不能**解释成"全都认"。 */
     var watchedPackages: Set<String>
-        get() = prefs.getStringSet(KEY_PACKAGES, DEFAULT_PACKAGES) ?: DEFAULT_PACKAGES
+        get() {
+            val selected = prefs.getStringSet(KEY_PACKAGES, DEFAULT_PACKAGES) ?: DEFAULT_PACKAGES
+            return if (bankDetailsEnabled) selected else selected - kapi.core.auto.BankReceipt.packages
+        }
         set(v) = prefs.edit().putStringSet(KEY_PACKAGES, v).apply()
 
     /**
@@ -532,7 +567,7 @@ class AutoBookStore(context: Context) {
          * ```
          *   交行   实际 com.bankcomm.Bankcomm                  写的 com.chinamobiler.bankcomm ← 那是建行
          *   中行   实际 com.chinamworld.bocmbci                写的 com.chinamobiler.boc      ← 旧版
-         *   招行   实际 com.cmbchina.ccd.pluto.cmbActivity     写的 cmb.pb                     ← 旧版
+         *   招行   cmb.pb 为个人手机银行，com.cmbchina.ccd.pluto.cmbActivity 为掌上生活
          *   工行   实际 com.icbc                                写的 com.icbc                   ← 对的
          * ```
          * 而银行 App 恰恰是**最容易出问题的一组**：微信、支付宝、各家银行
@@ -561,18 +596,7 @@ class AutoBookStore(context: Context) {
             "com.eg.android.AlipayGphone",             // 支付宝
             "com.unionpay",                            // 云闪付
             "com.alipay.mobile.androidclient",        // 支付宝国际版
-            // ---- 银行（2026-09-30 真机实测的包名）----
-            "com.icbc",                                // 工商银行
-            "com.bankcomm.Bankcomm",                   // 交通银行
-            "com.chinamworld.bocmbci",                 // 中国银行
-            "com.cmbchina.ccd.pluto.cmbActivity",      // 招商银行
-            "com.chinamworld.main",                    // 建设银行
-            "com.android.bankabc",                     // 农业银行
-            "com.cebbank.mobile",                      // 光大银行
-            "com.citic",                                // 中信银行
-            "com.cib.mobile",                          // 兴业银行
-            "com.pingan",                              // 平安
-        )
+        ) + kapi.core.auto.BankReceipt.packages
 
         /** 默认不监听的其他平台；京东、淘宝由严格订单门和本机 OCR 专门处理。 */
         val OPTIN_PACKAGES: Set<String> = setOf(
@@ -589,7 +613,8 @@ class AutoBookStore(context: Context) {
             "com.icbc" to "工商银行",
             "com.bankcomm.Bankcomm" to "交通银行",
             "com.chinamworld.bocmbci" to "中国银行",
-            "com.cmbchina.ccd.pluto.cmbActivity" to "招商银行",
+            "cmb.pb" to "招商银行",
+            "com.cmbchina.ccd.pluto.cmbActivity" to "掌上生活",
             "com.chinamworld.main" to "建设银行",
             "com.android.bankabc" to "农业银行",
             "com.cebbank.mobile" to "光大银行",

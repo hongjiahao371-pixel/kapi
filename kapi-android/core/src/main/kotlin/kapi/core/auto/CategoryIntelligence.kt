@@ -40,7 +40,7 @@ object CategoryIntelligence {
     fun matches(rule:Rule,input:Input):Boolean = rule.direction==input.direction && conditions(rule)?.all { c ->
         val value=when(c.field) {
             "MERCHANT" -> MerchantLearning.normalize(input.merchant).orEmpty()
-            "PRODUCT" -> NoteComposer.productText(input.text.orEmpty()) ?: CategoryRules.classificationText(input.text)
+            "PRODUCT" -> CategoryRules.classificationText(input.text)
             "ACCOUNT" -> input.accountId.orEmpty()
             "DIRECTION" -> input.direction
             else -> ""
@@ -54,7 +54,15 @@ object CategoryIntelligence {
     private fun label(rule:Rule):String = if(rule.kind=="COMPOSITE") "你的组合规则" else if(rule.kind=="MERCHANT_EXACT") "你的精确商户规则" else "你的分类规则"
     fun decide(input:Input,rules:List<Rule>,learning:Learning?,builtin:String?,alternatives:List<String>):Decision {
         if(input.direction !in setOf("EXPENSE","INCOME")) return Decision(null,"UNCLASSIFIED","收支类型需要核对",emptyList(),true)
-        val ranked=rules.filter {matches(it,input)}.sortedWith(compareByDescending<Rule>{specificity(it)[0]}
+        // Never rewrite a saved rule. Explicit rules on the displayed payee win;
+        // only fall back to the unwrapped payee if no original rule matches.
+        val direct=rules.filter {matches(it,input)}
+        val payee=CategoryRules.merchantForCategory(input.merchant)
+        val applicable=if(direct.isNotEmpty() || payee==null || payee==input.merchant) direct else {
+            val normalized=input.copy(merchant=payee)
+            rules.filter {matches(it,normalized)}
+        }
+        val ranked=applicable.sortedWith(compareByDescending<Rule>{specificity(it)[0]}
             .thenByDescending {specificity(it)[1]}.thenByDescending {specificity(it)[2]}.thenBy {it.id})
         val first=ranked.firstOrNull()
         if(first!=null) {

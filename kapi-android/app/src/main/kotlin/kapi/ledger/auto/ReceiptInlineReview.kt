@@ -27,7 +27,8 @@ internal object ReceiptInlineReview {
         val draft = review.draft
         val db = context.container.db
         val account = draft.accountId?.let { db.accountDao().byId(it) }?.takeUnless { it.deleted || it.hidden || it.currency != "CNY" || !it.availableIn(draft.ledgerId) }
-        val classification=AutoCategory.decision(db,draft.ledgerId,draft.merchant,CaptureEntryPolicy.categoryText(review),draft.direction,draft.accountId)
+        val evidence=context.container.autoBookStore.categoryText(draft,CaptureEntryPolicy.categoryText(review))
+        val classification=AutoCategory.decision(db,draft.ledgerId,draft.merchant,evidence,draft.direction,draft.accountId)
         val categoryId=classification.categoryId
         val category = categoryId?.let { db.categoryDao().byId(it) }?.takeUnless { it.deleted || it.kind != draft.direction }
         val path = mutableListOf<String>()

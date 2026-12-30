@@ -14,6 +14,7 @@ internal object LedgerDedupe {
     fun walletKey(key:String?):String? = key?.takeIf { kind(it) in paymentKinds }
 
     fun identity(key:String?, raw:String?):String? =
+        key?.takeIf { kind(it) == "BANK_TXN" } ?:
         walletKey(key) ?: walletKey(PaymentId.importIdentity(raw.orEmpty())) ?:
         key?.takeIf { kind(it) in authoritativeKinds } ?: PaymentId.importIdentity(raw.orEmpty())
 

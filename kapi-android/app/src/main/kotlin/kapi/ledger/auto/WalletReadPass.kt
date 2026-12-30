@@ -64,6 +64,30 @@ internal object WalletReadPass {
             e.text.lineSequence().any {it.startsWith("商家小程序") || outlet.matches(it)}
     }
 
+    // A damaged nonempty cell can pass the receipt-level check.
+    fun unclearPayment(ocr:String, checks:WalletOcrPolicy.FrameChecks):Boolean {
+        if(checks.pkg!=WechatPaymentResult.PACKAGE || "零" !in ocr)return false
+        val e=checks.evidence(checks.acceptedText(ocr) ?: return false)
+        return e.detail && !e.completion && e.strictDetailProof && e.time?.source=="PAYMENT" &&
+            e.identity?.direction=="EXPENSE" && e.identity?.provider?.let(transaction::matches)==true &&
+            e.fact(Field.ACCOUNT).value?.let(WechatMerchantLayout::unclearWallet)==true
+    }
+
+    // Select the whole read only if nothing else changed, including review flags.
+    fun verifiedPaymentRead(first:String, high:String, checks:WalletOcrPolicy.FrameChecks):Boolean {
+        if(!unclearPayment(first,checks))return false
+        val a=checks.evidence(checks.acceptedText(first) ?: return false)
+        val b=checks.evidence(checks.acceptedText(high) ?: return false)
+        val old=a.fact(Field.ACCOUNT).value ?: return false
+        val method=b.fact(Field.ACCOUNT).value ?: return false
+        if(method !in setOf("零钱","零钱通") || method=="零钱" && old.filterNot(Char::isWhitespace).length>2 ||
+            !b.strictDetailProof || !b.canPrompt || a.identity!=b.identity || a.time!=b.time ||
+            a.reviewFields!=b.reviewFields || a.merchantProof!=b.merchantProof ||
+            b.fact(Field.ACCOUNT).confidence!=Confidence.VERIFIED)return false
+        val field=Regex("""(?m)^((?:支付方式|付款方式)[ \t:：\n]+)"""+Regex.escape(old)+"""(?=\s*$)""")
+        return field.findAll(first).take(2).count()==1 && field.replace(first){it.groupValues[1]+method}==high
+    }
+
     // Spend another full-frame read only when it can improve the evidence.
     // Return the existing frame verbatim: never upgrade confidence here.
     fun corroboratedDetail(proof:ReceiptEvidence.Assessment):Boolean {

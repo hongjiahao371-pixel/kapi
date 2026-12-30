@@ -18,14 +18,22 @@ class ImportDuplicateMatcher(private val rows: List<TransferRow>) {
     data class Hit(val index: Int, val reason: Reason)
     private val byMoney = rows.indices.groupBy { rows[it].amountMinor to rows[it].direction }
 
-    fun suspected(incoming: TransferRow): List<Hit> = byMoney[incoming.amountMinor to incoming.direction].orEmpty()
-        .mapNotNull { index -> reason(incoming, rows[index])?.let { Hit(index, it) } }
+    fun suspected(incoming: TransferRow, bankEvidence: TransferRow = incoming): List<Hit> = byMoney[incoming.amountMinor to incoming.direction].orEmpty()
+        .mapNotNull { index ->
+            // Account mapping can collapse a card label to a wallet. For bank
+            // comparisons keep the original issuer and last four digits.
+            val input = if (BankScreenMatch.screen(incoming) || BankScreenMatch.screen(rows[index])) bankEvidence else incoming
+            reason(input, rows[index])?.let { Hit(index, it) }
+        }
         .sortedBy { kotlin.math.abs(incoming.occurredAt - rows[it.index].occurredAt) }
 
     private fun reason(a: TransferRow, b: TransferRow): Reason? {
         // Two distinct IDs from the same platform are two transactions, even if visible fields agree.
         if (a.externalKey != null && b.externalKey != null && a.externalKey != b.externalKey &&
             a.externalKey.substringBefore(':') == b.externalKey.substringBefore(':')) return null
+        if (BankScreenMatch.screen(a) || BankScreenMatch.screen(b)) {
+            return if (BankScreenMatch.possible(a, b)) Reason.BANK_PAYMENT_TIME else null
+        }
         val ap = wallet(a); val bp = wallet(b)
         if (ap != null && bp != null && ap != bp) return null
         if (TransferFingerprint.of(a) == TransferFingerprint.of(b)) return Reason.SAME_CONTENT

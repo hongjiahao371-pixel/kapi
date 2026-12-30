@@ -14,6 +14,11 @@ object ImportCategoryHints {
         listOf("工资","工资薪资","薪资"), listOf("奖金","奖金收入"))
     fun aliases(name:String):Set<String> = groups.firstOrNull {name.trim() in it}?.toSet() ?: setOf(name.trim())
     fun placeholder(path:String?)=path==null || path.trim() in setOf("","/","-","未分类","无分类","无","其他","其它","其他支出")
+    // A remembered mapping for a payment route would otherwise affect every merchant on it.
+    fun reusableLabel(path:String?):Boolean = !placeholder(path) &&
+        path?.trim() !in setOf("其他收入","其他消费","其它支出","其它收入","其他交易","未归类","默认分类") &&
+        PurchaseEvidence.purpose(path)!=null
+
     fun path(category:String?, income:Boolean):CategoryRules.Path? {
         if(placeholder(category)) return null
         val parts=category!!.split('/').map(String::trim)
@@ -25,7 +30,7 @@ object ImportCategoryHints {
                 "服饰装扮", "服饰鞋包" -> CategoryRules.Path("购物","服饰")
                 "家居家装" -> CategoryRules.Path("购物","家居")
                 "日用百货" -> CategoryRules.Path("日用")
-                "充值缴费", "通讯话费" -> CategoryRules.Path("通讯","话费")
+                "手机话费", "通讯话费", "话费充值" -> CategoryRules.Path("通讯","话费")
                 "医疗保健" -> CategoryRules.Path("医疗")
                 else -> null
             }

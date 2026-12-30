@@ -95,6 +95,8 @@ object ReceiptEvidence {
             return result(Verdict.REJECT,Reason.NOT_SETTLED)
         }
         val bank=if(pkg==UnionPayReceipt.PACKAGE)UnionPayReceipt.read(text) else null
+        if(pkg==UnionPayReceipt.PACKAGE && bank==null && UnionPayReceipt.hasTitle(text))
+            return result(Verdict.REJECT,Reason.SETTLEMENT_CONFLICT)
         val settled=partial || bank!=null || peer!=null || refund!=null || completed!=null || statuses.any(PaymentGate::isSettledStatusLine)
         fields[Field.STATUS]=Fact(statuses.firstOrNull(PaymentGate::isSettledStatusLine) ?: if(settled)"SETTLED" else statuses.firstOrNull(),
             if(STATUS_REVIEW_TAG in lines)Confidence.UNVERIFIED else if(settled)Confidence.VERIFIED else if(statuses.isEmpty())Confidence.MISSING else Confidence.UNVERIFIED)
@@ -118,6 +120,7 @@ object ReceiptEvidence {
         // Preserve verified storefronts from reversed Alipay nodes and OCR. Do not
         // promote an arbitrary parser fallback or a peer nickname to a store.
         val primary=when {
+            bank!=null -> WalletMerchantEvidence.Choice(bank.merchant,Confidence.VERIFIED,"收款方")
             choice.label=="个人交易" -> choice
             resolved?.conflict==true -> WalletMerchantEvidence.Choice(null,Confidence.CONFLICT)
             resolved?.name!=null -> WalletMerchantEvidence.Choice(resolved.name,Confidence.VERIFIED,"账单商户")
@@ -165,7 +168,7 @@ object ReceiptEvidence {
         fields[Field.MERCHANT]=merchantEvidence.fact()
         fields[Field.PAYMENT_TIME]=Fact(time.selectedAt.takeIf {time.source in setOf("PAYMENT","REFUND") && !time.requiresReview}?.toString(),
             if(time.source in setOf("PAYMENT","REFUND") && !time.requiresReview)Confidence.VERIFIED else Confidence.UNVERIFIED,time.source)
-        val method=methods.firstNotNullOfOrNull {label->ScreenFields.valueNear(lines,label,order,::usableMethod)}
+        val method=bank?.card ?: methods.firstNotNullOfOrNull {label->ScreenFields.valueNear(lines,label,order,::usableMethod)}
         fields[Field.ACCOUNT]=Fact(method,if(method!=null)Confidence.VERIFIED else Confidence.MISSING)
         if(foreign!=null && settled) {
             fields[Field.PAID_AMOUNT]=Fact(null,Confidence.UNVERIFIED)
@@ -224,6 +227,11 @@ object ReceiptEvidence {
         if(b.reason in setOf(Reason.AUTHENTICATION,Reason.NOT_SETTLED,Reason.SETTLEMENT_CONFLICT))return b.reason
         if(!a.canPrompt || !b.canPrompt)return null
         if(a.identity!=null && b.identity!=null && a.identity.provider!=b.identity.provider)return Reason.IDENTITY_CONFLICT
+        if(a.packageName==b.packageName && a.identity==null && b.identity==null) {
+            val first=PeerTransferEvidence.digest(a.packageName,a.text)
+            val second=PeerTransferEvidence.digest(b.packageName,b.text)
+            if(first!=null && second!=null && first!=second)return Reason.IDENTITY_CONFLICT
+        }
         if (a.packageName == AlipayPaymentResult.PACKAGE && b.packageName == a.packageName &&
             "充值号码" in a.text && "充值号码" in b.text) {
             val first = ReceiptAmountBreakdown.rechargeSection(a.text)

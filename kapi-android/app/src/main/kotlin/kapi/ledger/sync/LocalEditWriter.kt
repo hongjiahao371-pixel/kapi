@@ -196,10 +196,12 @@ class LocalEditWriter(private val db: KapiDatabase,private val familyIdentity:((
             "$deviceId:txn/$entityId:0",
         )
         // 这条入口只由用户编辑调用。亲手改分类后，才允许它成为分类学习样本。
-        if (field == "category_id" && markManualCategory) row = LocalMerge.applyLocalEdit(row,"source",SOURCE_MANUAL.asJsonString(),clock,deviceId,"")
+        val userSource = if (kapi.core.io.BankScreenMatch.isSource(existing.source))
+            kapi.core.io.BankScreenMatch.MANUAL else SOURCE_MANUAL
+        if (field == "category_id" && markManualCategory) row = LocalMerge.applyLocalEdit(row,"source",userSource.asJsonString(),clock,deviceId,"")
         val edited = row.toEntity(existing)
         db.txnDao().update(
-            if (field == "category_id" && markManualCategory) edited.copy(source = SOURCE_MANUAL) else edited,
+            if (field == "category_id" && markManualCategory) edited.copy(source = userSource) else edited,
         )
         saveLamport(clock.current)
         true

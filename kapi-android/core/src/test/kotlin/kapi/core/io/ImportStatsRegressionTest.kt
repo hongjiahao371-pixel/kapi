@@ -82,6 +82,8 @@ class ImportStatsRegressionTest {
         assertEquals("餐饮",ImportCategoryHints.path("餐饮美食",false)!!.major)
         assertNull(ImportCategoryHints.path("待识别的私人类目",false))
         assertNull(ImportCategoryHints.path("餐饮美食",true))
+        assertNull(ImportCategoryHints.path("充值缴费",false))
+        assertEquals("话费",ImportCategoryHints.path("通讯话费",false)!!.minor)
         assertEquals("工资",ImportCategoryHints.path("工资薪资",true)!!.major)
         assertEquals("数码",ImportCategoryHints.path("数码电器",false)!!.minor)
         assertTrue("快餐" in ImportCategoryHints.aliases("正餐"))

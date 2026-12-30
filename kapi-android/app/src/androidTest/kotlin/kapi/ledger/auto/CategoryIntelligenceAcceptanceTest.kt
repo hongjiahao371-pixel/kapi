@@ -41,6 +41,33 @@ class CategoryIntelligenceAcceptanceTest {
         val learning=PersonalCategoryLearning(db);assertEquals("meal",AutoCategory.resolve(db,"L1","分类验收商户",null,"EXPENSE"))
         val before=db.txnDao().allIncludingDeleted();learning.setEnabled("L1","分类验收商户","EXPENSE",false);assertNull(AutoCategory.resolve(db,"L1","分类验收商户",null,"EXPENSE"));learning.reset("L1","分类验收商户","EXPENSE");assertTrue(learning.samples("L1").isEmpty());assertEquals(before,db.txnDao().allIncludingDeleted())
     }
+    @Test fun disablingOrResettingAPrefixedPayeeBlocksOnlyItsHistoryFallback()=runBlocking<Unit> {
+        val alias="支付宝-分类验收商户"
+        suspend fun resolve(name:String=alias) = AutoCategory.resolve(db,"L1",name,null,"EXPENSE")
+        suspend fun teachAlias(start:Int) = db.txnDao().upsertAll((start..start+2).map {
+            TxnEntity("a$it","L1",100,"EXPENSE","A1",categoryId="digital",occurredAt=it.toLong(),merchant=alias,source="MANUAL")
+        })
+        repeat(3){sample(it+1)}
+        assertEquals("meal",resolve())
+        teachAlias(4)
+        assertEquals("digital",resolve())
+        val before=db.txnDao().allIncludingDeleted()
+        val learning=PersonalCategoryLearning(db)
+        learning.setEnabled("L1",alias,"EXPENSE",false)
+        assertNull(resolve())
+        assertEquals("meal",resolve("微信支付-分类验收商户"))
+        learning.setEnabled("L1",alias,"EXPENSE",true)
+        assertEquals("digital",resolve())
+        learning.reset("L1",alias,"EXPENSE")
+        assertNull(resolve())
+        assertEquals("meal",resolve("分类验收商户"))
+        assertEquals(before,db.txnDao().allIncludingDeleted())
+        teachAlias(7)
+        assertEquals("digital",resolve())
+        learning.setEnabled("L1",alias,"EXPENSE",false)
+        db.categoryRuleDao().upsert(CategoryRuleEntity("direct","L1","MERCHANT_EXACT",alias,"phone",1))
+        assertEquals("phone",resolve())
+    }
     @Test fun rulesConflictScopeAndAccountMustBeRespected()=runBlocking {
         val pattern=C.encode(listOf(C.Condition("MERCHANT","EXACT","分类验收商户"),C.Condition("PRODUCT","CONTAINS","充值"),C.Condition("ACCOUNT","EXACT","A1"),C.Condition("DIRECTION","EXACT","EXPENSE")))
         db.categoryRuleDao().upsert(CategoryRuleEntity("r1","L1","COMPOSITE",pattern,"phone",1))

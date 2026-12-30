@@ -73,7 +73,19 @@ internal data class ReceiptReviewHint(val message: String, val compact: String) 
                 }
                 return ReceiptReviewHint(reason, "核对商户")
             }
-            if (fields.singleOrNull()==Field.ACCOUNT) return ReceiptReviewHint("请选择实际付款账户", "核对账户")
+            if (fields.singleOrNull()==Field.ACCOUNT) return ReceiptReviewHint(
+                if(draft.direction=="INCOME")"请选择实际收款账户" else "请选择实际付款账户", "核对账户")
+            if(fields.isEmpty() && draft.originPackage in kapi.core.auto.BankReceipt.packages)
+                return ReceiptReviewHint("请核对银行明细和账户后入账", "核对明细")
+            // A top-up is deliberately review-only. Explain why without promising
+            // a specific ledger category or displacing a higher priority warning.
+            if (fields.isEmpty() && draft.direction == "EXPENSE" &&
+                kapi.core.auto.WechatMerchantLayout.storedValue(raw)) {
+                val courier = kapi.core.auto.CategoryRules.candidates(raw, false, null, draft.merchant)
+                    .singleOrNull() == kapi.core.auto.CategoryRules.Path("通讯", "快递")
+                return if (courier) ReceiptReviewHint("请核对快递卡充值\n避免与卡内运费重复记账", "核对充值")
+                else ReceiptReviewHint("请核对充值金额，避免与后续消费重复记账", "核对充值")
+            }
             val compact = when (fields.singleOrNull()) {
                 Field.PAYMENT_TIME -> "核对时间"
                 Field.CURRENCY -> "核对币种"

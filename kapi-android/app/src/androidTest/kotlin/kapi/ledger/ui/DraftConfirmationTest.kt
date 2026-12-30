@@ -75,6 +75,39 @@ class DraftConfirmationTest {
   instrument.runOnMainSync {model.confirm(first);model.confirm(second)};finish(model)
   assertEquals(1,db.txnDao().allNotDeleted().size);assertNotNull(db.autoDraftDao().byId(second.id))
  }}
+ @Test fun categoryConflictSurvivesBulkAndRequiresOneFreshChoice()=runBlocking<Unit> {exercise {db,model->
+  val unresolved=draft("review",210).copy(merchant="松林小铺")
+  val ids=db.categoryDao().allForPush().filter { !it.deleted && it.ledgerId=="L1" && it.kind=="EXPENSE" }
+   .take(2).map { it.id }
+  assertEquals(2,ids.size)
+  ids.forEachIndexed { i,id ->
+   db.categoryRuleDao().upsert(CategoryRuleEntity("same-$i","L1","MERCHANT_EXACT","松林小铺",id,i.toLong()))
+  }
+  db.autoDraftDao().upsert(unresolved)
+  db.autoDraftDao().upsert(draft("ordinary",510))
+  instrument.runOnMainSync {model.confirmAll()};finish(model)
+  assertEquals(510L,db.txnDao().allNotDeleted().single().amountMinor)
+  assertNull(model.categoryCheck.value)
+  assertEquals(unresolved,db.autoDraftDao().byId(unresolved.id))
+  instrument.runOnMainSync {model.confirm(unresolved)};finish(model)
+  val first=requireNotNull(model.categoryCheck.value)
+  assertEquals(ids.toSet(),first.paths.keys)
+  val edited=unresolved.copy(amountMinor=290)
+  db.autoDraftDao().upsert(edited)
+  instrument.runOnMainSync {model.confirmCategory(first,ids.first())};finish(model)
+  assertTrue(model.feedbackIsError.value)
+  assertEquals(edited,db.autoDraftDao().byId(edited.id))
+  instrument.runOnMainSync {model.confirm(edited)};finish(model)
+  val current=requireNotNull(model.categoryCheck.value)
+  repeat(2) {instrument.runOnMainSync {model.confirmCategory(current,ids.last())};finish(model)}
+  val posted=db.txnDao().allNotDeleted().single {it.merchant=="松林小铺"}
+  assertEquals(290L,posted.amountMinor)
+  assertEquals(ids.last(),posted.categoryId)
+  assertEquals("MANUAL",posted.source)
+  assertNull(db.autoDraftDao().byId(edited.id))
+  assertNull(model.categoryCheck.value)
+  assertEquals(2,db.txnDao().allNotDeleted().size)
+ }}
  @Test fun conflictedRmbDraftRejectsInvalidAmountsAndRequiresIndividualConfirmation()=runBlocking<Unit> {exercise {db,model->
   val pending=draft("rmb-conflict",0).copy(direction="UNKNOWN",rawText="证据金额待核对\n账单详情\n交易成功\n测试商户")
   db.autoDraftDao().upsert(pending)

@@ -173,6 +173,11 @@ internal object CommerceScreenReader {
                 kapi.core.auto.WalletOcrPolicy.shopRead(first,alternate,checks)?.let {return carry(it)}
                 if(edge==3200 && checks.acceptedText(first)!=null)return carry(first)
             }
+            if(longest>2400 && checks!=null && WalletReadPass.unclearPayment(first,checks)) {
+                val full=try { rows(OcrRecognizer.recognizeReceiptBitmap(pixels,3200,frame)) }
+                    catch(e:OcrRecognizer.OcrFailed) { return carry(first) }
+                return if(WalletReadPass.verifiedPaymentRead(first,full,checks)) carry(full) else carry(first)
+            }
             if(compact!=null && checks!=null && WalletReadPass.keepDisputedDetail(first,checks)) {
                 kapi.ledger.diagnostics.DiagnosticLog.d("WalletOcr","source=RETAIN_DISPUTE")
                 return first

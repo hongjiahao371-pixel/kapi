@@ -435,8 +435,7 @@ object WalletOcrPolicy {
             val accepted=checks.acceptedText(ocrText) ?: return null
             val image=UnionPayReceipt.read(accepted) ?: return null
             val native=UnionPayReceipt.read(nodeText)
-            if(native!=null && listOf(native.paidMinor,native.paidAt,native.merchant,native.tail)!=
-                listOf(image.paidMinor,image.paidAt,image.merchant,image.tail))return null
+            if(native!=null && !native.sameDebit(image))return null
             return accepted
         }
         if(excluded.any {activity.contains(it)})return null

@@ -11,6 +11,7 @@ import androidx.compose.material3.TextButton
 import kapi.ledger.auto.ReceiptFieldReview
 import kapi.ledger.auto.ReceiptReviewHint
 import kapi.core.auto.ReceiptEvidence
+import kapi.core.auto.CategoryIntelligence
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +63,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kapi.core.llm.Money
 import kapi.core.auto.MerchantName
 import kapi.ledger.auto.CaptureEntryPolicy
+import kapi.ledger.auto.BankCrossSource
+import kapi.core.io.BankScreenMatch
 import kapi.ledger.auto.TransferDraftReview
 import kapi.ledger.auto.AutoBookStore
 import kapi.ledger.auto.AutoCategory
@@ -184,7 +187,25 @@ class DraftsViewModel(
     fun confirmReviewed(draft:AutoDraftEntity, merchant:String?, time:Long, separate:Boolean=false, accountId:String?=null) = action {
         confirmNow(draft, Reviewed(merchant?.trim(), time, accountId), separate)
     }
-    private data class Reviewed(val merchant:String?,val time:Long,val accountId:String?)
+    internal data class Reviewed(val merchant:String?,val time:Long,val accountId:String?)
+
+    // Keep the original snapshot and repeat the transaction checks after the dialog.
+    // A pending choice is not a draft edit and must not teach or post anything.
+    internal data class CategoryCheck(
+        val draft: AutoDraftEntity, val reviewed: Reviewed?, val separate: Boolean,
+        val decision: CategoryIntelligence.Decision, val paths: Map<String, String>,
+    )
+    private val _categoryCheck = MutableStateFlow<CategoryCheck?>(null)
+    internal val categoryCheck: StateFlow<CategoryCheck?> = _categoryCheck
+    internal fun dismissCategoryCheck(check: CategoryCheck) {
+        if (_categoryCheck.value === check) _categoryCheck.value = null
+    }
+    internal fun confirmCategory(check: CategoryCheck, selectedId: String?) = action {
+        if (_categoryCheck.value !== check) return@action
+        _categoryCheck.value = null
+        require(selectedId == null || selectedId in check.paths) { "请选择有效的分类" }
+        confirmNow(check.draft, check.reviewed, check.separate, checked = check, selectedId = selectedId)
+    }
 
     fun chooseDirection(draft: AutoDraftEntity, direction: String) = action {
         require(direction == "INCOME" || direction == "EXPENSE")
@@ -217,7 +238,7 @@ class DraftsViewModel(
             }
             require(fresh.direction!=TransferDraftReview.DIRECTION &&
                 kapi.core.auto.ReceiptSettlement.problem(fresh.rawText.orEmpty())==null &&
-                (ReceiptFieldReview.needsMerchant(fresh) || CaptureEntryPolicy.merchantChosen(fresh) || ReceiptFieldReview.assessment(fresh)?.merchantProof!=null)) {
+                (BankCrossSource.bank(fresh) || ReceiptFieldReview.needsMerchant(fresh) || CaptureEntryPolicy.merchantChosen(fresh) || ReceiptFieldReview.assessment(fresh)?.merchantProof!=null)) {
                 "这笔草稿不能在这里修改商户"
             }
             val sources=(fresh.sources.split(',').map(String::trim)+CaptureEntryPolicy.MERCHANT_CHOSEN_BY_USER)
@@ -244,7 +265,10 @@ class DraftsViewModel(
                 require(draft.likelyDuplicateOf == null && !kapi.core.auto.PaymentLink.needsReview(draft.rawText)) {
                     "疑似重复账单需逐笔核对"
                 }
-                if (confirmNow(draft)) saved++
+                if (confirmNow(draft, bulk = true)) saved++ else {
+                    failed++
+                    if (reason == null) reason = "记录已变化，请逐笔核对"
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { failed++; if (reason == null) reason = failureReason(e) }
         }
@@ -260,7 +284,10 @@ class DraftsViewModel(
         }
     }
 
-    private suspend fun confirmNow(draft: AutoDraftEntity, reviewed:Reviewed?=null, separate:Boolean=false): Boolean {
+    private suspend fun confirmNow(
+        draft: AutoDraftEntity, reviewed: Reviewed? = null, separate: Boolean = false,
+        bulk: Boolean = false, checked: CategoryCheck? = null, selectedId: String? = null,
+    ): Boolean {
         if (draft.direction == TransferDraftReview.DIRECTION) {
             val id = TransferDraftReview.confirmOne(db, editor, draft.id, deviceId(), autoBookStore) ?: return false
             autoBookStore?.receiptSession?.confirmed(draft.id, id)
@@ -271,6 +298,16 @@ class DraftsViewModel(
                 val current = db.autoDraftDao().byId(draft.id) ?: return@withTransaction false
                 require(current == draft) { "账单信息已变化，请重新核对" }
                 require(separate || !current.needsComparison()) { "请先核对相似记录" }
+                if (!separate) {
+                    // A bank statement can arrive while an older wallet draft is open (or vice versa).
+                    val checked = BankCrossSource.review(db, current) { row, _ -> editor.canEdit(row) }
+                    if (checked != current) {
+                        db.autoDraftDao().upsert(checked)
+                        _feedbackIsError.value = true
+                        _feedback.value = "发现相近的银行或支付记录，请先对照再入账。"
+                        return@withTransaction false
+                    }
+                }
                 val assessment = ReceiptFieldReview.assessment(current)
                 val fresh = if (reviewed == null) current else {
                     require(current == draft) {"账单信息已变化，请重新核对"}
@@ -283,11 +320,16 @@ class DraftsViewModel(
                         reviewed.merchant
                     } else current.merchant
                     val account=if (ReceiptEvidence.Field.ACCOUNT in review.reviewFields) {
-                        val id=requireNotNull(reviewed.accountId) { "请选择实际付款账户" }
+                        val id=requireNotNull(reviewed.accountId) { if (current.direction=="INCOME") "请选择实际收款账户" else "请选择实际付款账户" }
                         require(db.accountDao().byId(id)?.reviewableFor(current.ledgerId)==true) { "账户已变化，请重新核对" }
                         id
                     } else current.accountId
                     current.copy(merchant=name, accountId=account, occurredAt=if(ReceiptEvidence.Field.PAYMENT_TIME in review.reviewFields) reviewed.time else current.occurredAt)
+                }
+                if (BankCrossSource.bank(fresh)) {
+                    require(assessment != null) { "银行明细无法复核，请重新打开交易详情" }
+                    val id = requireNotNull(fresh.accountId) { "请先选择交易账户" }
+                    require(db.accountDao().byId(id)?.reviewableFor(fresh.ledgerId) == true) { "账户已变化，请重新核对" }
                 }
                 require(fresh.amountMinor > 0) { "请先核对并填写大于 0 的金额" }
                 if (fresh.isRmbAmountReview()) require(MANUAL_AMOUNT_SOURCE in fresh.sources.split(',').map(String::trim)) {
@@ -296,21 +338,31 @@ class DraftsViewModel(
                 require(fresh.direction == "EXPENSE" || fresh.direction == "INCOME") { "请先选择收入或支出" }
                 require(kapi.core.auto.ReceiptSettlement.problem(fresh.rawText.orEmpty())==null) {"这条识别未通过交易核对，请移除草稿；需要时可手动记账"}
                 require(reviewed!=null || assessment?.requiresReview!=true) {kapi.ledger.auto.ReceiptFieldReview.message(fresh)+"。请先编辑并核对，不能批量或直接入账"}
-                require(!kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(fresh.originPackage) || fresh.accountId!=null) {"请选择实际付款账户，不能按支付通道猜账户"}
+                require(!kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(fresh.originPackage) || fresh.accountId!=null) {if(fresh.direction=="INCOME") "请选择实际收款账户，不能按支付通道猜账户" else "请选择实际付款账户，不能按支付通道猜账户"}
                 require(fresh.currencyConversionJson!=null || kapi.core.auto.ForeignReceipt.review(fresh.rawText.orEmpty())==null) {"请先核对币种和人民币金额"}
-                // 自动分类。商户名优先，判不出来时看账单原文里的商品标题
-                // （支付宝那笔 `微雪**店 / ESP32-P4开发板` 就是靠后者判成数码的）。
-                // 判不出来就是 null，进「未分类」——**不猜**，猜错会污染历史统计而用户不知道。
                 val conflict=(reviewed!=null || CaptureEntryPolicy.merchantChosen(fresh)) &&
                     (CaptureEntryPolicy.merchantDisputed(fresh) ||
                         assessment?.fact(ReceiptEvidence.Field.MERCHANT)?.confidence==ReceiptEvidence.Confidence.CONFLICT)
-                val categoryId = AutoCategory.resolve(
-                db = db,
-                ledgerId = fresh.ledgerId,
-                merchant = fresh.merchant,
-                rawText = CaptureEntryPolicy.categoryText(fresh,discardMerchantEvidence=conflict),
-                direction = fresh.direction, accountId=fresh.accountId,
-                )
+                val categories = AutoCategory.snapshot(db, fresh.ledgerId)
+                val original=CaptureEntryPolicy.categoryText(fresh, discardMerchantEvidence = conflict)
+                val evidence=if(!bulk && !conflict && current.merchant==fresh.merchant)
+                    autoBookStore?.categoryText(current,original) ?: original else original
+                val decision = categories.decide(fresh.merchant,
+                    evidence,
+                    fresh.direction, fresh.accountId)
+                require(!bulk || !decision.needsReview) { "分类需要逐笔核对" }
+                if (decision.needsReview || checked != null) {
+                    val paths = decision.candidates.mapNotNull { option ->
+                        categories.path(option.categoryId)?.let { option.categoryId to it }
+                    }.toMap()
+                    val prompt = CategoryCheck(draft, reviewed, separate, decision, paths)
+                    if (checked == null) {
+                        _categoryCheck.value = prompt
+                        return@withTransaction false
+                    }
+                    require(checked == prompt) { "分类已变化，请重新核对" }
+                }
+                val categoryId = if (checked != null) selectedId else decision.categoryId
                 val txn = editor.createTransaction(
                 amountMinor = fresh.amountMinor,
                 direction = fresh.direction,
@@ -321,17 +373,22 @@ class DraftsViewModel(
                 note = fresh.note,
                 merchant = fresh.merchant,
                 categoryId = categoryId,
-                source = LocalEditWriter.SOURCE_LOCAL_FALLBACK,
+                source = when {
+                    BankCrossSource.bank(fresh) -> if (selectedId!=null) BankScreenMatch.MANUAL else BankScreenMatch.SOURCE
+                    selectedId != null -> LocalEditWriter.SOURCE_MANUAL
+                    else -> LocalEditWriter.SOURCE_LOCAL_FALLBACK
+                },
                 confidence = fresh.confidence,
                 timeEvidenceJson=if(reviewed!=null && ReceiptEvidence.Field.PAYMENT_TIME in assessment?.reviewFields.orEmpty())
                     kapi.core.auto.TransactionTime.encode(kapi.core.auto.TransactionTime.Evidence(fresh.occurredAt,"USER",capturedAt=fresh.createdAt)) else null,
-                externalKey = kapi.core.auto.PaymentId.importIdentity(fresh.rawText.orEmpty()),
+                externalKey = BankCrossSource.identity(fresh),
                 captureText=fresh.rawText,capturedAt=fresh.createdAt, restoreDeletedId=fresh.restoreTxnId,
                 currencyConversionJson=fresh.currencyConversionJson,
                 )
                 // 同 confirm()：单号戳/会话锚从草稿 id 改挂到账目 id。
                 autoBookStore?.retagDraftToTxn(fresh.id, txn.id)
                 db.autoDraftDao().delete(fresh.id)
+                BankCrossSource.linkPending(db, txn, fresh)
                 savedId=txn.id
                 true
         }
@@ -406,6 +463,32 @@ fun DraftsScreen(
     val feedback by vm.feedback.collectAsState()
     val feedbackError by vm.feedbackIsError.collectAsState()
 
+    val categoryCheck by vm.categoryCheck.collectAsState()
+    categoryCheck?.let { check ->
+        var selected by remember(check) { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { vm.dismissCategoryCheck(check) },
+            title = { Text("核对分类") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(listOfNotNull(check.reviewed?.merchant ?: check.draft.merchant,
+                        "¥" + Money.toYuanDisplay(check.draft.amountMinor)).joinToString(" · "))
+                    Text(check.decision.reason)
+                    check.paths.forEach { (id, path) ->
+                        ChoiceChip(selected = selected == id, onClick = { selected = id }, label = { Text(path) })
+                    }
+                    ChoiceChip(selected = selected == null, onClick = { selected = null }, label = { Text("暂不分类") })
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = { vm.confirmCategory(check, selected) }) {
+                    Text(if (selected == null) "按未分类入账" else "确认入账")
+                }
+            },
+            dismissButton = { TextButton(onClick = { vm.dismissCategoryCheck(check) }) { Text("返回") } },
+        )
+    }
+
     var dismissQueue by remember { mutableStateOf<List<AutoDraftEntity>?>(null) }
     dismissQueue?.let { snapshot ->
         AlertDialog(onDismissRequest = { dismissQueue = null },
@@ -418,9 +501,10 @@ fun DraftsScreen(
         val db = container.db
         val peer = drafts.singleOrNull { other -> other.id != d.id && other.ledgerId == d.ledgerId &&
             other.amountMinor == d.amountMinor && other.direction == d.direction && CaptureEntryPolicy.weakMatch(other) &&
-            other.merchant == d.merchant && other.originPackage == d.originPackage &&
-            kotlin.math.abs(other.occurredAt - d.occurredAt) <= kapi.core.auto.AutoBook.CROSS_SOURCE_WINDOW_MS &&
-            kapi.core.auto.PaymentId.importIdentity(other.rawText.orEmpty()) == null }
+            (if (BankCrossSource.bank(d) || BankCrossSource.bank(other)) BankCrossSource.similarDrafts(d, other)
+            else other.merchant == d.merchant && other.originPackage == d.originPackage &&
+                kotlin.math.abs(other.occurredAt - d.occurredAt) <= kapi.core.auto.AutoBook.CROSS_SOURCE_WINDOW_MS &&
+                kapi.core.auto.PaymentId.importIdentity(other.rawText.orEmpty()) == null) }
         var existing by remember(d) { mutableStateOf<kapi.ledger.data.TxnEntity?>(null) }
         var lines by remember(d,peer) { mutableStateOf<List<String>>(emptyList()) }
         LaunchedEffect(d,peer) {
@@ -622,7 +706,7 @@ internal fun ReviewDraftDialog(draft:AutoDraftEntity,onDismiss:()->Unit,accounts
             if(needsName) OutlinedTextField(name,{name=it.take(100)},singleLine=true,label={Text("商户或交易对方")})
             else Text(name)
             if(needsAccount) {
-                Text("请选择实际付款账户，未选中前不会入账")
+                Text(if (draft.direction=="INCOME") "请选择实际收款账户，未选中前不会入账" else "请选择实际付款账户，未选中前不会入账")
                 accounts.forEach { row ->
                     androidx.compose.material3.FilterChip(selected=picked==row.id,
                         onClick={picked=row.id},label={Text(row.name)})
@@ -695,8 +779,7 @@ private fun DraftsEmptyState(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "在微信、支付宝或银行 App 里付一笔小额，停在付款成功那一页不用退回来，" +
-                        "这里就会列出读到的金额和商户。它不会直接记账——每笔都要你点一下。",
+                    "打开微信或支付宝的历史账单详情即可试用，无需付款。已启用的银行 App 请打开单笔交易详情，页面允许读取时会生成待确认记录。",
                     style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                     color = InkSoft,
                 )
@@ -761,7 +844,7 @@ private fun DraftCard(
         draft.merchant.isNullOrBlank() -> "填写商户"
         else -> "核对商户"
     }
-    val showMerchantEdit=settlementProblem==null && !transfer && (merchantMissing || merchantChosen || receiptReview?.merchantProof!=null)
+    val showMerchantEdit=settlementProblem==null && !transfer && (BankCrossSource.bank(draft) || merchantMissing || merchantChosen || receiptReview?.merchantProof!=null)
 
     SurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp)) {
@@ -812,6 +895,11 @@ private fun DraftCard(
                     else->"请核对"
                 }
                 Text("商户 · "+grade+" · "+proof.basis,style=androidx.compose.material3.MaterialTheme.typography.bodySmall,color=InkSoft)
+            }
+            if (BankCrossSource.bank(draft) && draft.accountId != null) {
+                draft.rawText?.lineSequence()?.firstOrNull { it.startsWith("交易账户 ") }?.let {
+                    Text(it, style=androidx.compose.material3.MaterialTheme.typography.bodySmall, color=InkSoft)
+                }
             }
             if (draft.restoreTxnId!=null) Notice("请单笔确认。入账后沿用原记录编号。")
             if (showMerchantEdit) {

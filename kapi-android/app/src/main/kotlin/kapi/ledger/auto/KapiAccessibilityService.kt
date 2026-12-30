@@ -62,8 +62,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * ```
  * 画面：转账详情页，内容极其完整
- *       转账-转给示例 / −0.10 / 当前状态 等待对方确认收钱 /
- *       转账时间 2026年10月1日 14:45:40 / 支付方式 中国银行储蓄卡(1234) /
+ *       转账-转给示例 / −1.00 / 当前状态 等待对方确认收钱 /
+ *       转账时间 2025年06月01日 10:00:00 / 支付方式 中国银行储蓄卡(1234) /
  *       转账单号 示例单号
  * 无障碍树：
  *       <node index="0" text="" package="com.tencent.mm"
@@ -326,7 +326,7 @@ class KapiAccessibilityService : AccessibilityService() {
                     if (session == healthSession && pkg in container.autoBookStore.watchedPackages &&
                         walletJob?.isActive != true && captureJobs.isEmpty()) {
                         if (pkg in CommerceOrder.PACKAGES) scheduleCommerce(pkg)
-                        else if (pkg in kapi.core.auto.WalletOcrPolicy.packages)
+                        else if (pkg in kapi.core.auto.WalletOcrPolicy.packages || pkg in kapi.core.auto.BankReceipt.packages)
                             readCurrentWalletScreen(pkg, System.currentTimeMillis())
                     }
                 },
@@ -933,7 +933,18 @@ class KapiAccessibilityService : AccessibilityService() {
         val refund=kapi.core.auto.AlipayRefundReceipt.canonical(pkg,sourceText)
             ?: kapi.core.auto.MeituanOrder.completedRefund(pkg,sourceText)
         if(refund!=null)nodes=refund.lines().map {PaymentShape.Node(it)}
-        val originalText=refund ?: sourceText
+        val bank=if (pkg in kapi.core.auto.BankReceipt.packages) {
+            if (foreground!=pkg || lastReadHasEditableAmount || commerceText!=null || currencyConversionJson!=null) return false
+            kapi.core.auto.BankReceipt.read(pkg,sourceText) ?: run {
+                // A list behind the next navigation must retire the previous card.
+                if (lastDispatchedPageId?.startsWith("$pkg/bank/")==true &&
+                    nodes.any {it.text in setOf("账单列表","筛选","交易列表","收支明细","查询条件","明细列表","我的账户","账户总览",
+                        "账户详情","最近交易明细","查看更多交易明细","明细查询","查询明细","收支列表")})
+                    leaveWalletReceipt()
+                return false
+            }
+        } else null
+        val originalText=bank?.text ?: refund ?: sourceText
         if(kapi.core.auto.ReceiptSettlement.problem(originalText)!=null)return false
         if(pkg in kapi.core.auto.WalletPaymentCompletion.packages &&
             kapi.core.auto.WalletReceiptRecognition.status(pkg,kapi.core.auto.ScreenFields.collapse(originalText.lines())).blocked) {
@@ -942,10 +953,10 @@ class KapiAccessibilityService : AccessibilityService() {
             else nativePaymentVisits.observeCashier(originalText,lastReadHasEditableAmount)
             return false
         }
-        val currencyReceipt=if(currencyConversionJson==null)kapi.core.auto.ForeignReceipt.review(originalText,now) else null
+        val currencyReceipt=if(bank==null && currencyConversionJson==null)kapi.core.auto.ForeignReceipt.review(originalText,now) else null
         if(currencyReceipt!=null && pkg in kapi.core.auto.WalletOcrPolicy.packages &&
             listOf("ImageGallery","ImagePreview","Chatting","SelectConversation","Photo","Album").any {walletActivities.activity(pkg,lastReadWindowId).contains(it)})return false
-        kapi.ledger.diagnostics.DiagnosticLog.page(TAG, pkg, originalText)
+        if(bank==null)kapi.ledger.diagnostics.DiagnosticLog.page(TAG, pkg, originalText)
         var nativeVisit: String? = null
         if(currencyReceipt!=null && lastReadWindowId>=0 &&
             listOf("交易详情","账单详情","支付详情","订单详情","退款详情").none(originalText::contains)) {
@@ -989,7 +1000,7 @@ class KapiAccessibilityService : AccessibilityService() {
             nodes = detail.canonicalText().lines().map { PaymentShape.Node(it) }
         }
 
-        val text = if(currencyReceipt!=null)originalText else when (val w = PaymentShape.inspect(nodes)) {
+        val text = if(bank!=null || currencyReceipt!=null)originalText else when (val w = PaymentShape.inspect(nodes)) {
             is PaymentShape.Verdict.ManyTransactions -> {
                 val partialWallet = kapi.core.auto.PaymentPageIdentity.keepsReceiptSession(originalText,pkg)
                 if (!partialWallet) lastDispatchedPageId = null
@@ -1055,7 +1066,7 @@ class KapiAccessibilityService : AccessibilityService() {
             if(nativeVisit!=null)store.receiptSession.opaque(pkg,nativeVisit)
             else store.receiptSession.detail(pkg,walletJobPage?.windowId?.takeIf { commerceText!=null } ?: lastReadWindowId,text,now,commerceText!=null)
         } else null
-        val sessionKey = receiptSessionId?.let { "receipt/$it" } ?: kapi.core.auto.PaymentPageIdentity.key(text, now)
+        val sessionKey = bank?.fingerprint() ?: receiptSessionId?.let { "receipt/$it" } ?: kapi.core.auto.PaymentPageIdentity.key(text, now)
         // 同一订单进入付款详情时新增了真实交易编号，应补充一次账户/支付时间。
         // 用户关闭抑制仍以 sessionKey（原订单）判断；页面事件不会反复弹卡。
         val pddPayment=if(pkg==CommerceOrder.PDD) kapi.core.auto.PaymentId.ofKind(text,kapi.core.auto.PaymentId.Kind.PDD_TXN)?.value else null
@@ -1120,6 +1131,13 @@ class KapiAccessibilityService : AccessibilityService() {
                         currencyConversionJson=currencyConversionJson,
                     ),receiptSessionId,dispatchWindow,dispatchGeneration,visit
                 ) ?: return@launch
+                // Bank details may be replaced in-place in a single WebView.
+                if (bank!=null && !withContext(readerDispatcher) {
+                    activeRoot()?.windowId==dispatchWindow && applicationForeground()==pkg &&
+                        collectTexts(pkg)?.joinToString("\n") { it.text }?.let {
+                            kapi.core.auto.BankReceipt.read(pkg,it)?.fingerprint()==sessionKey
+                        }==true
+                }) return@launch
                 // A recognition result that outlives its owning visit must never open UI.
                 if (session != healthSession || !activeReader() ||
                     ReceiptLiveDismissals.visit(applicationContext) != visit ||
@@ -1333,30 +1351,65 @@ class KapiAccessibilityService : AccessibilityService() {
             return null
         }
 
+        val bank=eventPkg in kapi.core.auto.BankReceipt.packages
+        if (bank && (rootPkg!=eventPkg || root.window?.type!=android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION)) return null
         val out = ArrayList<PaymentShape.Node>(32)
         val visual = mutableListOf<kapi.core.llm.ScreenshotBillParser.Line>()
         lastReadWindowId=root.windowId
         lastReadHasEditableAmount=false
         val stack = ArrayDeque<AccessibilityNodeInfo>()
-        stack.addLast(root)
+        if(bank) {
+            val pane=BankDetailLayer.select(root,eventPkg) ?: return null
+            if(pane!==root) Log.d(TAG,"stage=BANK_DETAIL_LAYER")
+            stack.addLast(pane)
+        } else stack.addLast(root)
         var visited = 0
+        var emptyStatementNote = false
         while (stack.isNotEmpty()) {
             val meituan = eventPkg == kapi.core.auto.MeituanOrder.PACKAGE || eventPkg == CommerceOrder.PDD
-            if (visited++ > (if (meituan) 900 else MAX_NODES) || out.size > (if (meituan) 350 else MAX_NODES_TOTAL)) break
+            if (visited++ > (if (meituan) 900 else MAX_NODES) || out.size > (if (meituan) 350 else MAX_NODES_TOTAL)) {
+                if(bank)return null // Truncation may have dropped the second transaction or a pending state.
+                break
+            }
             val node = stack.removeLast() ?: continue
             // A password field cannot become capture text, diagnostics or OCR input.
             if(node.isPassword && (node.isVisibleToUser || node.isFocused))return null
+            if (bank) {
+                // Keep bank field labels and values in document order, excluding off-screen rows.
+                for (i in node.childCount-1 downTo 0) node.getChild(i)?.let { stack.addLast(it) }
+                if(!node.isVisibleToUser)continue
+                if(node.packageName?.toString()?.let { it!=eventPkg }==true)return null
+                // The personal statement embeds an empty note control in the
+                // receipt itself. Never read a typed note, editor or login form.
+                if(node.isEditable) {
+                    if(eventPkg!="cmb.pb" || emptyStatementNote || node.isFocused || node.isAccessibilityFocused ||
+                        node.childCount!=0 || !node.text.isNullOrBlank() || !node.contentDescription.isNullOrBlank() ||
+                        out.lastOrNull()?.text!="备注" || out.none { it.text=="银行交易类型" })return null
+                    emptyStatementNote=true
+                    continue
+                }
+            }
             if(node.isVisibleToUser && node.isEditable)lastReadHasEditableAmount=true
             val label = node.text?.toString()?.trim()
             if (!label.isNullOrEmpty()) out.add(PaymentShape.Node(label))
             val content = node.contentDescription?.toString()?.trim()
             if (!content.isNullOrEmpty() && content != label) out.add(PaymentShape.Node(content))
+            // CMB's monthly list may exceed the traversal cap. A confirmed
+            // list retires its card but is never passed to the receipt parser.
+            if(eventPkg=="cmb.pb" && label=="支出" && out.size<40 &&
+                out.any { it.text=="收支" } && out.any { it.text=="结余" } && out.any { it.text=="收入" })
+                return listOf(PaymentShape.Node("收支列表"))
+            // The credit-card list contains editable range filters after its
+            // summary. Retire the previous card before entering those fields.
+            if(eventPkg=="com.bankcomm.Bankcomm" && label=="筛选" &&
+                out.any { it.text=="本期账单" } && out.any { it.text=="账单总额" })
+                return listOf(PaymentShape.Node("账单列表"))
             if(eventPkg in kapi.core.auto.WalletOcrPolicy.packages && node.isVisibleToUser) {
                 val bounds=Rect();node.getBoundsInScreen(bounds)
                 val value=label?.takeIf(String::isNotBlank) ?: content
                 if(!value.isNullOrBlank() && !bounds.isEmpty) visual.add(kapi.core.llm.ScreenshotBillParser.Line(value,bounds.left,bounds.top,bounds.right,bounds.bottom))
             }
-            for (i in 0 until node.childCount) node.getChild(i)?.let { stack.addLast(it) }
+            if(!bank)for (i in 0 until node.childCount) node.getChild(i)?.let { stack.addLast(it) }
         }
         if(visual.isNotEmpty() && kapi.core.auto.PaymentPageIdentity.isDetail(out.joinToString("\n") { it.text })) {
             val text=out.joinToString("\n") { it.text }

@@ -866,13 +866,14 @@ internal fun AutoBookSection(
     val context = LocalContext.current
     var a11yOn by remember { mutableStateOf(store.accessibilityEnabled) }
     var readMode by remember { mutableStateOf(store.screenReadMode) }
+    var bankDetails by remember { mutableStateOf(store.bankDetailsEnabled) }
     var autoEntry by remember { mutableStateOf(store.autoBookEligibleDrafts) }
     var permissionDisclosure by rememberSaveable { mutableStateOf(false) }
     if (permissionDisclosure) {
         FormDialog(
             onDismissRequest = { permissionDisclosure = false },
             title = { Text("允许归账读取支付页面？") },
-            text = { Text("仅识别支持的支付和已付款订单页面，不操作其他 App。自动截图受下方识别方式控制，在内存处理、不上传。你可随时在系统设置里撤销。") },
+            text = { Text("只读支持的支付、银行单笔明细和已付款订单，不操作其他 App。自动截图受下方识别方式控制，在内存处理、不上传。你可随时在系统设置里撤销。") },
             confirmButton = { DialogConfirmButton(onClick = {
                 permissionDisclosure = false
                 AutoPermissions.openAccessibilitySettings(context)
@@ -935,6 +936,18 @@ internal fun AutoBookSection(
         )
 
         AutoServiceHealthSection(perm, a11yOn)
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("银行单笔明细", style = MaterialTheme.typography.titleSmall, color = Ink)
+                Text("只读页面文字，不自动截图。已完成的交易先待核对，不会直接入账。银行隐藏文字时可能无法识别。",
+                    style = MaterialTheme.typography.bodySmall, color = InkSoft)
+            }
+            Switch(checked = bankDetails, onCheckedChange = {
+                store.bankDetailsEnabled = it
+                bankDetails = it
+            }, modifier = Modifier.semantics { contentDescription = "银行单笔明细" })
+        }
 
         Spacer(Modifier.height(12.dp))
         Text("识别方式", style = MaterialTheme.typography.titleSmall, color = Ink)
@@ -959,6 +972,7 @@ internal fun AutoBookSection(
         Text(
             "无障碍只读屏幕上的文字，不会点任何按钮、不会滑动屏幕、不会替你在任何 App 里操作。" +
                 "微信、支付宝按所选方式识别；自动截图依赖无障碍服务授权，截图不保存、不上传，识别结束即释放。" +
+                "银行明细按单独的开关读取，不读取密码，不以账户余额记账。" +
                 "淘宝、京东、美团、拼多多读取已付款订单详情。" +
                 "浏览页上的商品价格不会作为入账依据。",
             style = MaterialTheme.typography.bodySmall,

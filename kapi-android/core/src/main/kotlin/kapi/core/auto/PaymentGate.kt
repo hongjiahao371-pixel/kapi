@@ -375,10 +375,13 @@ object PaymentGate {
     fun authenticationPending(text:String?):Boolean = listOf("输入支付密码","输入短信验证码","请验证支付密码").any { text?.contains(it)==true }
 
     fun screenVerdict(text: String?, originPackage: String? = null): Verdict {
+        if (originPackage in BankReceipt.packages)
+            return if (BankReceipt.read(originPackage,text.orEmpty())!=null) Verdict.LooksLikePayment
+                else Verdict.NotPayment("缺少单笔银行交易凭证，或状态、币种、收支方向不明确")
         CaptureBoundary.problem(text.orEmpty())?.let { return Verdict.NotPayment(it) }
         ReceiptSettlement.problem(text.orEmpty())?.let {return Verdict.NotPayment(it)}
         if(authenticationPending(text))return Verdict.NotPayment("支付验证尚未完成")
-        if(originPackage==UnionPayReceipt.PACKAGE && text.orEmpty().contains(UnionPayReceipt.TITLE))
+        if(originPackage==UnionPayReceipt.PACKAGE && UnionPayReceipt.hasTitle(text.orEmpty()))
             return if(UnionPayReceipt.read(text.orEmpty())!=null)Verdict.LooksLikePayment
                 else Verdict.NotPayment("云闪付单笔消费凭证缺字段、状态不支持或金额构成冲突")
         if(text!=null && ReceiptCurrency.unsupportedSettlement(text))return Verdict.NotPayment("外币实付不能自动记入人民币账户，请核对结算币种")
@@ -426,7 +429,8 @@ object PaymentGate {
         ReceiptSettlement.problem(text.orEmpty())?.let {return Verdict.NotPayment(it)}
         if(authenticationPending(text))return Verdict.NotPayment("支付验证尚未完成")
         if(text!=null && ReceiptCurrency.unsupportedSettlement(text))return Verdict.NotPayment("外币实付不能自动记入人民币账户，请核对结算币种")
-        if(UnionPayReceipt.read(text.orEmpty())!=null)return Verdict.LooksLikePayment
+        if(UnionPayReceipt.hasTitle(text.orEmpty()))return if(UnionPayReceipt.read(text.orEmpty())!=null)
+            Verdict.LooksLikePayment else Verdict.NotPayment("云闪付单笔凭证不完整或金额冲突")
         PeerPaymentReceipt.rejectionReason(text.orEmpty())?.let { return Verdict.NotPayment(it) }
         // One receipt definition for screen, shape and pipeline gates. Packet credits
         // are transfers themselves, never a checkout discount adjustment.

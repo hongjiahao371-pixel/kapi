@@ -10,6 +10,12 @@ object WalletPageRules {
         val evidence=if(pkg in WalletOcrPolicy.packages)ReceiptEvidence.evaluate(pkg,text) else null
         val gate=evidence?.gate ?: PaymentGate.screenVerdict(text,pkg)
         if(gate!=PaymentGate.Verdict.LooksLikePayment)return Decision(gate,Surface.OTHER,Scene.UNKNOWN,evidence)
+        if (pkg in BankReceipt.packages) return Decision(gate,Surface.DETAIL,when {
+            "退款" in text || "退货" in text -> Scene.REFUND
+            "转账" in text || "转入" in text || "转出" in text -> Scene.TRANSFER
+            "代扣" in text || "自动扣款" in text -> Scene.AUTOMATIC_DEBIT
+            else -> Scene.MERCHANT
+        })
         // A platform-specific completion adapter must verify recipient, amount and completion controls.
         val completion=WalletPaymentCompletion.read(pkg,text)
         if(completion!=null)return Decision(gate,Surface.COMPLETION,when(completion.kind){

@@ -107,6 +107,20 @@ internal object ReceiptFieldReview {
 
     fun assessment(review: DraftReview):ReceiptEvidence.Assessment? {
         val draft = review.draft
+        if (draft.originPackage in kapi.core.auto.BankReceipt.packages) {
+            val raw=draft.rawText.orEmpty()
+            val r=kapi.core.auto.BankReceipt.read(draft.originPackage,raw) ?: return null
+            val missing=buildSet {
+                if(draft.accountId.isNullOrBlank())add(ReceiptEvidence.Field.ACCOUNT)
+                if(draft.merchant.isNullOrBlank())add(ReceiptEvidence.Field.MERCHANT)
+            }
+            return ReceiptEvidence.Assessment(draft.originPackage,raw,
+                if(missing.isEmpty()) ReceiptEvidence.Verdict.READY else ReceiptEvidence.Verdict.REVIEW,
+                if(missing.isEmpty()) ReceiptEvidence.Reason.COMPLETE else ReceiptEvidence.Reason.FIELDS_NEED_REVIEW,
+                emptyMap(),null,TransactionTime.resolve(raw,draft.createdAt,r.direction),
+                kapi.core.auto.BankReceipt.storedIdentity(raw)?.let {ReceiptEvidence.Identity(it,r.direction)},
+                detail=true,completion=false,reviewFields=missing)
+        }
         if(draft.originPackage !in WalletOcrPolicy.packages)return null
         val e=review.evidence
         if(!e.canPrompt)return null
