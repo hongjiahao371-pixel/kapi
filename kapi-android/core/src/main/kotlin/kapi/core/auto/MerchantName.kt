@@ -33,7 +33,7 @@ object MerchantName {
     fun isInterfaceLabel(value: String?): Boolean {
         val v=value?.trim()?.trimEnd(':','：') ?: return false
         val tokens=v.split(tokenBreak).filter(String::isNotEmpty)
-        return WechatQrCounterparty.isLabel(v) || v in chrome || isFundingValue(v) || isDetailNavigationRow(v) || card.matches(v) || v in ScreenFields.FIELD_LABELS ||
+        return WechatQrCounterparty.isLabel(v) || AlipayEscrow.deliveryStatus(v) || v in chrome || isFundingValue(v) || isDetailNavigationRow(v) || card.matches(v) || v in ScreenFields.FIELD_LABELS ||
             (tokens.size>1 && tokens.all {it in chrome})
     }
     private val formattedMetadata = Regex("""^(?:商品(?:说明|名称|详情)?|收单机构|清算机构|经营者|支付服务商|支付渠道|受理机构|付款方备注|收款方备注|付款方式|支付方式|收款方式|退款方式|交易类型|交易类别|当前状态|退款状态|订单编号|商家订单号|备注)[:：\s]+.+$""")

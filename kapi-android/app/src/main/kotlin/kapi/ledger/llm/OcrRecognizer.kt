@@ -653,6 +653,7 @@ object OcrRecognizer {
             }
         }
         var cells=0
+        var verifiedPaidAt:String?=null
         for(labelLine in ocr.lines) {
             val normalized=clean(labelLine.text)
             val label=(statusLabels+dateLabels).firstOrNull {normalized==it || normalized.startsWith("$it ") || normalized.startsWith("$it:") || normalized.startsWith("$it：")} ?: continue
@@ -679,11 +680,28 @@ object OcrRecognizer {
             val chosen=if(status)ReceiptFieldConsensus.status(original,reads)
                 else ReceiptFieldConsensus.verifiedTime(original,reads)
             val index=result.indexOf(target)
+            if(label=="支付时间" && chosen!=null)verifiedPaidAt=chosen
             if(index>=0 && chosen!=null)result[index]=target.copy(text=if(joined.isNotBlank())"$label $chosen" else chosen)
             else if(index>=0 && !status)result[index]=target.copy(text=if(joined.isNotBlank())"$label 日期未读清" else "日期未读清")
             // One uncertain cell must not erase the whole receipt. Unknown status
             // still fails the shared gate; uncertain time requires explicit review.
             kapi.ledger.diagnostics.DiagnosticLog.d("ReceiptFieldRead","kind=${if(status)"STATUS" else "DATE"} result=${if(chosen!=null)"AGREED" else "UNRESOLVED"}")
+        }
+        // Only anomalous WeChat IDs pay for this retry. Require two
+        // full-pixel reads, and an independently verified payment timestamp.
+        val paid=verifiedPaidAt
+        if(paid!=null && "交易单号" in rows && ocr.lines.count { clean(it.text).startsWith("支付时间") }==1) {
+            val label=ocr.lines.singleOrNull { clean(it.text).trimEnd(':','：') in setOf("交易单号","微信支付交易单号") }
+            val target=if(label!=null)ocr.lines.singleOrNull { it.left>=label.right &&
+                kotlin.math.abs(it.top+it.bottom-label.top-label.bottom)<=maxOf(label.bottom-label.top,it.bottom-it.top) } else null
+            val value=target?.text?.trim()
+            if(target!=null && value!=null && value.length==29 && value.startsWith("4") && ReceiptFieldConsensus.numericId(value)) {
+                val numbers=latinEngine ?: TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).also {latinEngine=it}
+                val reads=cellReads(target,numbers,listOf(12 to 1,20 to 2))
+                val chosen=ReceiptFieldConsensus.verifiedWechatCell(value,paid,reads)
+                if(chosen!=null)result[ocr.lines.indexOf(target)]=target.copy(text=chosen)
+                Log.d("ReceiptFieldRead","kind=WECHAT_ID result=${if(chosen!=null)"AGREED" else "UNRESOLVED"}")
+            }
         }
         ocr.copy(lines=result)
     }}

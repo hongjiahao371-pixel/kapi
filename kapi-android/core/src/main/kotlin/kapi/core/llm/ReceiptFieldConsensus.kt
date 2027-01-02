@@ -55,6 +55,21 @@ object ReceiptFieldConsensus {
         return corrected
     }
 
+    // A retry hint for the 10 + yyyyMMdd + 10 form only. Never construct
+    // the replacement from a date or from a previously stored transaction.
+    fun repeatedWechatDateDigit(long:String,short:String):Boolean {
+        if (long.length!=29 || short.length!=28 || !short.startsWith("4") ||
+            !numericId(long) || !numericId(short) || !short.startsWith("20",10)) return false
+        return (10..17).any { i -> long[i]==long[i+1] && long.removeRange(i,i+1)==short }
+    }
+
+    fun verifiedWechatCell(original:String,paidAt:String,reads:List<String>):String? {
+        val id=reads.firstOrNull()?.trim() ?: return null
+        if(reads.size!=2 || reads.last().trim()!=id || !repeatedWechatDateDigit(original,id)) return null
+        val day=preciseTime(paidAt)?.take(10)?.replace("-","") ?: return null
+        return id.takeIf {it.substring(10,18)==day}
+    }
+
     fun referenceAmount(reads:List<String>):String? {
         val values=reads.map {kapi.core.auto.ForeignReceipt.referenceToken(it)}
         val value=values.firstOrNull()?.takeIf {values.size>=2 && values.all {v->v==it}} ?: return null

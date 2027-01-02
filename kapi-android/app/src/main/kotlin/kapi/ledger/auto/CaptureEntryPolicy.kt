@@ -43,6 +43,8 @@ internal object CaptureEntryPolicy {
         if (proof!=null && draft.accountId.isNullOrBlank()) return true
         if (proof==null || WechatMerchantLayout.read(e.text.lines(),draft.merchant.orEmpty()).kind==
             WechatMerchantLayout.Kind.PROFILE) return false
+        if (WalletFunding.card(e.text,draft.originPackage,draft.direction)!=null)
+            return draft.accountId?.substringAfterLast(':') in setOf("A1","A3","A4","A5","A6","A7","A9","A10")
         if (kapi.core.auto.SubWallet.platformAccount(method)!="A4") return true
         val id=if (kapi.core.sync.SyncNamespace.isFamilyId(draft.ledgerId))
             draft.ledgerId.substringBeforeLast(':')+":A4" else "A4"

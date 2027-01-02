@@ -17,6 +17,13 @@ class MerchantRetryTest {
                        name:String=original,load:suspend ()->Pair<Read,Read>?={error("unexpected Medium")})=
         runBlocking {MerchantRetry.decide(name,a,b,allow,frame,load)}
 
+    @Test fun marketplaceSeparatorDoesNotOverrideStoreOrPlatformConflict() {
+        val original="山川茶饮-美团App-"
+        assertTrue(MerchantRetry.sameProduct(original,strong.copy(text="山川茶饮-美团APP")))
+        assertFalse(MerchantRetry.sameProduct(original,weak.copy(text=original)))
+        for (bad in listOf("山川茶馆-美团App-","山川茶饮-淘宝App-","山川茶饮-美团","山川茶饮-美团App-1"))
+            assertFalse(MerchantRetry.sameProduct(original,strong.copy(text=bad)))
+    }
     @Test fun ordinaryMerchantsNeverLoadMedium() {
         assertTrue(MerchantRetry.confirmed(original,same))
         assertFalse(MerchantRetry.confirmed(original,weak))
@@ -52,6 +59,14 @@ class MerchantRetryTest {
         for(n in listOf(Float.NaN,Float.POSITIVE_INFINITY,-1f,1.01f))
             assertNull(decide(small.copy(weakest=n),weak).replacement)
     }
+    @Test fun sharedSmallSpellingErrorNeedsAnIndependentReader() {
+        val tentative=Read(other,.979f,.90f)
+        assertEquals(Reason.REVIEW,decide(tentative,tentative){null}.reason)
+        assertNull(decide(tentative,tentative){same to same}.replacement)
+        assertEquals(other,decide(tentative,tentative){strong to strong}.replacement)
+        assertEquals(Reason.REVIEW,decide(tentative,tentative){strong to same}.reason)
+    }
+
     @Test fun shortNamesNeedExtraConfidence() {
         val x=Read("蓝山馆",.99f,.95f)
         val y=Read("蓝山官",.97f,.71f)

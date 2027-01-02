@@ -35,7 +35,9 @@ object WechatMerchantLayout {
             (legal==title || companySuffix.any { legal==title+it })
     }
 
-    private val damagedWallet = Regex("""(?:微信)?零[一-鿿]{1,4}""")
+    // The faint information badge may join the wallet's OCR box. This is
+    // evidence to retry or ask, never evidence to select a wallet by itself.
+    private val damagedWallet = Regex("""(?:微信)?零[一-鿿]{1,4}(?:[(（]?[OiIo0①ⓘ1][)）]?)?""")
     fun unclearWallet(method:String):Boolean {
         val compact=method.filterNot(Char::isWhitespace)
         return ("零钱" in compact || damagedWallet.matches(compact)) && compact !in setOf("零钱","零钱通","微信零钱","微信零钱通")
@@ -130,6 +132,26 @@ object WechatMerchantLayout {
         return item.takeIf { it.any(Char::isDigit) && ref(lines[order]+rest.joinToString(""))==it }
     }
 
+    // A marketplace can repeat its own name in the labelled product and
+    // provide two DIFFERENT numbers for the order and the wallet payment.
+    // The product itself is never promoted to a shop or used as an identity.
+    private val appProduct=Regex("""([一-鿿·]{3,26})[-－—]([一-鿿]{2,6})(?i:app)[-－—]([0-9]{12,40})""")
+    private fun platformProduct(rows:List<String>,name:String,provider:String):Boolean {
+        val product=rows.indexOfFirst { it.startsWith("商品") }
+        val acquirer=rows.indices.singleOrNull { rows[it].startsWith("收单机构") } ?: return false
+        val method=rows.indices.singleOrNull { i->methodLabels.any(rows[i]::startsWith) } ?: return false
+        val payment=rows.indexOfFirst { row->providerLabels.any(row::startsWith) }
+        val order=rows.indices.singleOrNull { rows[it].startsWith("商户单号") } ?: return false
+        if(product<2 || acquirer-product !in 1..4 || acquirer>=method || method>=payment || payment>=order ||
+            rows.any { "加载中" in it } || MerchantName.branchFromProduct(rows,name)!=null) return false
+        val value=rows.subList(product,acquirer).joinToString("").removePrefix("商品").trimStart(' ',':','：')
+        val m=appProduct.matchEntire(value) ?: return false
+        if(m.groupValues[2]!=MerchantName.platform(name) || m.groupValues[3]==provider ||
+            MerchantName.platform(m.groupValues[1])!=null || !MerchantConsensus.specific(m.groupValues[1]))return false
+        val ref=cell(rows,listOf("商户单号")) ?: return false
+        return reference.matches(ref) && ref.any(Char::isDigit) && ref!=provider
+    }
+
     // Only a real, independently labelled field BELOW the debit may corroborate
     // its heading. The geometry reader may prepend a synthetic merchant label.
     fun corroboration(e: Assessment, name: String, layout: Layout = read(e.text.lines(), name)): MerchantConsensus.Proof? {
@@ -165,6 +187,8 @@ object WechatMerchantLayout {
             MerchantConsensus.OCR_REVIEW !in e.text &&
             lines.none { row -> otherPayeeLabels.any(row::startsWith) } &&
             lines.mapNotNull(MerchantName::platform).distinct().singleOrNull()==MerchantName.platform(name)) {
+            if (platformProduct(rows,name,e.identity.provider.substringAfter(':')))
+                return MerchantConsensus.Proof(MerchantConsensus.Grade.CORROBORATED,"标题与商品平台标识一致，按平台名称记录",true)
             val referenceId=repeatedOrderReference(lines,at) ?: return null
             val providerRow=rows.indexOfFirst { row -> providerLabels.any(row::startsWith) }
             if (reference.matches(referenceId) && referenceId!=e.identity.provider.substringAfter(':') &&

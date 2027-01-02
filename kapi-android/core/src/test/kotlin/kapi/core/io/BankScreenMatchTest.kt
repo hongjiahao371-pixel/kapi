@@ -21,6 +21,52 @@ class BankScreenMatchTest {
         }
     }
 
+    @Test fun bankNamesMatchWholeLabelsAndUnambiguousAccountTokensOnly() {
+        for ((name, alias, canonical) in listOf(
+            Triple("中国工商银行","工行","工商银行"),
+            Triple("中国建设银行","建行","建设银行"),
+            Triple("中国农业银行","农行","农业银行"),
+            Triple("中国银行","中行","中国银行"),
+            Triple("招商银行","招行","招商银行"),
+            Triple("交通银行","交行","交通银行"),
+            Triple("中国邮政储蓄银行","邮储","邮储银行"),
+            Triple("上海浦东发展银行","浦发","浦发银行"),
+            Triple("中国民生银行","民生","民生银行"),
+        )) {
+            assertEquals(canonical, BankScreenMatch.knownIssuer(name))
+            assertEquals(canonical, BankScreenMatch.exactIssuer(alias))
+            assertEquals(canonical, BankScreenMatch.issuer("工资卡 · ${alias}储蓄卡(1234)"))
+            assertEquals(canonical, BankScreenMatch.issuer("${name}信用卡尾号 1234"))
+        }
+        assertNull(BankScreenMatch.knownIssuer("昆明示例银行"))
+        assertEquals("昆明示例银行", BankScreenMatch.exactIssuer("昆明示例银行"))
+        assertEquals("昆明示例银行", BankScreenMatch.issuer("昆明示例银行借记卡(0001)"))
+        assertNull(BankScreenMatch.exactIssuer("工商银行（1234）"))
+        assertNull(BankScreenMatch.exactIssuer("工商银行建设银行"))
+        assertNull(BankScreenMatch.issuer("平安保险(1234)"))
+        assertNull(BankScreenMatch.issuer("中行/招行(1234)"))
+        assertNull(BankScreenMatch.issuer("交行程费用(1234)"))
+        assertNull(BankScreenMatch.tail("招行(1234) / 工行(5678)"))
+    }
+
+    @Test fun matchingActualCardCanSuggestReviewButNeverTrumpsCardOrChannelConflicts() {
+        for ((route, pay) in listOf(
+            "微信支付" to wechat, "支付宝" to wechat.copy(
+                source=BankBillParser.SOURCE_ALIPAY, externalKey="ALIPAY_TXN:20261200000001")
+        )) {
+            val cardDebit = bank.copy(merchant=route)
+            val paid = pay.copy(account="建行借记卡(1234)")
+            verifyBoth(true, cardDebit, paid)
+            verifyBoth(true, cardDebit, paid.copy(account="中国建设银行(1234)"))
+            verifyBoth(false, cardDebit, paid.copy(account="建行信用卡(1234)"))
+            verifyBoth(false, cardDebit, paid.copy(account="建设银行借记卡(1324)"))
+            verifyBoth(false, cardDebit, paid.copy(account="农行储蓄卡(1234)"))
+            verifyBoth(false, cardDebit, paid.copy(occurredAt=at+120001))
+        }
+        verifyBoth(false, bank, wechat.copy(account="建行贷记卡(1234)"))
+        verifyBoth(false, bank, wechat.copy(account="建设银行信用卡(1234)", occurredAt=at, timeEvidence=time))
+    }
+
     @Test fun distinctBankAndWalletReferencesCanOfferComparisonInEitherOrder() {
         verifyBoth(true, bank, wechat)
         verifyBoth(true, bank, wechat.copy(source="LOCAL_FALLBACK", externalKey=null))

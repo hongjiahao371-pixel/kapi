@@ -61,6 +61,30 @@ class BankCrossSourceAcceptanceTest {
         assertEquals(0,db.txnDao().allNotDeleted().size)
     }
 
+    @Test fun walletDebitingTheActualCardPreservesReviewAndRejectsContradictions() = runBlocking<Unit> {
+        for ((pkg, channel) in listOf(WechatPaymentResult.PACKAGE to "微信支付", AlipayPaymentResult.PACKAGE to "支付宝")) {
+            val debit = bank.copy(rawText=receipt.text.replace("微信支付", channel), note=channel)
+            val paid = wallet.copy(originPackage=pkg, accountId=debit.accountId,
+                rawText="账单详情\n支付时间 2026-06-13 10:25:15\n付款账户 工行借记卡(1234)")
+            for ((first, second) in listOf(debit to paid, paid to debit)) {
+                db.autoDraftDao().upsert(first)
+                val otherCard=second.copy(accountId=null, rawText=second.rawText!!.replace("(1234)","(9876)"))
+                assertEquals(otherCard,BankCrossSource.review(db,otherCard) { _,_ -> true })
+                assertEquals(first,db.autoDraftDao().byId(first.id))
+                val checked=BankCrossSource.review(db,second) { _,_ -> true }
+                assertTrue(CaptureEntryPolicy.weakMatch(checked))
+                assertTrue(CaptureEntryPolicy.weakMatch(requireNotNull(db.autoDraftDao().byId(first.id))))
+                assertNull(checked.likelyDuplicateOf)
+                db.autoDraftDao().upsert(checked)
+                assertEquals(checked,BankCrossSource.review(db,checked) { _,_ -> true })
+                assertEquals(2,db.autoDraftDao().count())
+                db.autoDraftDao().delete(first.id)
+                db.autoDraftDao().delete(second.id)
+            }
+        }
+        assertEquals(0,db.txnDao().allNotDeleted().size)
+    }
+
     @Test fun identifiedCnyAndBankDraftsRemainSeparatePendingComparisonInBothOrders() = runBlocking<Unit> {
         val debit = bank.copy(rawText=receipt.text.replace("微信支付", "云闪付"), note="云闪付")
         val card = "工商银行储蓄卡[1234]"
@@ -106,6 +130,21 @@ class BankCrossSourceAcceptanceTest {
         assertEquals(LedgerImportExport.Match.SUSPECTED,preview().candidates.single().match)
         assertEquals(0,(transfer.commit(before,setOf(0),null,"test") as LedgerImportExport.ImportResult.Ok).added)
         assertEquals(posted.id,BankCrossSource.review(db,wallet){ _,_ -> true }.likelyDuplicateOf)
+        val sameCard=wallet.copy(accountId=posted.accountId)
+        assertEquals(posted.id,BankCrossSource.review(db,sameCard){ _,_ -> true }.likelyDuplicateOf)
+        val differentCard=wallet.copy(accountId=null,rawText=wallet.rawText!!.replace("(1234)","(9876)"))
+        assertEquals(differentCard,BankCrossSource.review(db,differentCard){ _,_ -> true })
+        val genericHits = listOf(posted.id)
+        for (pkg in listOf(WechatPaymentResult.PACKAGE, AlipayPaymentResult.PACKAGE)) {
+            suspend fun hits(method:String) = BankCrossSource.filterPosted(db,genericHits,"付款账户 $method",pkg,"EXPENSE")
+            assertEquals(genericHits,hits("工商银行储蓄卡(1234)"))
+            assertEquals(genericHits,hits("银行卡"))
+            assertTrue(hits("工行借记卡(9876)").isEmpty())
+            assertTrue(hits("建行借记卡(1234)").isEmpty())
+            assertTrue(hits("工行信用卡(1234)").isEmpty())
+        }
+        val credit=wallet.copy(accountId=null,rawText=wallet.rawText!!.replace("储蓄卡","信用卡"))
+        assertEquals(credit,BankCrossSource.review(db,credit){ _,_ -> true })
         assertEquals(wallet,BankCrossSource.review(db,wallet){ _,_ -> false })
         assertEquals(posted,db.txnDao().allNotDeleted().single())
     }

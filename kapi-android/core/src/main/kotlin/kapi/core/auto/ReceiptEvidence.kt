@@ -97,7 +97,7 @@ object ReceiptEvidence {
         val bank=if(pkg==UnionPayReceipt.PACKAGE)UnionPayReceipt.read(text) else null
         if(pkg==UnionPayReceipt.PACKAGE && bank==null && UnionPayReceipt.hasTitle(text))
             return result(Verdict.REJECT,Reason.SETTLEMENT_CONFLICT)
-        val settled=partial || bank!=null || peer!=null || refund!=null || completed!=null || statuses.any(PaymentGate::isSettledStatusLine)
+        val settled=partial || AlipayEscrow.paid(pkg,lines) || bank!=null || peer!=null || refund!=null || completed!=null || statuses.any(PaymentGate::isSettledStatusLine)
         fields[Field.STATUS]=Fact(statuses.firstOrNull(PaymentGate::isSettledStatusLine) ?: if(settled)"SETTLED" else statuses.firstOrNull(),
             if(STATUS_REVIEW_TAG in lines)Confidence.UNVERIFIED else if(settled)Confidence.VERIFIED else if(statuses.isEmpty())Confidence.MISSING else Confidence.UNVERIFIED)
         val foreign=ForeignReceipt.review(text,now)

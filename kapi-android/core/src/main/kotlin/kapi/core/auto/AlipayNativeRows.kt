@@ -64,8 +64,28 @@ object AlipayNativeRows {
             forward.time==native.time && forward.fields==native.fields && forward.reviewFields==native.reviewFields
     }
 
+    // XRiver exposes the child nodes last-to-first on some devices. Accept
+    // the reversal only if the entire bill body is independently visible,
+    // with the same heading, status, signed amount, time and funding method.
+    private fun deliveryBill(text:String,geometry:String,now:Long):String? {
+        val rows=text.lines().map(String::trim).filterNot { it.isBlank() || navigation(it) }
+        if (rows.firstOrNull()!="账单详情" || rows.size !in 9..120 ||
+            !AlipayEscrow.deliveryStatus(rows[rows.lastIndex-2]) ||
+            rows[rows.lastIndex-3] !in setOf("支付时间","付款时间")) return null
+        val ordered=listOf("账单详情")+rows.drop(1).asReversed()
+        val pkg=AlipayPaymentResult.PACKAGE
+        val body=ordered.joinToString("\n")
+        if (!AlipayEscrow.paid(pkg,ordered) || !visibleBody(body,geometry)) return null
+        val e=ReceiptEvidence.evaluate(pkg,body,now)
+        val amount=e.parsed?.best?.amountMinor ?: return null
+        return body.takeIf { e.canPrompt && e.detail && !e.completion && e.parsed.direction==Direction.EXPENSE &&
+            e.time?.source=="PAYMENT" && !e.time.requiresReview && e.time.precision=="SECOND" &&
+            e.parsed.merchant==ordered[1] && ScreenshotBillParser.displayHeading(geometry,amount)==ordered[1] }
+    }
+
     fun verified(text:String,geometry:String,now:Long):String? {
         if (text.length !in 32..4096 || geometry.length !in 1..8192 || "商户全称" in text) return null
+        if ("收货" in text) deliveryBill(text,geometry,now)?.let { return it }
         val breakdown="订单金额" in text || "商品金额" in text || "原价" in text
         if (!breakdown && ("收款方全称" !in text || "交易成功" !in text)) return null
         val lines=text.lineSequence().map(String::trim).filter(String::isNotBlank).toList()

@@ -1,8 +1,10 @@
-# 归账 Android 0.1.251
+# 归账 Android 0.1.253
 
-[下载正式 APK](https://github.com/hongjiahao371-pixel/kapi/releases/download/android-v0.1.251/guizhang-android-0.1.251.apk) · [版本说明与校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.251) · [Android 工程和构建指南](kapi-android/README.md) · [NAS 与 Docker 部署](https://github.com/hongjiahao371-pixel/kapi/blob/main/kapi-sync/DEPLOYMENT.md)
+[下载正式 APK](https://github.com/hongjiahao371-pixel/kapi/releases/download/android-v0.1.253/guizhang-android-0.1.253.apk) · [版本说明与校验文件](https://github.com/hongjiahao371-pixel/kapi/releases/tag/android-v0.1.253) · [Android 工程和构建指南](kapi-android/README.md) · [NAS 与 Docker 部署](https://github.com/hongjiahao371-pixel/kapi/blob/main/kapi-sync/DEPLOYMENT.md)
 
-新版统一微信、支付宝、云闪付和支持的手机银行消费明细分类，结合商品信息、收款方和交易摘要给出建议。用途或付款账户不明确时，请先核对。重复打开同一笔详情时，归账会尽量沿用已有草稿。
+微信、支付宝账单按实际扣款账户匹配。零钱和零钱通归入微信，余额和余额宝归入支付宝。银行卡优先按银行、卡种和尾号匹配。明确使用储蓄卡且账本内只有一个通用储蓄卡账户时，会自动选中它。组合支付、卡片信息不清或没有对应信用卡时，请手动选择。
+
+新版会按需复核付款方式、商户名称和微信交易单号。还改进了支付宝已付款但待收货订单的识别，以及银行和钱包记录的重复核对。
 
 手机可独立记账。GitHub 正式包名为 `kapi.ledger`，可覆盖升级同签名正式版。旧内测包 `kapi.ledger.debug` 请使用对应的升级包，切勿卸载清空原数据或同时启用两个包的自动记账和同步。
 

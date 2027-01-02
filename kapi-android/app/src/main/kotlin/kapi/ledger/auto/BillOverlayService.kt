@@ -1540,6 +1540,9 @@ class BillOverlayService : Service() {
             showConfirmationIssue("请填写有效交易时间，如 2026-10-14 10:01:12", ConfirmationIssue.TIME);return
         }
         val fieldReview = ReceiptFieldReview.forManualConfirmation(draft)
+        if (pickedAccountFinal==null && kapi.core.auto.ReceiptEvidence.Field.ACCOUNT in fieldReview.reviewFields) {
+            showConfirmationIssue("请选择实际交易账户"); return
+        }
         if(fieldReview.requiresTimeConfirmation && !pickedTimeConfirmed) {
             showConfirmationIssue("请核对交易时间，并勾选“已核对交易日期和时间”", ConfirmationIssue.TIME)
             return
@@ -1556,6 +1559,19 @@ class BillOverlayService : Service() {
                     container.db.withTransaction {
                         val fresh = container.db.autoDraftDao().byId(draft.id)?.let(container.autoCapture::forPresentation)
                         ?: throw IllegalStateException("该笔已在别处处理")
+                        if (kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(fresh.originPackage) ||
+                            kapi.core.sync.SyncNamespace.isFamilyId(fresh.ledgerId)) {
+                            check(fresh.accountId == draft.accountId && fresh.ledgerId == draft.ledgerId &&
+                                (pickedAccountFinal!=null || kapi.core.auto.ReceiptEvidence.Field.ACCOUNT !in
+                                    ReceiptFieldReview.forManualConfirmation(fresh).reviewFields)) { "交易账户已变化，请重新核对" }
+                            val selected=requireNotNull(pickedAccountFinal ?: fresh.accountId) { "请选择实际交易账户" }
+                            check(container.db.accountDao().byId(selected)?.let {
+                                !it.deleted && !it.hidden && it.availableIn(fresh.ledgerId) && it.currency=="CNY"
+                            }==true) { "该账户不可用，请重新选择" }
+                        }
+                        check(!BankCrossSource.needsComparison(container.db,fresh,container.editor)) {
+                            "发现相近账单，请在待确认中核对"
+                        }
                         check(!CaptureEntryPolicy.requiresQueue(fresh)) { "请在待确认中逐笔核对" }
                         if (CaptureEntryPolicy.needsIndividualReview(draft) || CaptureEntryPolicy.needsIndividualReview(fresh)) {
                             check(fresh == draft) { "账单信息已更新，请重新核对卡片" }
@@ -1721,6 +1737,11 @@ class BillOverlayService : Service() {
                         if (CaptureEntryPolicy.needsIndividualReview(fresh) ||
                             kapi.core.sync.SyncNamespace.isFamilyId(fresh.ledgerId)) return@withTransaction null
                         if (ReceiptFieldReview.needsReview(fresh) || fresh.restoreTxnId != null || PaymentLink.needsReview(fresh.rawText) || kapi.core.auto.TransactionTime.historyNeedsReview(fresh.rawText.orEmpty(),fresh.direction,fresh.createdAt) || (kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(fresh.originPackage) && fresh.accountId==null)) return@withTransaction null
+                        if (BankCrossSource.needsComparison(container.db,fresh,container.editor)) return@withTransaction null
+                        if (kapi.core.auto.PaymentAccountPolicy.requiresExplicitAccount(fresh.originPackage) &&
+                            fresh.accountId?.let { container.db.accountDao().byId(it) }?.let {
+                                !it.hidden && !it.deleted && it.currency=="CNY" && it.availableIn(fresh.ledgerId)
+                            }!=true) return@withTransaction null
                         val classification=AutoCategory.decision(container.db,fresh.ledgerId,fresh.merchant,CaptureEntryPolicy.categoryText(fresh),fresh.direction,fresh.accountId)
                         if(classification.needsReview) return@withTransaction null
                         val categoryId=classification.categoryId

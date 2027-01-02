@@ -18,6 +18,15 @@ internal object MerchantRetry {
 
     private fun Read.valid()=mean in 0f..1f && weakest in 0f..1f
     private fun text(v:Read)=ReceiptOcrScript.normalize(v.text.trim()).replace('（','(').replace('）',')')
+    // OCR can drop a trailing separator or change App case in a marketplace
+    // suffix. Require the exact shop AND platform; never rewrite the product.
+    private val product=Regex("""([一-鿿·]{3,26})[-－—]([一-鿿]{2,6})(?i:app)[-－—]?""")
+    fun sameProduct(original:String,read:Read):Boolean {
+        if (!read.strong(false)) return false
+        val base=product.matchEntire(original) ?: return false
+        if(kapi.core.auto.MerchantName.platform(base.groupValues[2])==null)return false
+        return product.matchEntire(text(read))?.groupValues?.drop(1)==base.groupValues.drop(1)
+    }
     private fun Read.strong(short:Boolean)=valid() && mean>=.97f && weakest>=if(short).98f else .88f
     fun confirmed(original:String,v:Read)=text(v)==original && v.strong(original.length==3)
     private fun Read.decisive(short:Boolean)=valid() && mean>=.985f && weakest>=if(short).98f else .94f
@@ -38,7 +47,9 @@ internal object MerchantRetry {
         val review=Verdict(Reason.REVIEW)
         if(x==y && a.strong(short) && b.strong(short)) {
             if(x==original)return keep
-            if(candidate(original,x))return Verdict(Reason.AGREED,x)
+            // Mildly confident crops from the same Small session share OCR errors.
+            // Escalate a spelling change to the independent reader before applying it.
+            if(candidate(original,x) && a.decisive(short) && b.decisive(short))return Verdict(Reason.AGREED,x)
         }
         val ambiguous=x!=original && y!=original &&
             listOf(x,y).all { kotlin.math.abs(it.length-original.length)<=1 && it.count {c->c in '一'..'鿿'}>=3 }

@@ -15,19 +15,67 @@ object BankScreenMatch {
     const val MANUAL = "BANK_SCREEN_MANUAL"
     fun isSource(source:String?) = source==SOURCE || source==MANUAL
     const val PREFIX = "BANK_TXN:"
-    private val aliases = mapOf(
-        "工商银行" to "工行", "建设银行" to "建行", "中国银行" to "中行",
-        "农业银行" to "农行", "招商银行" to "招行", "交通银行" to "交行",
-        "邮储银行" to "邮政储蓄银行", "中信银行" to "中信银行", "兴业银行" to "兴业银行",
-        "光大银行" to "光大银行", "平安银行" to "平安银行",
-    )
+    // One vocabulary for bank screens, wallet receipts and named ledger accounts.
+    // Canonical names agree with BankReceipt. Never fuzzy-match a bank or a digit.
+    private val aliases = buildMap<String, String> {
+        fun bank(name: String, vararg variants: String) {
+            put(name, name)
+            variants.forEach { put(it, name) }
+        }
+        bank("工商银行", "中国工商银行", "工行")
+        bank("建设银行", "中国建设银行", "建行")
+        bank("农业银行", "中国农业银行", "农行")
+        bank("中国银行", "中行")
+        bank("交通银行", "交行")
+        bank("招商银行", "招行")
+        bank("邮储银行", "中国邮政储蓄银行", "邮政储蓄银行", "邮储", "邮政储蓄")
+        bank("中信银行", "中信")
+        bank("兴业银行", "兴业")
+        bank("光大银行", "中国光大银行", "光大")
+        bank("平安银行", "平安")
+        bank("民生银行", "中国民生银行", "民生")
+        bank("浦发银行", "上海浦东发展银行", "浦发")
+        bank("广发银行", "广东发展银行", "广发")
+        bank("华夏银行", "华夏")
+        bank("浙商银行", "浙商")
+        bank("渤海银行", "渤海")
+        bank("恒丰银行", "恒丰")
+    }
+    private val fullName = Regex("""[一-鿿]{2,14}银行""")
+    private val nameTokens = Regex("""[一-鿿]+""")
+    private val cardSuffix = Regex("""(?:借记卡|储蓄卡|信用卡|贷记卡|工资卡|一卡通|一类卡|二类卡|银行卡|卡|尾号)+$""")
     private val tailDigits = Regex("""(?<!\d)\d{4}(?!\d)""")
     private val generic = setOf("商户", "未知商户", "付款", "支出", "消费", "收入", "收款", "交易", "交易对方", "快捷支付", "支付", "转账", "扣款", "退款")
     private val routePrefix = Regex("""^(?:微信|支付宝|财付通|云闪付)(?:快捷)?(?:支付)?""")
     private val punctuation = Regex("""[\s\p{P}\p{S}]""")
 
-    fun issuer(label: String): String? = aliases.keys.singleOrNull {
-        label.contains(it) || label.contains(aliases.getValue(it))
+    fun knownIssuer(label: String): String? = aliases[label.filterNot(Char::isWhitespace)]
+
+    /** Only an entire bank name is acceptable here. Preserve unlisted full names
+     * verbatim, so that two different regional banks never share a generic alias. */
+    fun exactIssuer(label: String): String? {
+        val name = label.filterNot(Char::isWhitespace)
+        return aliases[name] ?: name.takeIf {
+            fullName.matches(it) && "银行" !in it.dropLast(2)
+        }
+    }
+
+    fun issuer(label: String): String? = nameTokens.findAll(label).mapNotNull {
+        val token = it.value
+        exactIssuer(token) ?: exactIssuer(token.replace(cardSuffix, "")) ?: exactIssuer(token.removeSuffix("卡"))
+    }.distinct().singleOrNull()
+
+    private fun credit(label: String) = "信用卡" in label || "贷记卡" in label
+    private fun debit(label: String) = "储蓄卡" in label || "借记卡" in label
+    fun cardKind(label: String): String? = when {
+        credit(label) == debit(label) -> null
+        credit(label) -> "CREDIT"
+        else -> "DEBIT"
+    }
+    fun compatibleKind(label: String, kind: String): Boolean = when (kind) {
+        "CREDIT" -> !debit(label)
+        "DEBIT" -> !credit(label)
+        else -> false
     }
     fun tail(label: String): String? = tailDigits.findAll(label).singleOrNull()?.value
     fun screen(r: TransferRow) = isSource(r.source) || r.externalKey?.startsWith(PREFIX) == true
@@ -90,7 +138,10 @@ object BankScreenMatch {
         val tb = tail(ab)
         val ia = issuer(aa)
         val ib = issuer(ab)
-        if (ta != null && tb != null && ta != tb || ia != null && ib != null && ia != ib) return false
+        val ca = cardKind(aa)
+        val cb = cardKind(ab)
+        if (ta != null && tb != null && ta != tb || ia != null && ib != null && ia != ib ||
+            ca != null && cb != null && ca != cb) return false
         val sameCard = ta != null && ta == tb && ia != null && ia == ib
         val sameChannel = wa != null && wa == wb
         val sameSecond = a.occurredAt / 1000 == b.occurredAt / 1000 &&

@@ -1,9 +1,7 @@
 package kapi.ledger.data
 
-import kapi.core.auto.ScreenFields
-import kapi.core.auto.SubWallet
+import kapi.ledger.auto.WalletFunding
 import kapi.core.auto.TransactionTime
-import kapi.core.llm.Direction
 import kapi.core.llm.TransactionDraft
 import kapi.ledger.auto.AutoCategory
 
@@ -33,35 +31,10 @@ suspend fun suggestBillScreenshot(
         time = TransactionTime.Evidence(draft.occurredAt, "MODEL", "MODEL", capturedAt = now)
     val corrected = draft.copy(occurredAt = time.selectedAt)
 
-    val lines = ScreenFields.collapse(text.orEmpty().lines())
-    val labels = if (draft.direction == Direction.INCOME) listOf("退款方式", "退回方式", "收款方式", "收款账户")
-        else listOf("付款方式", "支付方式", "付款账户")
-    val method = labels.firstNotNullOfOrNull { label ->
-        val value = ScreenFields.valueNear(lines, label, ScreenFields.orientation(lines))
-        if (label == "付款方式" || label == "支付方式") SubWallet.normalizeOcrPaymentMethod(value) else value
-    }
-    val accounts = db.accountDao().allForPush().filter { !it.deleted && !it.hidden && it.currency == "CNY" && it.availableIn(ledgerId) }
-    fun normalized(s: String) = s.replace(Regex("\\s+"), "").replace('（','(').replace('）',')')
-    // Keep the distinct payment method for review. Normal receipts belong to
-    // the platform account even if separate investment/transfer wallets exist.
-    val canonical = when (SubWallet.platformAccount(method)) {
-        "A4" -> "A4" to "微信"
-        "A3" -> "A3" to "支付宝"
-        else -> when(method) {
-            "现金" -> "A1" to "现金"
-            // A wallet substring in a mixed payment or a card name cannot pick a single account.
-            else -> SubWallet.match(method)?.takeIf {
-                method == it.name || method == it.word || method == "花呗额度" || method == "花呗分期"
-            }?.let { it.accountId to it.name }
-        }
-    }
-    // Never infer a bank card just from the app/platform or generic "银行卡" label.
-    // Exact unique user-account names are supported, otherwise leave selection to the user.
-    val account = if (canonical != null) accounts.firstOrNull { it.id == canonical.first }
-        ?: accounts.singleOrNull { it.name == canonical.second }
-    else method?.takeUnless { it in setOf("银行卡", "储蓄卡", "信用卡", "多多支付") }?.let { value ->
-        accounts.singleOrNull { normalized(it.name) == normalized(value) }
-    }
+    val method = WalletFunding.method(text.orEmpty(), null, direction)
+    val accounts = db.accountDao().allForPush()
+    val accountId = WalletFunding.match(accounts,ledgerId,method,null)
+    val account = accounts.firstOrNull { it.id == accountId }
     val categories = db.categoryDao().allForPush().filter { !it.deleted && it.ledgerId == ledgerId && it.kind == direction }
     var decision=AutoCategory.decision(db,ledgerId,draft.merchant,text,direction,account?.id)
     val localCategory=decision.categoryId

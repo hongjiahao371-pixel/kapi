@@ -107,6 +107,8 @@ internal object ReceiptInlineReview {
         if (shown.warning != null) return@withTransaction Result.NeedsReview(shown.warning)
         if (token != shown.token) return@withTransaction Result.NeedsReview("账单信息已更新，请重新核对卡片")
         if (!ReceiptLiveNotification.owns(context, id, presentation)) return@withTransaction Result.Unchanged
+        if (BankCrossSource.needsComparison(c.db,fresh,c.editor))
+            return@withTransaction Result.NeedsReview("发现相近账单，请在待确认中核对")
         val txn = c.editor.createTransaction(amountMinor = fresh.amountMinor, direction = fresh.direction,
             accountId = requireNotNull(fresh.accountId), occurredAt = fresh.occurredAt, ledgerId = fresh.ledgerId,
             deviceId = c.familyLinks.deviceFor(fresh.ledgerId) ?: c.tokenStore.deviceId, note = fresh.note, merchant = fresh.merchant, categoryId = shown.categoryId,

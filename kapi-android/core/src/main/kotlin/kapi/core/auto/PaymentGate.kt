@@ -413,7 +413,7 @@ object PaymentGate {
         val collapsedBill = hasLabel("账单详情") && hasLabel("交易详情") &&
             lines.any(::isSettledStatusLine) && groups >= 2 &&
             !NoteComposer.productText(text.orEmpty()).isNullOrBlank()
-        if ((hasPlatformId && groups >= 2) || (hasDetailTitle && groups >= 3) || collapsedBill) {
+        if ((hasPlatformId && groups >= 2) || (hasDetailTitle && groups >= 3) || collapsedBill || AlipayEscrow.paid(originPackage,lines)) {
             return Verdict.LooksLikePayment
         }
         return Verdict.NotPayment("读屏未匹配账单详情结构（字段组=$groups，平台交易号=$hasPlatformId）")

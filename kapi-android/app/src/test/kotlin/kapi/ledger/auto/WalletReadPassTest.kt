@@ -95,7 +95,7 @@ class WalletReadPassTest {
     @Test fun uncertainCellsCannotShortCircuitTheFullRead() {
         val original=proof(raw)
         assertFalse(WalletReadPass.needsOriginalCells(original))
-        for (noisy in listOf("零钱线通","零钱通①","零戈通")) {
+        for (noisy in listOf("零钱线通","零钱通①","零戈通","零线通(0","零钱通(O","零钱线通(0")) {
             assertTrue(WalletReadPass.needsOriginalCells(proof(raw.replace("零钱",noisy))))
         }
         val store=proof(raw.replace("淘宝","青山茶饮").replace("商品 商户单号\n$ref","商品 青山茶饮123456店"))

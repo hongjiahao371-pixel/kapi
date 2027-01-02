@@ -11,7 +11,7 @@ class ReceiptSession(private val nextId:()->String = { UUID.randomUUID().toStrin
     data class Snapshot(val id:String,val phase:Phase,val draftId:String?,val txnId:String?,val attempt:Int=0,val retryAt:Long=0)
     private data class Visit(val id:String,val scope:String,val financial:String,
         var provider:String?,var nativeAliases:Set<String>,var ocrAliases:Set<String>,
-        var rechargeKey:String?=null,
+        var merchantOrder:String?=null,var rechargeKey:String?=null,
         var paidAt:Long?=null,var timeSpan:Long=Long.MAX_VALUE,
         var phase:Phase=Phase.UNREAD,var draftId:String?=null,var txnId:String?=null,
         var attempt:Int=0,var retryAt:Long=0)
@@ -40,14 +40,22 @@ class ReceiptSession(private val nextId:()->String = { UUID.randomUUID().toStrin
         val names=(listOf("商户全称","收款方全称","商户名称","商家名称").flatMap { ScreenFields.valuesNear(lines,it,order) }+
             listOfNotNull(parsed.merchant)).map(::normal).filter(String::isNotBlank).toSet()
         val old=current
+        val merchantOrder=if(screenshot && pkg==WechatPaymentResult.PACKAGE)
+            PaymentId.ofKind(receiptText,PaymentId.Kind.MERCHANT_ORDER)?.value?.takeIf {it.length>=16} else null
+        // A late screenshot retry may duplicate one date digit. Only coalesce
+        // this visit, with an independent order number and the exact paid second.
+        val sameRetry=merchantOrder!=null && merchantOrder==old?.merchantOrder &&
+            paidAt!=null && span==1000L && old.timeSpan==span && old.paidAt==paidAt &&
+            old.financial==financial && WalletOcrPolicy.wechatDateRetry(provider,old.provider)
         val sameProvider=provider!=null && old?.provider==provider && old.financial.substringAfterLast('/')==parsed.direction.name
         val changed=old==null || old.scope!=scope || (!sameProvider && old.financial!=financial) ||
-            (provider!=null && old.provider!=null && provider!=old.provider) ||
+            (provider!=null && old.provider!=null && provider!=old.provider && !sameRetry) ||
             (!sameProvider && rechargeKey!=null && old.rechargeKey!=null && rechargeKey!=old.rechargeKey) ||
             (!sameProvider && paidAt!=null && old.paidAt!=null && (paidAt>=old.paidAt!!+old.timeSpan || old.paidAt!!>=paidAt+span)) ||
             (old.phase in setOf(Phase.UNREAD,Phase.RETRY_WAIT,Phase.FAILED,Phase.SKIPPED) && !screenshot && old.nativeAliases.isNotEmpty() && names.isNotEmpty() && old.nativeAliases.intersect(names).isEmpty())
         val visit=if(changed) Visit(nextId(),scope,financial,provider,emptySet(),emptySet()).also { current=it } else requireNotNull(old)
-        if(provider!=null)visit.provider=provider
+        if(provider!=null && (!sameRetry || changed))visit.provider=provider
+        if(merchantOrder!=null)visit.merchantOrder=merchantOrder
         if(rechargeKey!=null)visit.rechargeKey=rechargeKey
         if(paidAt!=null && (visit.paidAt==null || span<visit.timeSpan)) {visit.paidAt=paidAt;visit.timeSpan=span}
         if(screenshot)visit.ocrAliases=visit.ocrAliases+names else visit.nativeAliases=visit.nativeAliases+names

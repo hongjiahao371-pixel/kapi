@@ -334,7 +334,7 @@ object WalletOcrPolicy {
         // Merchant profile chrome can precede an embedded transaction tab. A
         // title anywhere is insufficient: require independently readable, paid
         // single-receipt fields before admitting that alternative heading.
-        val detail = native == null && fields.count(receiptText::contains) >= 3 &&
+        val detail = native == null && (fields.count(receiptText::contains) >= 3 || AlipayEscrow.paid(pkg,lines)) &&
             (header in titles || header?.matches(Regex("账单详情\\s+全部账单")) == true ||
                 PaymentId.authoritative(receiptText) != null || merchantProfileReceipt(pkg,receiptText,checks))
         if (native == null && !detail) return null
@@ -391,6 +391,8 @@ object WalletOcrPolicy {
     private fun completeAlipayLayout(receipt:String,evidence:ReceiptEvidence.Assessment):Boolean {
         if(!receipt.startsWith("账单详情\n"))return false
         val lines=receipt.lines()
+        if (AlipayEscrow.paid(evidence.packageName,lines) && evidence.parsed?.direction==kapi.core.llm.Direction.EXPENSE &&
+            lines.any { it.startsWith("账单管理") }) return true
         if(lines.none { it.startsWith("账单分类") })return false
         if(lines.any { it.startsWith("缴费说明") } && evidence.time?.malformed==false &&
             evidence.parsed?.direction==kapi.core.llm.Direction.EXPENSE &&
@@ -504,6 +506,13 @@ object WalletOcrPolicy {
     fun shortWechatNumber(key:String?) = key!=null && key.startsWith("WECHAT_TXN:4") &&
         key.length=="WECHAT_TXN:".length+27 && key.substringAfter(':').all { it in '0'..'9' }
 
+    /** Only for a same-visit retry or a human duplicate warning, never durable identity. */
+    fun wechatDateRetry(a:String?,b:String?):Boolean {
+        if(a?.startsWith("WECHAT_TXN:")!=true || b?.startsWith("WECHAT_TXN:")!=true)return false
+        val (long,short)=if(a.length>b.length)a to b else b to a
+        return kapi.core.llm.ReceiptFieldConsensus.repeatedWechatDateDigit(long.substringAfter(':'),short.substringAfter(':'))
+    }
+
     fun isWechatPrefixPair(a:String?,b:String?):Boolean {
         if(a==null || b==null)return false
         val (short,long)=if(a.length<b.length)a to b else b to a
@@ -588,7 +597,7 @@ object WalletOcrPolicy {
             ?: ScreenFields.valueNear(lines,"交易状态",ScreenFields.orientation(lines))
         val settled=status?.let(PaymentGate::isSettledStatusLine)==true || lines.any(PaymentGate::isSettledStatusLine) ||
             PeerPaymentReceipt.read(clean)!=null || WalletRefundReceipt.read(clean)!=null || ForeignReceipt.review(clean)!=null
-        if(!settled)return true
+        if(!settled && !AlipayEscrow.paid(checks?.pkg,lines))return true
         if(checks?.evidence(clean)?.merchantProof?.retry==true)return true
         if(checks?.pkg==WechatPaymentResult.PACKAGE && shortWechatNumber(PaymentId.importIdentity(clean)))return true
         return packages.none {pkg->recognized(pkg,clean)} ||

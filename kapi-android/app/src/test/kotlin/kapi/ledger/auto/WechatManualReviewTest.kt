@@ -83,6 +83,22 @@ class WechatManualReviewTest {
             }
         }
     }
+    @Test fun corroborateAppAndWrappedReferenceOnlyForExplicitSingleConfirmation() {
+        for (name in listOf("美团","拼多多","京东")) {
+            val raw=referenceOnly(name).replace("商品 商户单号\n$ref","商品 山川茶饮-"+name+"App-\n1234567890123456\n2")
+                .replace("支付方式 零钱","支付方式 零钱通")
+            val d=draft(name,raw)
+            singleOnly(d)
+            for (bad in listOf(raw.replace(name+"App","淘宝App"),raw.replace("1234567890123456","1234"),
+                raw.replace("收单机构","商户全称 别家公司\n收单机构"),raw.replace("支付方式","门店 另一家\n支付方式"),
+                raw.replace("山川茶饮","其他店铺"),raw.replace("2\n收单机构","2 加载中\n收单机构"),
+                raw.replace("商户单号","其他信息"),raw+"\n"+flag)) {
+                assertTrue(bad,CaptureEntryPolicy.requiresQueue(d.copy(rawText=bad)))
+            }
+            assertTrue(CaptureEntryPolicy.requiresQueue(d.copy(accountId=null)))
+        }
+    }
+
     @Test fun platformReferenceCannotHideAnotherShopOrReplacePaymentIdentity() {
         val raw=referenceOnly("京东")
         val d=draft("京东",raw)
@@ -142,6 +158,8 @@ class WechatManualReviewTest {
     @Test fun doNotSelectShorterWalletOrWrongAccount() {
         for (d in listOf(market(),direct())) {
             for (bad in listOf(d.copy(accountId="A7"),d.copy(rawText=d.rawText!!.replace("零钱通","零钱线通")),
+                d.copy(rawText=d.rawText!!.replace("零钱通","零线通(0")),
+                d.copy(rawText=d.rawText!!.replace("零钱通","零钱通(O")),
                 d.copy(rawText=d.rawText!!.replace("零钱通","建设银行储蓄卡(1234)")))) {
                 assertTrue(CaptureEntryPolicy.requiresQueue(bad))
                 assertEquals(setOf(ReceiptEvidence.Field.ACCOUNT),ReceiptFieldReview.assessment(bad)?.reviewFields)

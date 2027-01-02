@@ -272,7 +272,7 @@ fun AddTransactionScreen(
         recognizedSource = if (onDevice) "LOCAL_FALLBACK" else "LLM"
         recognizedConfidence = best.confidence
         recognizedTimeEvidence = kapi.core.auto.TransactionTime.encode(suggestion.time)
-        suggestion.accountId?.let { accountId = it }
+        accountId = suggestion.accountId.orEmpty()
         occurredAt = Instant.ofEpochMilli(best.occurredAt).atZone(ZoneId.systemDefault()).toLocalDateTime()
     }
 

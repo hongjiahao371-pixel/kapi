@@ -38,6 +38,42 @@ class MarketplaceReceiptTest {
         assertEquals(branch,MerchantName.branchFromNote("美团平台消费·$branch-美团"))
         assertNull(MerchantName.branchFromNote("京东平台消费·$branch-美团"))
     }
+    @Test fun echoedDateDigitNeedsTwoCellReadsAndIndependentPaymentDay() {
+        val good=id
+        val bad=id.take(14)+id[13]+id.drop(14)
+        val day="2026-09-02 13:12:54"
+        val field=kapi.core.llm.ReceiptFieldConsensus
+        assertEquals(good,field.verifiedWechatCell(bad,day,listOf(good,good)))
+        for (r in listOf(listOf(good),listOf(bad,good),listOf(good,good.dropLast(1)+"2")))
+            assertNull(field.verifiedWechatCell(bad,day,r))
+        assertNull(field.verifiedWechatCell(bad,day.replace("02 13","03 13"),listOf(good,good)))
+        assertNull(field.verifiedWechatCell(good+"1",day,listOf(good,good)))
+        assertFalse(WalletOcrPolicy.wechatDateRetry("WECHAT_TXN:$bad","ALIPAY_TXN:$good"))
+    }
+    @Test fun oneVisitOnlyWhenDateEchoAndSeparateOrderMatch() {
+        val base=text.replace("服务 o交易详惰\n","")
+        val retry=base.replace(id,id.take(14)+id[13]+id.drop(14))
+        for((original,extra) in listOf(base to retry,retry to base)) {
+            fun check(next:String,same:Boolean) {
+                val session=ReceiptSession()
+                val k=requireNotNull(session.detail(wx,7,original,0,true))
+                assertTrue(session.claim(k))
+                session.existing(k,"saved")
+                val n=requireNotNull(session.detail(wx,7,next,2,true))
+                assertEquals(same,n==k)
+                assertEquals(!same,session.claim(n))
+                session.leave()
+                assertNotEquals(k,session.detail(wx,7,next,3,true))
+            }
+            check(extra,true)
+            check(extra.replace("200001","200002"),false)
+            check(extra.replace("13:12:54","13:12:55"),false)
+            check(extra.replace("17.80","17.81"),false)
+            check(extra.substringBefore("商户单号"),false)
+            check(extra.replace("4500","4200"),false)
+        }
+    }
+
     @Test fun prefixIsOnlyAnOcrRetryHint() {
         val full=text.replace("服务 o交易详惰\n","")
         val short=full.replace(id,id.dropLast(1))
